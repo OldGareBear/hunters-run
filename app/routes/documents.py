@@ -19,7 +19,6 @@ from app.audit import audit
 from app.background import run_later
 from app.config import get_settings
 from app.db import get_db, session_factory, utcnow
-from app.dropbox import DropboxError
 from app.models import Document, User, as_utc
 from app.permissions import (
     VISIBILITY_PRESETS,
@@ -30,7 +29,8 @@ from app.permissions import (
 )
 from app.security.auth import require_perm, require_user
 from app.services import documents as doc_service
-from app.services import dropbox_sync
+from app.services import store_sync
+from app.stores import DocumentStore, StoreError, store_for, stores
 from app.web import redirect, render
 
 router = APIRouter(prefix="/documents")
@@ -51,32 +51,56 @@ def _manageable(db: Session, user: User, doc_id: int) -> Document:
     return doc
 
 
-IN_DROPBOX = (
-    "This document is managed in Dropbox. To change who can see it, move it to another "
-    "folder there; to remove it, delete it there."
-)
-
-
-def _dropbox_mode() -> bool:
-    return get_settings().document_source == "dropbox"
-
-
-def _dropbox_page(request: Request, db: Session, user: User, status_code: int = 200, **ctx):
-    s = get_settings()
-    state = dropbox_sync.last_state(db)
-    return render(
-        request,
-        "documents/dropbox.html",
-        status_code,
-        root=s.dropbox_root,
-        folders=[(name, roles) for name, roles in _folder_display()],
-        state=state,
-        summary=_summary_for(user, state.last_summary if state else {}),
-        **ctx,
+def _in_store(db: Session, doc: Document) -> str:
+    where = _store_title(db, doc)
+    return (
+        f"This document is managed in {where}. To change who can see it, move it to another "
+        "folder there; to remove it, delete it there."
     )
 
 
-def _summary_for(user: User, summary: dict | None) -> dict:
+def _store_title(db: Session, doc: Document) -> str:
+    store = store_for(db, doc.source)
+    return store.title if store else "its document store"
+
+
+def _store_mode(db: Session) -> bool:
+    """Documents come from the community's stores, not uploads. A deployment that reads
+    its Dropbox never takes uploads, so its other communities wait for a store of their own."""
+    return bool(stores(db)) or get_settings().document_source == "dropbox"
+
+
+def _what(found: list[DocumentStore]) -> str:
+    titles = {st.title for st in found}
+    return titles.pop() if len(titles) == 1 else "the document stores"
+
+
+def _where(found: list[DocumentStore]) -> str:
+    what = _what(found)
+    return what if what == "the document stores" else f"the {what} folder"
+
+
+def _stores_page(request: Request, db: Session, user: User, status_code: int = 200, **ctx):
+    found = stores(db)
+    cards = []
+    for st in found:
+        state = store_sync.last_state(db, st.key)
+        cards.append(
+            {
+                "name": st.name,
+                "title": st.title,
+                "root": st.root.rstrip("/"),
+                "folders": st.folders,
+                "state": state,
+                "summary": _summary_for(user, st, state.last_summary if state else {}),
+            }
+        )
+    return render(
+        request, "documents/stores.html", status_code, stores=cards, what=_what(found), **ctx
+    )
+
+
+def _summary_for(user: User, store: DocumentStore, summary: dict | None) -> dict:
     """The last sync's report, without the names of files the viewer couldn't open.
 
     A file's name can say a lot (an executive-session date, a dispute). Failed files are
@@ -87,7 +111,7 @@ def _summary_for(user: User, summary: dict | None) -> dict:
     admin = Role(user.role) == Role.ADMIN
     failed = r.get("failed") or []
     r["failed"] = [
-        f for f in failed if admin or user.role in (dropbox_sync.roles_for(f["path"].lower()) or [])
+        f for f in failed if admin or user.role in (store.roles_for(f["path"].lower()) or [])
     ]
     r["failed_hidden"] = len(failed) - len(r["failed"])
     r["skipped_count"] = len(r.get("skipped") or [])
@@ -96,20 +120,11 @@ def _summary_for(user: User, summary: dict | None) -> dict:
     return r
 
 
-def _folder_display() -> list[tuple[str, list[str]]]:
-    import json
-
-    raw = json.loads(get_settings().dropbox_folder_roles)
-    return [(str(name).strip("/"), sorted(set(roles))) for name, roles in raw.items()]
-
-
 def _run_sync(actor_id: int | None = None) -> None:
     db = session_factory()()
     try:
         actor = db.get(User, actor_id) if actor_id else None
-        dropbox_sync.sync(db, actor=actor)
-    except dropbox_sync.SyncBusy:
-        pass
+        store_sync.sync_all(db, actor=actor)
     finally:
         db.close()
 
@@ -122,8 +137,12 @@ def list_documents(
         request,
         "documents/list.html",
         documents=doc_service.list_visible(db, user),
-        dropbox_mode=_dropbox_mode(),
-        sync_state=dropbox_sync.last_state(db) if _dropbox_mode() else None,
+        store_mode=_store_mode(db),
+        sync_errors=[
+            (st.name, state.last_error)
+            for st in stores(db)
+            if (state := store_sync.last_state(db, st.key)) and state.last_error
+        ],
     )
 
 
@@ -133,8 +152,8 @@ def upload_form(
     user: User = Depends(require_perm(Perm.DOCS_UPLOAD)),
     db: Session = Depends(get_db),
 ):
-    if _dropbox_mode():
-        return _dropbox_page(request, db, user)
+    if _store_mode(db):
+        return _stores_page(request, db, user)
     return render(
         request,
         "documents/upload.html",
@@ -153,13 +172,13 @@ def upload(
     user: User = Depends(require_perm(Perm.DOCS_UPLOAD)),
     db: Session = Depends(get_db),
 ):
-    if _dropbox_mode():
-        return _dropbox_page(
+    if _store_mode(db):
+        return _stores_page(
             request,
             db,
             user,
             400,
-            error="Add documents in the Dropbox folder instead of uploading here.",
+            error=f"Add documents in {_where(stores(db))} instead of uploading here.",
         )
     limit = get_settings().max_upload_mb * 1024 * 1024
     data = file.file.read(limit + 1)
@@ -213,15 +232,16 @@ def sync_now(
     user: User = Depends(require_perm(Perm.DOCS_MANAGE)),
     db: Session = Depends(get_db),
 ):
-    if not _dropbox_mode():
+    found = stores(db)
+    if not found:
         raise HTTPException(404)
-    state = dropbox_sync.last_state(db)
-    if state and state.locked_until and as_utc(state.locked_until) > utcnow():
+    states = [store_sync.last_state(db, st.key) for st in found]
+    if all(s and s.locked_until and as_utc(s.locked_until) > utcnow() for s in states):
         return redirect("/documents/upload", "A sync is already running.")
     run_later(background, "dropbox-sync", _run_sync, actor_id=user.id)
     return redirect(
         "/documents/upload",
-        "Checking Dropbox now. New and changed files show up here when it finishes.",
+        f"Checking {_what(found)} now. New and changed files show up here when it finishes.",
     )
 
 
@@ -231,7 +251,11 @@ def show(
 ):
     doc = _visible(db, user, doc_id)
     return render(
-        request, "documents/show.html", doc=doc, can_manage=can_manage_document(user, doc)
+        request,
+        "documents/show.html",
+        doc=doc,
+        can_manage=can_manage_document(user, doc),
+        store_title=_store_title(db, doc) if doc.from_store else "",
     )
 
 
@@ -257,30 +281,28 @@ def download(
     limit = get_settings().download_redirect_over_mb * 1024 * 1024
     link = data = None
     try:
-        if doc.source == "dropbox":
-            from app.dropbox import get_dropbox
-
-            client = get_dropbox(for_request=True)
+        if doc.from_store:
+            store = store_for(db, doc.source)
+            if store is None:
+                return _not_found(request)
             if limit and doc.size_bytes > limit:
-                link, now = client.temporary_link_with_meta(doc.source_id)
+                link, now = store.temporary_link_with_meta(doc.source_id)
             else:
-                data, now = client.download_with_meta(doc.source_id)
+                data, now = store.download_with_meta(doc.source_id, for_request=True)
                 if limit and len(data) > limit:  # replaced by a bigger file since the sync
                     data = None
-                    link, now = client.temporary_link_with_meta(doc.source_id)
-            # Dropbox serves the file by id, wherever it is now. Check the folder it is
+                    link, now = store.temporary_link_with_meta(doc.source_id)
+            # The store serves the file by id, wherever it is now. Check the folder it is
             # in now, not the one the last sync saw.
-            roles = dropbox_sync.roles_for(now.path_lower)
+            roles = store.roles_for(now.path_lower)
             if roles != doc.role_names:
                 run_later(background, "dropbox-sync", _run_sync)
             if roles is None or (Role(user.role) != Role.ADMIN and user.role not in roles):
                 return _not_found(request)
         else:
             data = doc_service.read_bytes(doc)
-    except DropboxError as exc:
-        raise HTTPException(
-            503, "Couldn't fetch this file from Dropbox. Try again shortly."
-        ) from exc
+    except StoreError as exc:
+        raise HTTPException(503, "Couldn't fetch this file just now. Try again shortly.") from exc
     audit(
         db,
         "document.downloaded",
@@ -291,7 +313,7 @@ def download(
     )
     db.commit()
     if link:
-        # Too big to pass through the portal; send the browser to Dropbox's copy.
+        # Too big to pass through the portal; send the browser to the store's copy.
         return RedirectResponse(link, 303, headers={"Cache-Control": "private, no-store"})
     disposition = "inline" if doc.content_type == "application/pdf" else "attachment"
     return Response(
@@ -314,8 +336,8 @@ def update_visibility(
     db: Session = Depends(get_db),
 ):
     doc = _manageable(db, user, doc_id)
-    if doc.source == "dropbox":
-        return redirect(f"/documents/{doc.id}", IN_DROPBOX, "error")
+    if doc.from_store:
+        return redirect(f"/documents/{doc.id}", _in_store(db, doc), "error")
     before = doc.role_names
     try:
         after = doc_service.set_visibility(db, doc, roles, user)
@@ -344,16 +366,17 @@ def reindex(
     db: Session = Depends(get_db),
 ):
     doc = _manageable(db, user, doc_id)
-    if doc.source == "dropbox":
+    if doc.from_store:
         # Re-reading the file by id alone could index contents from a folder with another
         # audience; a sync re-reads it together with where it is now.
         run_later(background, "dropbox-sync", _run_sync, actor_id=user.id)
         return redirect(
-            f"/documents/{doc.id}", "Checking Dropbox now. The document updates when it finishes."
+            f"/documents/{doc.id}",
+            f"Checking {_store_title(db, doc)} now. The document updates when it finishes.",
         )
     try:
         doc_service.index_document(db, doc)
-    except DropboxError as exc:
+    except StoreError as exc:
         return redirect(f"/documents/{doc.id}", f"Couldn't fetch the file: {exc}", "error")
     audit(
         db,
@@ -377,8 +400,8 @@ def delete(
     request: Request, doc_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)
 ):
     doc = _manageable(db, user, doc_id)
-    if doc.source == "dropbox":
-        return redirect(f"/documents/{doc.id}", IN_DROPBOX, "error")
+    if doc.from_store:
+        return redirect(f"/documents/{doc.id}", _in_store(db, doc), "error")
     doc_service.soft_delete(db, doc)
     audit(
         db,

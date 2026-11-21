@@ -1,8 +1,8 @@
 """Management commands.
 
 python -m app.cli dropbox-auth                 # one-time: get a Dropbox refresh token
-python -m app.cli dropbox-sync                 # check the Dropbox folder now
-python -m app.cli generate-key                 # STORAGE_ENCRYPTION_KEY and SECRET_KEY
+python -m app.cli sync                         # check the document stores now (or dropbox-sync)
+python -m app.cli generate-key                 # STORAGE_, SECRETS_ENCRYPTION_KEY, SECRET_KEY
 python -m app.cli create-admin you@example.com # first administrator (prompts for password)
 python -m app.cli invite person@example.com homeowner
 python -m app.cli seed                         # demo users + sample documents (dev only)
@@ -10,6 +10,11 @@ python -m app.cli reindex                      # rebuild embeddings, e.g. after 
 python -m app.cli communities                  # list the communities and their own settings
 python -m app.cli add-community oak-hill "Oak Hill HOA" BASE_URL=https://oakhill.example.org
 python -m app.cli set-community oak-hill HOA_TIMEZONE=America/Chicago CHAT_MONTHLY_BUDGET_USD=3
+python -m app.cli set-community oak-hill SMTP_USERNAME=board@example.org --secret SMTP_PASSWORD
+python -m app.cli --community oak-hill stores  # its document stores
+python -m app.cli --community oak-hill add-store dropbox "Board Dropbox" ROOT=/Oak \
+    'FOLDER_ROLES={"Board": ["board"], "Shared": ["board", "homeowner"]}' --secret REFRESH_TOKEN
+python -m app.cli --community oak-hill set-store 3 --disable
 
 Commands run for the first community unless given --community SLUG first, e.g.
 python -m app.cli --community oak-hill create-admin you@example.com
@@ -73,6 +78,7 @@ SEED_DOCS = [
 
 def cmd_generate_key(_args) -> None:
     print("STORAGE_ENCRYPTION_KEY=" + generate_key())
+    print("SECRETS_ENCRYPTION_KEY=" + generate_key())
     print("SECRET_KEY=" + secrets.token_urlsafe(48))
 
 
@@ -106,19 +112,22 @@ def cmd_dropbox_auth(_args) -> None:
     print("   " + resp.json()["refresh_token"])
 
 
-def cmd_dropbox_sync(_args) -> None:
-    from app.services import dropbox_sync
+def cmd_sync(_args) -> None:
+    """Check every document store of the community now."""
+    from app.services import store_sync
 
-    db = session_factory()()
-    try:
-        result = dropbox_sync.sync(db)
-    except dropbox_sync.SyncBusy as exc:
-        sys.exit(str(exc))
-    if result.error:
-        sys.exit(result.error)
-    print(result.summary())
-    for f in result.failed:
-        print(f"  couldn't read {f['path']}: {f['reason']}")
+    with session_factory()() as db:
+        results = store_sync.sync_all(db)
+    if not results:
+        sys.exit("This community has no document store.")
+    failed = False
+    for store, result in results:
+        print(f"{store.name}: {result.error or result.summary()}")
+        failed = failed or bool(result.error)
+        for f in result.failed:
+            print(f"  couldn't read {f['path']}: {f['reason']}")
+    if failed:
+        sys.exit(1)
 
 
 def cmd_create_admin(args) -> None:
@@ -217,12 +226,29 @@ def _settings_args(items: list[str]) -> dict:
         sys.exit(str(exc))
 
 
-def _save_community(db, community, overrides: dict) -> None:
-    from app.communities import check, clear_cache
+def _prompt_secrets(names: list[str], allowed: frozenset[str]) -> dict[str, str]:
+    """Secrets are typed at a prompt, never on the command line (it lands in shell history)."""
+    out = {}
+    for name in names:
+        key = name.strip().lower()
+        if key not in allowed:
+            sys.exit(f"{name!r} isn't a secret here; use one of {', '.join(sorted(allowed))}")
+        out[key] = getpass.getpass(f"{key.upper()}: ").strip()
+    return out
+
+
+def _save_community(db, community, overrides: dict, secret_names: list[str] = ()) -> None:
+    from app.communities import check, clear_cache, secrets_context
+    from app.config import COMMUNITY_SECRETS
+    from app.security.secretbox import SecretsUnavailable, seal, unseal
 
     try:
+        new = _prompt_secrets(list(secret_names), COMMUNITY_SECRETS)
+        if new:
+            ctx = secrets_context(community.id)
+            community.secrets = seal({**unseal(community.secrets, ctx), **new}, ctx)
         check(db, community, overrides)
-    except ValueError as exc:
+    except (ValueError, SecretsUnavailable) as exc:
         db.rollback()
         sys.exit(f"Not saved: {exc}")
     community.settings = overrides
@@ -246,7 +272,7 @@ def cmd_add_community(args) -> None:
         community = Community(slug=args.slug, name=args.name, settings={})
         db.add(community)
         db.flush()
-        _save_community(db, community, _settings_args(args.settings))
+        _save_community(db, community, _settings_args(args.settings), args.secret)
         print(f"Added community {community.id} ({args.slug}).")
         print(f"Next: python -m app.cli --community {args.slug} create-admin you@example.com")
 
@@ -259,8 +285,89 @@ def cmd_set_community(args) -> None:
         overrides = {**community.settings, **_settings_args(args.settings)}
         for key in args.unset:
             overrides.pop(key.strip().lower(), None)
-        _save_community(db, community, overrides)
+        _save_community(db, community, overrides, args.secret)
         print(f"Saved {args.slug}.")
+
+
+def _store_args(items: list[str]) -> dict:
+    from app.stores import parse_value
+
+    out = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep:
+            sys.exit(f"{item!r}: use KEY=VALUE")
+        try:
+            out[key.strip().lower()] = parse_value(value)
+        except ValueError as exc:
+            sys.exit(f"{item!r}: {exc}")
+    return out
+
+
+def _save_store(db, record, config: dict, secret_names: list[str]) -> None:
+    from app import stores
+    from app.security.secretbox import SecretsUnavailable, seal, unseal
+
+    cls = stores._kind(record.kind)
+    try:
+        new = _prompt_secrets(secret_names, cls.SECRETS)
+        ctx = stores.secrets_context(record.id)
+        merged = {**unseal(record.secrets, ctx), **new}
+        missing = cls.REQUIRED_SECRETS - set(merged)
+        if missing:
+            raise ValueError(f"also give --secret {' --secret '.join(sorted(missing)).upper()}")
+        record.config = stores.check(record.kind, config, merged)
+        record.secrets = seal(merged, ctx)
+        stores.build(record)  # it can be built as saved
+    except (ValueError, SecretsUnavailable) as exc:
+        db.rollback()
+        sys.exit(f"Not saved: {exc}")
+    db.commit()
+
+
+def cmd_stores(_args) -> None:
+    from app.models import DocumentStoreRecord
+    from app.stores import deployment_store
+
+    if deployment_store():
+        print("  - dropbox   the deployment's Dropbox (DROPBOX_* settings)")
+    with session_factory()() as db:
+        for r in db.scalars(select(DocumentStoreRecord).order_by(DocumentStoreRecord.id)):
+            own = ", ".join(f"{k.upper()}={v}" for k, v in sorted(r.config.items()))
+            state = "" if r.enabled else " (off)"
+            print(f"{r.id:>3} {r.kind:<9} {r.name}{state}  {own}")
+
+
+def cmd_add_store(args) -> None:
+    from app import stores
+    from app.models import DocumentStoreRecord
+
+    try:
+        stores._kind(args.kind)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    with session_factory()() as db:
+        record = DocumentStoreRecord(kind=args.kind, name=args.name, config={}, secrets="")
+        db.add(record)
+        db.flush()
+        _save_store(db, record, _store_args(args.config), args.secret)
+        print(f"Added document store {record.id} ({record.name}). It is read on the next sync.")
+
+
+def cmd_set_store(args) -> None:
+    from app.models import DocumentStoreRecord
+
+    with session_factory()() as db:
+        record = db.get(DocumentStoreRecord, args.id)
+        if record is None:
+            sys.exit(f"No document store {args.id} in this community.")
+        config = {**record.config, **_store_args(args.config)}
+        for key in args.unset:
+            config.pop(key.strip().lower(), None)
+        if args.enable or args.disable:
+            record.enabled = bool(args.enable)
+        _save_store(db, record, config, args.secret)
+        print(f"Saved document store {record.id}.")
 
 
 def _community_id(slug: str | None) -> int:
@@ -287,15 +394,33 @@ def main() -> None:
     p.add_argument("slug")
     p.add_argument("name")
     p.add_argument("settings", nargs="*", metavar="KEY=VALUE")
+    p.add_argument("--secret", action="append", default=[], metavar="KEY", help="prompts")
     p.set_defaults(func=cmd_add_community)
     p = sub.add_parser("set-community")
     p.add_argument("slug")
     p.add_argument("settings", nargs="*", metavar="KEY=VALUE")
     p.add_argument("--unset", action="append", default=[], metavar="KEY")
+    p.add_argument("--secret", action="append", default=[], metavar="KEY", help="prompts")
     p.set_defaults(func=cmd_set_community)
+    sub.add_parser("stores").set_defaults(func=cmd_stores)
+    p = sub.add_parser("add-store")
+    p.add_argument("kind")
+    p.add_argument("name")
+    p.add_argument("config", nargs="*", metavar="KEY=VALUE")
+    p.add_argument("--secret", action="append", default=[], metavar="KEY", help="prompts")
+    p.set_defaults(func=cmd_add_store)
+    p = sub.add_parser("set-store")
+    p.add_argument("id", type=int)
+    p.add_argument("config", nargs="*", metavar="KEY=VALUE")
+    p.add_argument("--unset", action="append", default=[], metavar="KEY")
+    p.add_argument("--secret", action="append", default=[], metavar="KEY", help="prompts")
+    p.add_argument("--enable", action="store_true")
+    p.add_argument("--disable", action="store_true")
+    p.set_defaults(func=cmd_set_store)
     sub.add_parser("generate-key").set_defaults(func=cmd_generate_key)
     sub.add_parser("dropbox-auth").set_defaults(func=cmd_dropbox_auth)
-    sub.add_parser("dropbox-sync").set_defaults(func=cmd_dropbox_sync)
+    sub.add_parser("sync").set_defaults(func=cmd_sync)
+    sub.add_parser("dropbox-sync").set_defaults(func=cmd_sync)  # its name before stores
     p = sub.add_parser("create-admin")
     p.add_argument("email")
     p.add_argument("--name", default="")

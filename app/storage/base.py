@@ -1,7 +1,7 @@
 """Storage abstraction for document files.
 
 Used for documents uploaded through the portal (DOCUMENT_SOURCE=upload).
-Documents synced from Dropbox are read from Dropbox directly (app/dropbox.py).
+Documents synced from a document store are read from that store directly (app/stores).
 
 Every backend must encrypt at rest. Local storage encrypts in the portal before
 writing (app/storage/crypto.py); S3 uses SSE-KMS.

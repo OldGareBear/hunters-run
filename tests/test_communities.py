@@ -194,12 +194,20 @@ def test_announcements_reach_only_the_communitys_people(db, ours, other):
 # --- The Postgres backstop ---------------------------------------------------------
 
 
-def _migration():
-    path = Path(__file__).resolve().parent.parent / "migrations/versions/0009_communities.py"
-    spec = importlib.util.spec_from_file_location("m0009", path)
+# The migrations that turn on row security, each for the tables it lists.
+SECURED_BY = ("0009_communities", "0011_document_stores")
+
+
+def _migration(name="0009_communities"):
+    path = Path(__file__).resolve().parent.parent / f"migrations/versions/{name}.py"
+    spec = importlib.util.spec_from_file_location(f"m{name[:4]}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _secured_tables() -> list[str]:
+    return [t for name in SECURED_BY for t in _migration(name).TABLES]
 
 
 def test_row_security_covers_every_community_table():
@@ -208,7 +216,8 @@ def test_row_security_covers_every_community_table():
         for m in app_db.Base.registry.mappers
         if issubclass(m.class_, CommunityOwned)
     }
-    assert owned == set(_migration().TABLES)
+    assert owned == set(_secured_tables())
+    assert {_migration(n).POLICY for n in SECURED_BY} == {_migration().POLICY}
 
 
 @pytest.fixture
@@ -222,7 +231,7 @@ def row_security(db):
         conn.execute(text("CREATE ROLE hoa_app_test"))
         conn.execute(text("GRANT ALL ON ALL TABLES IN SCHEMA public TO hoa_app_test"))
         conn.execute(text("GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO hoa_app_test"))
-        for table in m.TABLES:
+        for table in _secured_tables():
             conn.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
             conn.execute(
                 text(

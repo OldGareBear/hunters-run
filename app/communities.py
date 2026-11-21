@@ -1,10 +1,13 @@
 """Communities: their own settings, and which one a web address belongs to.
 
-A community inherits every setting from the deployment (environment and secret) and
-overrides only what it sets in communities.settings, a whitelist (COMMUNITY_FIELDS). Its
-name, if set, is its HOA_NAME, and its BASE_URL is its web address: a request whose host
-matches it is for that community. Any other host is for the first community, so the
-deployment's own address keeps working.
+A community inherits settings from the deployment (environment and secret) and overrides
+only what it sets in communities.settings, a whitelist (COMMUNITY_FIELDS), and its own
+passwords, sealed in communities.secrets (COMMUNITY_SECRETS). Any community but the first
+never inherits who it is, its address, its contacts or its mail credentials
+(NOT_INHERITED): an unset one is off, never the first community's. Its name, if set, is
+its HOA_NAME, and its BASE_URL is its web address: a request whose host matches it is for
+that community. Any other host is for the first community, so the deployment's own
+address keeps working.
 
 Both are read from the database at most once a minute per process; changes made here
 clear this process's copy straight away.
@@ -20,7 +23,13 @@ from urllib.parse import urlparse
 
 from sqlalchemy import select
 
-from app.config import COMMUNITY_FIELDS, Settings, base_settings, with_overrides
+from app.config import (
+    COMMUNITY_FIELDS,
+    COMMUNITY_SECRETS,
+    Settings,
+    base_settings,
+    with_overrides,
+)
 from app.tenancy import DEFAULT_COMMUNITY_ID
 
 TTL_SECONDS = 60
@@ -32,6 +41,7 @@ class _Row:
     slug: str
     name: str
     overrides: dict[str, Any]
+    secrets: str = ""
 
 
 _lock = Lock()
@@ -54,8 +64,8 @@ def _rows() -> dict[int, _Row]:
     with get_engine().connect() as conn:  # communities has no row-level security
         t = Community.__table__
         rows = {
-            r.id: _Row(r.id, r.slug, r.name or "", dict(r.settings or {}))
-            for r in conn.execute(select(t.c.id, t.c.slug, t.c.name, t.c.settings))
+            r.id: _Row(r.id, r.slug, r.name or "", dict(r.settings or {}), r.secrets or "")
+            for r in conn.execute(select(t.c.id, t.c.slug, t.c.name, t.c.settings, t.c.secrets))
         }
     with _lock:
         _cache["rows"] = (time.monotonic() + TTL_SECONDS, rows)
@@ -63,11 +73,26 @@ def _rows() -> dict[int, _Row]:
     return rows
 
 
+def secrets_context(community_id: int) -> str:
+    return f"community:{community_id}"
+
+
 def _overrides(row: _Row) -> dict[str, Any]:
     over = {k: v for k, v in row.overrides.items() if k in COMMUNITY_FIELDS}
     if row.name:
         over.setdefault("hoa_name", row.name)
+    if row.secrets:
+        from app.security.secretbox import unseal
+
+        sealed = unseal(row.secrets, secrets_context(row.id))
+        over.update({k: v for k, v in sealed.items() if k in COMMUNITY_SECRETS})
     return over
+
+
+def _settings(row: _Row) -> Settings:
+    return with_overrides(
+        base_settings(), _overrides(row), inherit_all=row.id == DEFAULT_COMMUNITY_ID
+    )
 
 
 def settings_for(community_id: int) -> Settings:
@@ -77,7 +102,7 @@ def settings_for(community_id: int) -> Settings:
         if community_id in cached:
             return cached[community_id]
     row = rows.get(community_id)
-    settings = with_overrides(base_settings(), _overrides(row)) if row else base_settings()
+    settings = _settings(row) if row else base_settings()
     with _lock:
         _cache.setdefault("settings", {})[community_id] = settings
     return settings
@@ -120,14 +145,17 @@ def check(db, community, overrides: dict[str, Any]) -> Settings:
     """The community's settings with these values, or ValueError. Changes nothing."""
     from app.models import Community
 
-    row = _Row(community.id, community.slug, community.name, overrides)
-    settings = with_overrides(base_settings(), _overrides(row))  # validates the values
+    row = _Row(community.id or 0, community.slug, community.name, overrides, community.secrets)
+    settings = _settings(row)  # validates the values
     host = _host(settings.base_url)
-    if community.id != DEFAULT_COMMUNITY_ID and host == _host(base_settings().base_url):
-        raise ValueError("BASE_URL must differ from the deployment's own address")
+    if community.id != DEFAULT_COMMUNITY_ID:
+        if not overrides.get("base_url"):
+            raise ValueError("BASE_URL is required: the community's own web address")
+        if host == _host(base_settings().base_url):
+            raise ValueError("BASE_URL must differ from the deployment's own address")
     for other in db.scalars(select(Community).where(Community.id != community.id)):
         theirs = with_overrides(
-            base_settings(), _overrides(_Row(0, "", other.name, other.settings))
+            base_settings(), _overrides(_Row(other.id, "", other.name, other.settings))
         )
         if other.id != DEFAULT_COMMUNITY_ID and _host(theirs.base_url) == host:
             raise ValueError(f"community {other.slug!r} already uses {host}")

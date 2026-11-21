@@ -21,25 +21,19 @@ from functools import lru_cache
 import httpx
 
 from app.config import get_settings
+from app.stores.base import StoreError, StoreFile
 
 TOKEN_URL = "https://api.dropboxapi.com/oauth2/token"  # noqa: S105 - endpoint, not a secret
 API = "https://api.dropboxapi.com/2"
 CONTENT = "https://content.dropboxapi.com/2"
 
 
-class DropboxError(Exception):
+class DropboxError(StoreError):
     pass
 
 
 @dataclass(frozen=True)
-class DropboxFile:
-    id: str  # stable across renames and moves
-    name: str
-    path_lower: str
-    path_display: str
-    content_hash: str
-    size: int
-
+class DropboxFile(StoreFile):
     @classmethod
     def from_api(cls, e: dict) -> DropboxFile:
         return cls(
@@ -198,16 +192,37 @@ class DropboxClient:
         return resp.content, meta
 
 
-@lru_cache
 def get_dropbox(for_request: bool = False) -> DropboxClient:
-    """The client for background work, or with `for_request` the one for web requests."""
+    """The deployment's own Dropbox client (DROPBOX_* settings), for background work or,
+    with `for_request`, for web requests. It belongs to the first community only."""
+    from app.tenancy import DEFAULT_COMMUNITY_ID, current_community_id
+
+    if current_community_id() not in (None, DEFAULT_COMMUNITY_ID):
+        raise DropboxError("The deployment's Dropbox belongs to the first community only")
     s = get_settings()
-    if not (s.dropbox_app_key and s.dropbox_app_secret and s.dropbox_refresh_token):
-        raise DropboxError("Dropbox isn't connected (set DROPBOX_APP_KEY, _SECRET, _REFRESH_TOKEN)")
-    return DropboxClient(
+    return client_for(
         app_key=s.dropbox_app_key,
         app_secret=s.dropbox_app_secret,
         refresh_token=s.dropbox_refresh_token,
         namespace_id=s.dropbox_namespace_id,
+        for_request=for_request,
+    )
+
+
+@lru_cache(maxsize=64)
+def client_for(
+    *, app_key: str, app_secret: str, refresh_token: str, namespace_id: str, for_request: bool
+) -> DropboxClient:
+    """One client per set of credentials, so each store keeps its own token."""
+    if not (app_key and app_secret and refresh_token):
+        raise DropboxError("Dropbox isn't connected (set DROPBOX_APP_KEY, _SECRET, _REFRESH_TOKEN)")
+    return DropboxClient(
+        app_key=app_key,
+        app_secret=app_secret,
+        refresh_token=refresh_token,
+        namespace_id=namespace_id,
         **(REQUEST_LIMITS if for_request else {}),
     )
+
+
+get_dropbox.cache_clear = client_for.cache_clear  # type: ignore[attr-defined]

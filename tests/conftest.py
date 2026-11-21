@@ -22,6 +22,7 @@ os.environ.update(
         "STORAGE_BACKEND": "local",
         "LOCAL_STORAGE_DIR": f"{_tmp}/files",
         "STORAGE_ENCRYPTION_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+        "SECRETS_ENCRYPTION_KEY": "c2VjcmV0cy1rZXktc2VjcmV0cy1rZXktc2VjcmV0cyE=",
         "BASE_URL": "http://testserver",
         "SECRET_KEY": "test-secret-key-test-secret-key-test",
         "MANAGEMENT_NOTIFY_EMAILS": "office@management.example",

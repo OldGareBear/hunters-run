@@ -51,6 +51,8 @@ class Community(Base):
     # The community's own settings (app.config.COMMUNITY_FIELDS); the rest are inherited
     # from the deployment. Its web address is its base_url.
     settings: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    # Its own passwords (app.config.COMMUNITY_SECRETS), sealed (app.security.secretbox).
+    secrets: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_at: Mapped[datetime] = _ts(default=utcnow)
 
 
@@ -146,7 +148,7 @@ class LoginAttempt(CommunityOwned, Base):
 
 class Document(CommunityOwned, Base):
     __tablename__ = "documents"
-    __table_args__ = (UniqueConstraint("community_id", "source_id"),)
+    __table_args__ = (UniqueConstraint("community_id", "source", "source_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(300))
@@ -163,9 +165,10 @@ class Document(CommunityOwned, Base):
     created_at: Mapped[datetime] = _ts(default=utcnow)
     updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # "upload" (stored by the portal) or "dropbox" (read from the board's folder).
+    # "upload" (stored by the portal), or the key of the document store it is read from:
+    # "dropbox" (the deployment's own Dropbox) or "store-<id>" (a document_stores row).
     source: Mapped[str] = mapped_column(String(20), default="upload", server_default="upload")
-    source_id: Mapped[str | None] = mapped_column(String(200))  # Dropbox file id
+    source_id: Mapped[str | None] = mapped_column(String(200))  # the store's file id
     source_path: Mapped[str] = mapped_column(String(1000), default="", server_default="")
     source_rev: Mapped[str] = mapped_column(String(100), default="", server_default="")
 
@@ -180,6 +183,25 @@ class Document(CommunityOwned, Base):
     @property
     def role_names(self) -> list[str]:
         return sorted(a.role for a in self.access)
+
+    @property
+    def from_store(self) -> bool:
+        """Read from a document store, which decides who sees it, rather than uploaded."""
+        return self.source != "upload"
+
+
+class DocumentStoreRecord(CommunityOwned, Base):
+    """One of a community's document stores (see app/stores). Its kind's adapter reads it."""
+
+    __tablename__ = "document_stores"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40))  # a registered kind, e.g. "dropbox"
+    name: Mapped[str] = mapped_column(String(200), default="")
+    config: Mapped[dict] = mapped_column(JSON, default=dict)  # root, folder_roles, ...
+    secrets: Mapped[str] = mapped_column(Text, default="")  # sealed, like Community.secrets
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = _ts(default=utcnow)
 
 
 class SyncState(CommunityOwned, Base):
