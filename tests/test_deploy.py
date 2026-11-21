@@ -210,7 +210,11 @@ def test_background_work_goes_to_the_tasks_function(monkeypatch):
     background.run_later(BG(), "dropbox-sync", lambda **_: pytest.fail("ran locally"), actor_id=3)
     assert sent[0]["FunctionName"] == "hoa-portal-tasks"
     assert sent[0]["InvocationType"] == "Event"
-    assert json.loads(sent[0]["Payload"]) == {"task": "dropbox-sync", "actor_id": 3}
+    assert json.loads(sent[0]["Payload"]) == {
+        "task": "dropbox-sync",
+        "community_id": 1,
+        "actor_id": 3,
+    }
 
 
 def test_null_pool_for_lambda():

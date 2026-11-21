@@ -91,10 +91,22 @@ def _worker() -> str:
 
 
 def run_task(event: dict) -> dict:
+    from app.tenancy import DEFAULT_COMMUNITY_ID, for_community
+
     task = event.get("task")
     if task == "migrate":
-        result = _migrate()
-    elif task == "outbox":
+        return _log(task, _migrate())
+    with for_community(int(event.get("community_id") or DEFAULT_COMMUNITY_ID)):
+        return _log(task, _community_task(task, event))
+
+
+def _log(task: str, result: str) -> dict:
+    log.info("task %s: %s", task, result)
+    return {"task": task, "result": result}
+
+
+def _community_task(task: str | None, event: dict) -> str:
+    if task == "outbox":
         result = _outbox()
     elif task == "dropbox-sync":
         actor = event.get("actor_id")
@@ -103,8 +115,7 @@ def run_task(event: dict) -> dict:
         result = _worker()
     else:
         raise ValueError(f"unknown task {task!r}")
-    log.info("task %s: %s", task, result)
-    return {"task": task, "result": result}
+    return result
 
 
 def handler(event: Any, context: Any) -> Any:

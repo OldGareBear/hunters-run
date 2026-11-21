@@ -197,7 +197,7 @@ def test_fetch_keeps_each_message_once(db, staff):
     assert ie.fetch(db, mailbox=box).kept == 0
     assert box.fetched == ["2"]
     assert len(db.scalars(select(InboundEmail)).all()) == 1
-    state = db.get(SyncState, "inbox")
+    state = db.get(SyncState, (1, "inbox"))
     assert state.locked_until is None and state.last_finished_at is not None
 
 
@@ -214,7 +214,7 @@ def test_fetch_is_off_without_an_address_and_reports_errors(db, staff, monkeypat
 
     result = ie.fetch(db, mailbox=Broken([]))
     assert result.error.endswith("bad password")
-    state = db.get(SyncState, "inbox")
+    state = db.get(SyncState, (1, "inbox"))
     assert state.last_error and state.locked_until is None  # the next read can run
     monkeypatch.setattr(get_settings(), "inbox_address", "")
     assert ie.fetch(db, mailbox=FakeMailbox([_raw()])) is None

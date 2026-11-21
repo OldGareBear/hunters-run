@@ -24,6 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.config import get_settings
 from app.db import Base, utcnow
+from app.tenancy import CommunityOwned, require_community
 
 EMBEDDING_DIM = get_settings().embedding_dim
 
@@ -39,11 +40,23 @@ def _ts(**kw: Any) -> Mapped[datetime]:
     return mapped_column(DateTime(timezone=True), **kw)
 
 
-class User(Base):
-    __tablename__ = "users"
+class Community(Base):
+    """One HOA. Every other table's rows belong to one community (see app/tenancy.py)."""
+
+    __tablename__ = "communities"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    slug: Mapped[str] = mapped_column(String(63), unique=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+
+
+class User(CommunityOwned, Base):
+    __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("community_id", "email"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), index=True)
     full_name: Mapped[str] = mapped_column(String(200), default="")
     role: Mapped[str] = mapped_column(String(32), index=True)
     password_hash: Mapped[str | None] = mapped_column(String(255))
@@ -65,7 +78,7 @@ class User(Base):
         return f"unit:{unit}" if unit else f"user:{self.id}"
 
 
-class Invite(Base):
+class Invite(CommunityOwned, Base):
     __tablename__ = "invites"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -90,7 +103,7 @@ class Invite(Base):
         )
 
 
-class PasswordReset(Base):
+class PasswordReset(CommunityOwned, Base):
     __tablename__ = "password_resets"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -101,7 +114,7 @@ class PasswordReset(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class UserSession(Base):
+class UserSession(CommunityOwned, Base):
     __tablename__ = "user_sessions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -117,7 +130,7 @@ class UserSession(Base):
     user: Mapped[User] = relationship()
 
 
-class LoginAttempt(Base):
+class LoginAttempt(CommunityOwned, Base):
     __tablename__ = "login_attempts"
     __table_args__ = (Index("ix_login_attempts_email_created", "email", "created_at"),)
 
@@ -128,8 +141,9 @@ class LoginAttempt(Base):
     created_at: Mapped[datetime] = _ts(default=utcnow)
 
 
-class Document(Base):
+class Document(CommunityOwned, Base):
     __tablename__ = "documents"
+    __table_args__ = (UniqueConstraint("community_id", "source_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(300))
@@ -148,7 +162,7 @@ class Document(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # "upload" (stored by the portal) or "dropbox" (read from the board's folder).
     source: Mapped[str] = mapped_column(String(20), default="upload", server_default="upload")
-    source_id: Mapped[str | None] = mapped_column(String(200), unique=True)  # Dropbox file id
+    source_id: Mapped[str | None] = mapped_column(String(200))  # Dropbox file id
     source_path: Mapped[str] = mapped_column(String(1000), default="", server_default="")
     source_rev: Mapped[str] = mapped_column(String(100), default="", server_default="")
 
@@ -165,11 +179,16 @@ class Document(Base):
         return sorted(a.role for a in self.access)
 
 
-class SyncState(Base):
+class SyncState(CommunityOwned, Base):
     """One row per external document source; doubles as a lock between workers."""
 
     __tablename__ = "sync_state"
 
+    community_id: Mapped[int] = mapped_column(
+        ForeignKey("communities.id", ondelete="CASCADE"),
+        primary_key=True,
+        default=require_community,
+    )
     source: Mapped[str] = mapped_column(String(20), primary_key=True)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -178,7 +197,7 @@ class SyncState(Base):
     last_error: Mapped[str] = mapped_column(Text, default="")
 
 
-class DocumentAccess(Base):
+class DocumentAccess(CommunityOwned, Base):
     __tablename__ = "document_access"
 
     document_id: Mapped[int] = mapped_column(
@@ -189,7 +208,7 @@ class DocumentAccess(Base):
     document: Mapped[Document] = relationship(back_populates="access")
 
 
-class DocumentChunk(Base):
+class DocumentChunk(CommunityOwned, Base):
     __tablename__ = "document_chunks"
     __table_args__ = (
         # Approximate nearest-neighbour index (Postgres/pgvector only).
@@ -221,7 +240,7 @@ class DocumentChunk(Base):
     document: Mapped[Document] = relationship(back_populates="chunks")
 
 
-class Conversation(Base):
+class Conversation(CommunityOwned, Base):
     __tablename__ = "conversations"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -238,7 +257,7 @@ class Conversation(Base):
     )
 
 
-class ChatMessage(Base):
+class ChatMessage(CommunityOwned, Base):
     __tablename__ = "chat_messages"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -256,7 +275,7 @@ class ChatMessage(Base):
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
 
 
-class ChatUsage(Base):
+class ChatUsage(CommunityOwned, Base):
     """One row per question put to the assistant, for the usage limits.
 
     Kept apart from chat_messages so deleting a conversation doesn't reset them.
@@ -275,7 +294,7 @@ class ChatUsage(Base):
     created_at: Mapped[datetime] = _ts(default=utcnow, index=True)
 
 
-class EmailBlast(Base):
+class EmailBlast(CommunityOwned, Base):
     __tablename__ = "email_blasts"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -292,7 +311,7 @@ class EmailBlast(Base):
     created_by: Mapped[User | None] = relationship()
 
 
-class EmailMessage(Base):
+class EmailMessage(CommunityOwned, Base):
     """Transactional outbox. Every email the app sends goes through this table."""
 
     __tablename__ = "email_messages"
@@ -319,7 +338,7 @@ class EmailMessage(Base):
 RESERVATION_ACTIVE = ("pending", "confirmed")
 
 
-class Reservation(Base):
+class Reservation(CommunityOwned, Base):
     """A booking of one amenity space. Times are stored in UTC."""
 
     __tablename__ = "reservations"
@@ -368,7 +387,7 @@ class Reservation(Base):
         return as_utc(self.ends_at)
 
 
-class Duty(Base):
+class Duty(CommunityOwned, Base):
     """A recurring board or management duty, raised in the weekly review when it's near."""
 
     __tablename__ = "duties"
@@ -391,7 +410,7 @@ class Duty(Base):
     updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
 
 
-class DutyReminder(Base):
+class DutyReminder(CommunityOwned, Base):
     """One reminder sent for one occurrence of a duty, by the previous release's fixed
     reminders. No longer written; kept so that release can still run."""
 
@@ -405,14 +424,15 @@ class DutyReminder(Base):
     sent_at: Mapped[datetime] = _ts(default=utcnow)
 
 
-class WeeklyReview(Base):
+class WeeklyReview(CommunityOwned, Base):
     """One weekly review of the calendar and recent documents. The unique week is what
     stops a second run (or a second worker) emailing the same week twice."""
 
     __tablename__ = "weekly_reviews"
+    __table_args__ = (UniqueConstraint("community_id", "week_start"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    week_start: Mapped[date] = mapped_column(Date, unique=True)  # the Monday
+    week_start: Mapped[date] = mapped_column(Date)  # the Monday
     status: Mapped[str] = mapped_column(String(20), default="running")  # running|sent|failed
     # "model" when the assistant wrote it, "plain" for the dates-only fallback.
     mode: Mapped[str] = mapped_column(String(20), default="")
@@ -424,7 +444,7 @@ class WeeklyReview(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class InboundEmail(Base):
+class InboundEmail(CommunityOwned, Base):
     """An email read from the inbox people cc (INBOX_ADDRESS), kept for the weekly review.
 
     Only messages that passed the sender checks are kept, as plain text without
@@ -432,9 +452,10 @@ class InboundEmail(Base):
     management) when management was on the chain, otherwise "board"."""
 
     __tablename__ = "inbound_emails"
+    __table_args__ = (UniqueConstraint("community_id", "message_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    message_id: Mapped[str] = mapped_column(String(500), unique=True)
+    message_id: Mapped[str] = mapped_column(String(500))
     from_email: Mapped[str] = mapped_column(String(320))
     from_name: Mapped[str] = mapped_column(String(200), default="")
     sender_id: Mapped[int | None] = mapped_column(
@@ -449,7 +470,7 @@ class InboundEmail(Base):
     sender: Mapped[User | None] = relationship()
 
 
-class AuditLog(Base):
+class AuditLog(CommunityOwned, Base):
     __tablename__ = "audit_log"
 
     id: Mapped[int] = mapped_column(primary_key=True)
