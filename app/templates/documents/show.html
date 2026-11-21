@@ -12,14 +12,14 @@
     <dt>Added</dt><dd>{{ doc.created_at.strftime("%b %-d, %Y") }}{% if doc.uploaded_by %} by {{ doc.uploaded_by.display_name }}{% endif %}</dd>
     <dt>Hunter</dt><dd>{% if doc.status == "ready" %}Indexed{% elif doc.status == "failed" %}<span class="bad">Not indexed: {{ doc.error }}</span>{% else %}Processing{% endif %}</dd>
     <dt>Visible to</dt><dd>{% for r in doc.role_names %}<span class="pill">{{ role_label(r) }}</span> {% endfor %}</dd>
-    {% if doc.source == "dropbox" and can_manage %}<dt>In Dropbox</dt><dd>{{ doc.source_path }}</dd>{% endif %}
+    {% if doc.from_store and can_manage %}<dt>In {{ store_title }}</dt><dd>{{ doc.source_path }}</dd>{% endif %}
   </dl>
 </section>
 {% if can_manage %}
 <section class="card">
   <h2>Manage</h2>
-  {% if doc.source == "dropbox" %}
-  <p>This document is managed in Dropbox. To change who can see it, move it to another folder there; to remove it, delete it there.</p>
+  {% if doc.from_store %}
+  <p>This document is managed in {{ store_title }}. To change who can see it, move it to another folder there; to remove it, delete it there.</p>
   <form method="post" action="/documents/{{ doc.id }}/reindex" class="inline">{{ csrf_input(request) }}<button>Re-index</button></form>
   {% else %}
   <form method="post" action="/documents/{{ doc.id }}/visibility">

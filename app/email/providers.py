@@ -8,7 +8,7 @@ import ssl
 from dataclasses import dataclass, field
 from email.message import EmailMessage as MimeMessage
 from email.utils import make_msgid
-from functools import lru_cache
+from threading import Lock
 from typing import Protocol
 
 import httpx
@@ -177,13 +177,37 @@ class PostmarkProvider:
         raise EmailSendError(f"Postmark {res.status_code}: {res.text[:200]}", permanent=permanent)
 
 
-@lru_cache
+_PROVIDERS = {"smtp": SMTPProvider, "ses": SESProvider, "postmark": PostmarkProvider}
+# Everything a provider reads from its settings. Communities send from their own address
+# with their own password, so each set of these gets its own provider.
+_KEY_FIELDS = (
+    "email_provider",
+    "email_from",
+    "email_reply_to",
+    "smtp_host",
+    "smtp_port",
+    "smtp_username",
+    "smtp_password",
+    "smtp_starttls",
+    "ses_region",
+    "ses_configuration_set",
+    "postmark_server_token",
+    "postmark_message_stream",
+    "postmark_broadcast_stream",
+)
+_console = ConsoleProvider()  # one for the whole process, so tests can read what was sent
+_built: dict[tuple, EmailProvider] = {}
+_lock = Lock()
+
+
 def get_provider() -> EmailProvider:
+    """The provider for the current community's mail settings."""
     s = get_settings()
-    if s.email_provider == "smtp":
-        return SMTPProvider(s)
-    if s.email_provider == "ses":
-        return SESProvider(s)
-    if s.email_provider == "postmark":
-        return PostmarkProvider(s)
-    return ConsoleProvider()
+    build = _PROVIDERS.get(s.email_provider)
+    if build is None:
+        return _console
+    key = tuple(getattr(s, f) for f in _KEY_FIELDS)
+    with _lock:
+        if key not in _built:
+            _built[key] = build(s)
+        return _built[key]

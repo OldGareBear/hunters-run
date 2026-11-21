@@ -1,14 +1,15 @@
-"""Keep the document library in step with the board's Dropbox folder.
+"""Keep the document library in step with each of the community's document stores.
 
-Dropbox is the source of truth. Each run lists every file under DROPBOX_ROOT and:
-- adds and indexes new files in a shared subfolder (see DROPBOX_FOLDER_ROLES),
+The store is the source of truth. Each run lists every file under the store's root and:
+- adds and indexes new files in a shared subfolder (the store's folder_roles),
 - re-indexes files whose contents changed,
 - updates who can see a file when it is moved to another subfolder,
 - removes documents whose file was deleted or moved out of every shared folder.
 
-Files are tracked by their Dropbox id, which survives renames and moves. The
-portal keeps no copy of the file itself: downloads are fetched from Dropbox at
-request time, after the portal's own permission check.
+Files are tracked by the store's file id, which survives renames and moves, and filed
+under the store's key, so stores never touch each other's documents. The portal keeps no
+copy of the file itself: downloads are fetched from the store at request time, after the
+portal's own permission check. Works the same for every kind of store (app/stores).
 """
 
 from __future__ import annotations
@@ -25,13 +26,14 @@ from sqlalchemy.orm import Session
 from app.audit import audit
 from app.config import get_settings
 from app.db import utcnow
-from app.dropbox import DropboxClient, DropboxError, DropboxFile, get_dropbox
 from app.ingest.extract import EXTENSIONS, ExtractionError, sniff_content_type
 from app.models import Document, DocumentAccess, DocumentChunk, SyncState, User
 from app.services.documents import index_document, soft_delete
+from app.stores import DocumentStore, StoreError, StoreFile, deployment_store, stores
+from app.tenancy import require_community
 
 log = logging.getLogger(__name__)
-SOURCE = "dropbox"
+SOURCE = "dropbox"  # the deployment's own Dropbox
 LOCK_FOR = timedelta(minutes=30)
 
 
@@ -64,29 +66,26 @@ class SyncResult:
         return ", ".join(parts)
 
 
+def _deployment() -> DocumentStore:
+    store = deployment_store()
+    if store is None:
+        raise StoreError("This community doesn't use the deployment's Dropbox")
+    return store
+
+
 def roles_for(path_lower: str) -> list[str] | None:
-    """Groups who may see a file at this Dropbox path, or None if it isn't shared."""
-    s = get_settings()
-    root = "/".join(p for p in s.dropbox_root.lower().split("/") if p)
-    parts = [p for p in path_lower.split("/") if p]
-    root_parts = root.split("/") if root else []
-    if parts[: len(root_parts)] != root_parts:
-        return None
-    folder = "/".join(parts[len(root_parts) : -1])  # path of the containing folder
-    for prefix, roles in s.dropbox_folder_map:  # deepest first
-        if folder == prefix or folder.startswith(prefix + "/"):
-            return roles
-    return None
+    """Groups who may see a file at this path in the deployment's Dropbox, or None."""
+    return _deployment().roles_for(path_lower)
 
 
-def _acquire(db: Session) -> bool:
+def _acquire(db: Session, key: str = SOURCE) -> bool:
     now = utcnow()
-    if db.scalar(select(SyncState).where(SyncState.source == SOURCE)) is None:
-        db.add(SyncState(source=SOURCE, last_summary={}, last_error=""))
+    if db.scalar(select(SyncState).where(SyncState.source == key)) is None:
+        db.add(SyncState(source=key, last_summary={}, last_error=""))
         db.commit()
     claimed = db.execute(
         update(SyncState)
-        .where(SyncState.source == SOURCE)
+        .where(SyncState.source == key)
         .where((SyncState.locked_until.is_(None)) | (SyncState.locked_until < now))
         .values(locked_until=now + LOCK_FOR, last_started_at=now)
     ).rowcount
@@ -94,10 +93,10 @@ def _acquire(db: Session) -> bool:
     return bool(claimed)
 
 
-def _release(db: Session, result: SyncResult) -> None:
+def _release(db: Session, key: str, result: SyncResult) -> None:
     db.execute(
         update(SyncState)
-        .where(SyncState.source == SOURCE)
+        .where(SyncState.source == key)
         .values(
             locked_until=None,
             last_finished_at=utcnow(),
@@ -108,14 +107,14 @@ def _release(db: Session, result: SyncResult) -> None:
     db.commit()
 
 
-def _renew(db: Session) -> None:
+def _renew(db: Session, key: str) -> None:
     db.execute(
-        update(SyncState).where(SyncState.source == SOURCE).values(locked_until=utcnow() + LOCK_FOR)
+        update(SyncState).where(SyncState.source == key).values(locked_until=utcnow() + LOCK_FOR)
     )
 
 
-def last_state(db: Session) -> SyncState | None:
-    return db.scalar(select(SyncState).where(SyncState.source == SOURCE))
+def last_state(db: Session, key: str = SOURCE) -> SyncState | None:
+    return db.scalar(select(SyncState).where(SyncState.source == key))
 
 
 def _title(name: str) -> str:
@@ -126,15 +125,17 @@ def _set_access(doc: Document, roles: list[str]) -> None:
     doc.access = [DocumentAccess(role=r) for r in roles]
 
 
-class MovedDuringSync(DropboxError):
+class MovedDuringSync(StoreError):
     """The file moved between the listing and the download; the next sync sees where."""
 
 
-def _ingest(db: Session, doc: Document, f: DropboxFile, client: DropboxClient) -> None:
-    data, now = client.download_with_meta(f.id)
+def _ingest(db: Session, doc: Document, f: StoreFile, store: DocumentStore) -> None:
+    data, now = store.download_with_meta(f.id)
     if now.path_lower != f.path_lower:
         # Indexing it under the listing's folder could give it the wrong audience.
-        raise MovedDuringSync("Moved in Dropbox while being read; it's checked again next time")
+        raise MovedDuringSync(
+            f"Moved in {store.title} while being read; it's checked again next time"
+        )
     doc.content_type = sniff_content_type(f.name, data, None)
     doc.size_bytes = len(data)
     doc.sha256 = hashlib.sha256(data).hexdigest()
@@ -151,33 +152,46 @@ def _mark_unreadable(db: Session, doc: Document, exc: Exception) -> None:
     db.commit()
 
 
+def sync_all(db: Session, *, actor: User | None = None) -> list[tuple[DocumentStore, SyncResult]]:
+    """Sync each of the current community's stores in turn; one that's busy is skipped."""
+    done = []
+    for store in stores(db):
+        try:
+            done.append((store, sync(db, actor=actor, store=store)))
+        except SyncBusy:
+            continue
+    return done
+
+
 def sync(
-    db: Session, *, actor: User | None = None, client: DropboxClient | None = None
+    db: Session, *, actor: User | None = None, store: DocumentStore | None = None
 ) -> SyncResult:
+    """Sync one store (by default the deployment's Dropbox)."""
     s = get_settings()
-    if not _acquire(db):
-        raise SyncBusy("A Dropbox sync is already running.")
+    store = store or _deployment()
+    key, what = store.key, store.title
+    if not _acquire(db, key):
+        raise SyncBusy(f"A {what} sync is already running.")
     result = SyncResult()
     try:
-        client = client or get_dropbox()
-        files = list(client.list_files(s.dropbox_root))
+        files = list(store.list_files())
         existing = {
-            d.source_id: d for d in db.scalars(select(Document).where(Document.source == SOURCE))
+            d.source_id: d for d in db.scalars(select(Document).where(Document.source == key))
         }
         active = [d for d in existing.values() if d.deleted_at is None]
         if not files and active:
             # An empty listing more likely means a wrong folder or lost access than a
             # board that deleted everything. Don't wipe the library on that signal.
             result.error = (
-                f"The Dropbox folder {s.dropbox_root} looks empty, so nothing was removed. "
-                "Check DROPBOX_ROOT and the app's access."
+                f"The {what} folder {store.root} looks empty, so nothing was removed. "
+                f"Check {store.root_setting} and the app's access."
             )
             return result
 
         max_bytes = s.dropbox_max_file_mb * 1024 * 1024
         seen: set[str] = set()
         for f in files:
-            roles = roles_for(f.path_lower)
+            roles = store.roles_for(f.path_lower)
             if roles is None:
                 result.skipped.append({"path": f.path_display, "reason": "not in a shared folder"})
                 continue
@@ -200,18 +214,18 @@ def sync(
                         content_type="application/octet-stream",
                         size_bytes=f.size,
                         sha256="",
-                        storage_key=f"dropbox:{f.id}",
-                        source=SOURCE,
+                        storage_key=f"{key}:{require_community()}:{f.id}"[:500],
+                        source=key,
                         source_id=f.id,
                         source_path=f.path_display[:1000],
                         status="processing",
                     )
                     _set_access(doc, roles)
                     db.add(doc)
-                    _ingest(db, doc, f, client)
+                    _ingest(db, doc, f, store)
                     audit(
                         db,
-                        "document.added_from_dropbox",
+                        f"document.added_from_{store.kind}",
                         actor=actor,
                         target_type="document",
                         target_id=doc.id,
@@ -235,7 +249,7 @@ def sync(
                         _set_access(doc, roles)
                         audit(
                             db,
-                            "document.access_changed_in_dropbox",
+                            f"document.access_changed_in_{store.kind}",
                             actor=actor,
                             target_type="document",
                             target_id=doc.id,
@@ -255,30 +269,30 @@ def sync(
                     db.commit()
                     if reread:
                         try:
-                            _ingest(db, doc, f, client)
-                        except (DropboxError, ExtractionError) as exc:
+                            _ingest(db, doc, f, store)
+                        except (StoreError, ExtractionError) as exc:
                             db.rollback()
                             # Old text under a new audience, or text known to be out of
-                            # date: drop it. A passing Dropbox error on a file whose folder
+                            # date: drop it. A passing store error on a file whose folder
                             # didn't change keeps the old text; the next sync tries again.
                             if access_changed or isinstance(exc, ExtractionError):
                                 _mark_unreadable(db, doc, exc)
                             raise
                         doc.deleted_at = None  # a restored file comes back only once read
                         result.updated.append(f.path_display)
-                _renew(db)  # a first import of many files can take a while
+                _renew(db, key)  # a first import of many files can take a while
                 db.commit()
-            except (DropboxError, ExtractionError) as exc:
+            except (StoreError, ExtractionError) as exc:
                 db.rollback()
                 result.failed.append({"path": f.path_display, "reason": str(exc)})
-                log.warning("dropbox sync: %s: %s", f.path_display, exc)
+                log.warning("%s sync: %s: %s", key, f.path_display, exc)
 
         for doc in active:
             if doc.source_id not in seen:
                 soft_delete(db, doc)
                 audit(
                     db,
-                    "document.removed_from_dropbox",
+                    f"document.removed_from_{store.kind}",
                     actor=actor,
                     target_type="document",
                     target_id=doc.id,
@@ -287,12 +301,19 @@ def sync(
                 result.removed.append(doc.source_path)
         db.commit()
         return result
-    except DropboxError as exc:
+    except StoreError as exc:
         db.rollback()
         result.error = str(exc)
-        log.error("dropbox sync failed: %s", exc)
+        log.error("%s sync failed: %s", key, exc)
         return result
     finally:
         db.rollback()  # nothing uncommitted is wanted here; clears a failed transaction
-        audit(db, "dropbox.synced", actor=actor, summary=result.summary(), error=result.error)
-        _release(db, result)
+        audit(
+            db,
+            f"{store.kind}.synced",
+            actor=actor,
+            store=store.name,
+            summary=result.summary(),
+            error=result.error,
+        )
+        _release(db, key, result)

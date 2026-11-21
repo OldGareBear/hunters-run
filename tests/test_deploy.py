@@ -257,6 +257,7 @@ def test_big_dropbox_files_redirect(client_for, db, docs, monkeypatch):
         def download_with_meta(self, file_id):
             return b"small file", meta(file_id)
 
+    monkeypatch.setattr(get_settings(), "document_source", "dropbox")
     monkeypatch.setattr(get_settings(), "dropbox_root", "/HOA Portal")
     monkeypatch.setattr(dbx, "get_dropbox", lambda for_request=False: FakeDropbox())
     big, small = db.scalars(select(Document).order_by(Document.id)).all()[:2]

@@ -4,27 +4,34 @@
 <section class="card">
   <h1>Add documents</h1>
   {% include "_errors.html" %}
-  <p>Documents live in the association's Dropbox, in the <strong>{{ root }}</strong> folder. Add, replace or delete files there and the portal picks up the change on its next check. The folder a file is in decides who can see it:</p>
+  {% if not stores %}
+  <p>No document store is connected for this association yet. An administrator of the portal connects one, such as a Dropbox folder, and documents added there show up here.</p>
+  {% else %}
+  <p>Documents live in {% if stores | length == 1 %}the association's {{ stores[0].title }}, in the <strong>{{ stores[0].root or "/" }}</strong> folder{% else %}the association's document stores below{% endif %}. Add, replace or delete files there and the portal picks up the change on its next check. The folder a file is in decides who can see it.</p>
+  <form method="post" action="/documents/sync" data-busy="Checking {{ what }}...">
+    {{ csrf_input(request) }}
+    <button class="primary">Check {{ what }} now</button>
+  </form>
+  {% endif %}
+</section>
+{% for st in stores %}
+<section class="card">
+  {% if stores | length > 1 %}<h2>{{ st.name }}</h2>{% endif %}
   <table class="table">
-    <thead><tr><th>Folder in Dropbox</th><th>Who can see files in it</th></tr></thead>
+    <thead><tr><th>Folder in {{ st.title }}</th><th>Who can see files in it</th></tr></thead>
     <tbody>
-    {% for name, roles in folders %}
-    <tr><td>{{ root }}/{{ name }}</td><td>{% for r in roles %}<span class="pill">{{ role_label(r) }}</span> {% endfor %}</td></tr>
+    {% for name, roles in st.folders %}
+    <tr><td>{{ st.root }}/{{ name }}</td><td>{% for r in roles %}<span class="pill">{{ role_label(r) }}</span> {% endfor %}</td></tr>
     {% endfor %}
     </tbody>
   </table>
   <p class="muted small">To change who can see a file, move it to another folder. Files anywhere else are ignored. Subfolders take the access of the folder they're in. PDF, Word (.docx), .txt and .md files are read by Hunter; scanned PDFs without text can't be.</p>
-  <form method="post" action="/documents/sync" data-busy="Checking Dropbox...">
-    {{ csrf_input(request) }}
-    <button class="primary">Check Dropbox now</button>
-  </form>
-</section>
-{% if state and state.last_finished_at %}
-<section class="card">
-  <h2>Last check</h2>
+  {% set state = st.state %}
+  {% if state and state.last_finished_at %}
+  <h3>Last check</h3>
   <p>{{ state.last_finished_at.strftime("%b %-d, %Y at %-I:%M %p") }} UTC{% if state.locked_until %} (a check is running now){% endif %}</p>
   {% if state.last_error %}<p class="bad">{{ state.last_error }}</p>{% endif %}
-  {% set r = summary %}
+  {% set r = st.summary %}
   <ul>
     <li>{{ (r.added or []) | length }} added, {{ (r.updated or []) | length }} updated, {{ (r.access_changed or []) | length }} moved between folders, {{ (r.removed or []) | length }} removed</li>
   </ul>
@@ -40,6 +47,7 @@
   {% elif r.skipped_count %}
   <p class="muted small">{{ r.skipped_count }} skipped (outside the shared folders, unsupported or too large). An administrator can see which.</p>
   {% endif %}
+  {% endif %}
 </section>
-{% endif %}
+{% endfor %}
 {% endblock %}

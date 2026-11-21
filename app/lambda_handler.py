@@ -96,6 +96,8 @@ def run_task(event: dict) -> dict:
     task = event.get("task")
     if task == "migrate":
         return _log(task, _migrate())
+    if task == "worker":  # the schedule's pass covers every community
+        return _log(task, _worker())
     with for_community(int(event.get("community_id") or DEFAULT_COMMUNITY_ID)):
         return _log(task, _community_task(task, event))
 
@@ -111,8 +113,6 @@ def _community_task(task: str | None, event: dict) -> str:
     elif task == "dropbox-sync":
         actor = event.get("actor_id")
         result = _dropbox_sync(int(actor) if actor else None)
-    elif task == "worker":
-        result = _worker()
     else:
         raise ValueError(f"unknown task {task!r}")
     return result

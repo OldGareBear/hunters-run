@@ -1,5 +1,5 @@
-"""Background worker: reads the inbox people cc, runs the weekly review, delivers the email
-outbox, syncs the Dropbox folder and prunes expired rows.
+"""Background worker: for every community, reads the inbox people cc, runs the weekly
+review, delivers the email outbox, syncs the document stores and prunes expired rows.
 
 Run: python -m app.worker            (loops forever)
      python -m app.worker --once     (one pass, e.g. from cron)
@@ -13,13 +13,13 @@ import signal
 import time
 from datetime import timedelta
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from app.config import get_settings
-from app.db import session_factory, utcnow
+from app.db import get_engine, session_factory, utcnow
 from app.email.outbox import deliver_pending
-from app.models import EmailMessage, LoginAttempt, PasswordReset, UserSession
-from app.tenancy import DEFAULT_COMMUNITY_ID, for_community
+from app.models import Community, EmailMessage, LoginAttempt, PasswordReset, UserSession
+from app.tenancy import for_community, require_community
 
 log = logging.getLogger("app.worker")
 _stop = False
@@ -49,17 +49,19 @@ def prune(db) -> None:
     db.commit()
 
 
-_last_sync = 0.0
-_last_review = 0.0
+# When this process last did each community's timed work, by community (and store).
+_last_sync: dict[tuple[int, str], float] = {}
+_last_review: dict[int, float] = {}
 REVIEW_CHECK_EVERY_SECONDS = 15 * 60
 
 
 def maybe_run_weekly_review(db, now: float, *, force: bool = False) -> None:
     """Run the weekly review once it's due (checked every 15 minutes, or now when forced)."""
-    global _last_review
-    if not force and _last_review and now - _last_review < REVIEW_CHECK_EVERY_SECONDS:
+    cid = require_community()
+    last = _last_review.get(cid)
+    if not force and last and now - last < REVIEW_CHECK_EVERY_SECONDS:
         return
-    _last_review = now
+    _last_review[cid] = now
     from app.services import weekly_review
 
     try:
@@ -86,30 +88,42 @@ def maybe_read_inbox(db) -> None:
 
 
 def maybe_sync(db, now: float, *, force: bool = False) -> None:
-    """Sync the Dropbox folder every DROPBOX_SYNC_MINUTES (several workers are safe)."""
-    global _last_sync
-    s = get_settings()
-    if s.document_source != "dropbox":
-        return
-    if not force and now - _last_sync < s.dropbox_sync_minutes * 60:
-        return
-    _last_sync = now
-    from app.services import dropbox_sync
+    """Sync each document store every DROPBOX_SYNC_MINUTES (several workers are safe)."""
+    from app.services import store_sync
+    from app.stores import stores
 
-    try:
-        result = dropbox_sync.sync(db)
-    except dropbox_sync.SyncBusy:
-        return
-    if result.error:
-        log.error("dropbox sync: %s", result.error)
-    else:
-        log.info("dropbox sync: %s", result.summary())
+    cid, every = require_community(), get_settings().dropbox_sync_minutes * 60
+    for store in stores(db):
+        last = _last_sync.get((cid, store.key), 0.0)
+        if not force and last and now - last < every:
+            continue
+        _last_sync[(cid, store.key)] = now
+        try:
+            result = store_sync.sync(db, store=store)
+        except store_sync.SyncBusy:
+            continue
+        if result.error:
+            log.error("community %s, %s sync: %s", cid, store.name, result.error)
+        else:
+            log.info("community %s, %s sync: %s", cid, store.name, result.summary())
+
+
+def community_ids() -> list[int]:
+    with get_engine().connect() as conn:  # communities has no row-level security
+        return list(conn.scalars(select(Community.id).order_by(Community.id)))
 
 
 def run_once(*, force_sync: bool = False) -> int:
-    """One pass. force_sync syncs Dropbox now, e.g. from a schedule that runs hourly."""
-    with for_community(DEFAULT_COMMUNITY_ID):
-        return _run_once(force_sync=force_sync)
+    """One pass over every community. force_sync syncs the stores now, e.g. from a schedule
+    that runs hourly. One community's failure doesn't stop the others'."""
+    sent = 0
+    for cid in community_ids():
+        with for_community(cid):
+            try:
+                sent += _run_once(force_sync=force_sync)
+            except Exception:
+                log.exception("worker pass failed for community %s", cid)
+    return sent
 
 
 def _run_once(*, force_sync: bool) -> int:
@@ -118,7 +132,11 @@ def _run_once(*, force_sync: bool) -> int:
         maybe_read_inbox(db)
         maybe_run_weekly_review(db, time.monotonic(), force=force_sync)
         sent = deliver_pending(db)
-        maybe_sync(db, time.monotonic(), force=force_sync)
+        try:
+            maybe_sync(db, time.monotonic(), force=force_sync)
+        except Exception:  # a store that can't be built mustn't stop the pruning
+            db.rollback()
+            log.exception("document sync failed")
         prune(db)
         return sent
     finally:

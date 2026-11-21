@@ -19,7 +19,8 @@ from app.models import AuditLog, Document, DocumentChunk
 from app.permissions import Role
 from app.rag.retrieval import retrieve
 from app.services import documents as doc_service
-from app.services import dropbox_sync
+from app.services import store_sync
+from app.stores import StoreError
 
 BOARD_TEXT = b"# Executive session\n\nThe board voted to refer Lot 7 to collections counsel."
 POOL_TEXT = b"# Pool rules\n\nThe pool is open from 10 AM to 8 PM daily."
@@ -144,7 +145,6 @@ def dropbox(monkeypatch):
     import app.dropbox as dbx
 
     monkeypatch.setattr(dbx, "get_dropbox", lambda for_request=False: client)
-    monkeypatch.setattr(dropbox_sync, "get_dropbox", lambda: client)
     fake.client = client
     return fake
 
@@ -195,7 +195,7 @@ def test_client_reports_missing_folder(dropbox):
     ],
 )
 def test_roles_for_path(dropbox, path, roles):
-    assert dropbox_sync.roles_for(path) == roles
+    assert store_sync.roles_for(path) == roles
 
 
 # --- sync ---------------------------------------------------------------------------
@@ -207,7 +207,7 @@ def test_sync_adds_indexes_and_applies_folder_permissions(dropbox, db, make_user
     dropbox.add("/HOA Portal/Everyone/photo.jpg", b"\xff\xd8")
     dropbox.add("/HOA Portal/Inbox/scan.pdf", b"%PDF-1.4")
 
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert result.error == ""
     assert sorted(result.added) == [
         "/HOA Portal/Board/Executive minutes.md",
@@ -230,18 +230,18 @@ def test_sync_adds_indexes_and_applies_folder_permissions(dropbox, db, make_user
 
     # A second run with nothing changed downloads nothing.
     before = dropbox.downloads
-    again = dropbox_sync.sync(db)
+    again = store_sync.sync(db)
     assert again.unchanged == 2 and not again.added and dropbox.downloads == before
 
 
 def test_moving_a_file_changes_who_can_see_it(dropbox, db, make_user):
     fid = dropbox.add("/HOA Portal/Everyone/Minutes.md", BOARD_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     owner = make_user(Role.HOMEOWNER)
     assert retrieve(db, owner, "Lot 7 collections counsel", min_score=-1)
 
     dropbox.move(fid, "/HOA Portal/Board/Minutes.md")
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert result.access_changed == ["/HOA Portal/Board/Minutes.md"]
     assert dropbox.downloads == 1  # same contents: permissions change without re-reading
     doc = _docs(db)["/HOA Portal/Board/Minutes.md"]
@@ -254,9 +254,9 @@ def test_moving_a_file_changes_who_can_see_it(dropbox, db, make_user):
 
 def test_edited_file_is_reindexed(dropbox, db, make_user):
     fid = dropbox.add("/HOA Portal/Everyone/Pool rules.md", POOL_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     dropbox.edit(fid, b"# Pool rules\n\nThe pool now closes at 9 PM on weekends.")
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert result.updated == ["/HOA Portal/Everyone/Pool rules.md"]
     owner = make_user(Role.HOMEOWNER)
     texts = " ".join(s.text for s in retrieve(db, owner, "When does the pool close?", min_score=-1))
@@ -266,25 +266,25 @@ def test_edited_file_is_reindexed(dropbox, db, make_user):
 def test_deleted_or_moved_out_files_are_removed_and_can_come_back(dropbox, db, make_user):
     a = dropbox.add("/HOA Portal/Everyone/A.md", POOL_TEXT)
     b = dropbox.add("/HOA Portal/Everyone/B.md", BOARD_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     dropbox.remove(a)
     dropbox.move(b, "/HOA Portal/Archive/B.md")
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert sorted(result.removed) == ["/HOA Portal/Everyone/A.md", "/HOA Portal/Everyone/B.md"]
     owner = make_user(Role.HOMEOWNER)
     assert retrieve(db, owner, "pool Lot 7", min_score=-1) == []
 
     dropbox.move(b, "/HOA Portal/Everyone/B.md")  # moved back
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert result.updated == ["/HOA Portal/Everyone/B.md"]
     assert _docs(db)["/HOA Portal/Everyone/B.md"].deleted_at is None
 
 
 def test_empty_listing_does_not_wipe_the_library(dropbox, db):
     fid = dropbox.add("/HOA Portal/Everyone/A.md", POOL_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     dropbox.remove(fid)
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert "looks empty" in result.error and result.removed == []
     assert _docs(db)["/HOA Portal/Everyone/A.md"].deleted_at is None
 
@@ -292,24 +292,24 @@ def test_empty_listing_does_not_wipe_the_library(dropbox, db):
 def test_unreadable_file_is_reported_and_others_continue(dropbox, db):
     dropbox.add("/HOA Portal/Everyone/fake.pdf", b"not really a pdf")
     dropbox.add("/HOA Portal/Everyone/Pool rules.md", POOL_TEXT)
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert [f["path"] for f in result.failed] == ["/HOA Portal/Everyone/fake.pdf"]
     assert result.added == ["/HOA Portal/Everyone/Pool rules.md"]
 
 
 def test_missing_folder_is_an_error_not_a_wipe(dropbox, db):
     dropbox.add("/HOA Portal/Everyone/A.md", POOL_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     dropbox.missing_root = True
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert "not found" in result.error
     assert _docs(db)["/HOA Portal/Everyone/A.md"].deleted_at is None
 
 
 def test_only_one_sync_runs_at_a_time(dropbox, db):
-    assert dropbox_sync._acquire(db)
-    with pytest.raises(dropbox_sync.SyncBusy):
-        dropbox_sync.sync(db)
+    assert store_sync._acquire(db)
+    with pytest.raises(store_sync.SyncBusy):
+        store_sync.sync(db)
 
 
 # --- web ------------------------------------------------------------------------------
@@ -364,7 +364,7 @@ def test_move_with_an_unreadable_edit_still_takes_away_access(
     dropbox, client_for, db, make_user, failure
 ):
     fid = dropbox.add("/HOA Portal/Everyone/Notes.txt", POOL_TEXT)
-    assert dropbox_sync.sync(db).error == ""
+    assert store_sync.sync(db).error == ""
     owner = client_for(Role.HOMEOWNER)
     doc_id = _docs(db)["/HOA Portal/Everyone/Notes.txt"].id
     assert owner.get(f"/documents/{doc_id}").status_code == 200
@@ -376,7 +376,7 @@ def test_move_with_an_unreadable_edit_still_takes_away_access(
     else:
         dropbox.edit(fid, b"# Notes\n\nNew text.")
         dropbox.unreadable.add(fid)
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert [f["path"] for f in result.failed] == ["/HOA Portal/Board/Notes.txt"]
 
     doc = _docs(db)["/HOA Portal/Board/Notes.txt"]
@@ -387,19 +387,19 @@ def test_move_with_an_unreadable_edit_still_takes_away_access(
     # Once the file is fixed, the next sync reads it.
     dropbox.unreadable.clear()
     dropbox.edit(fid, b"# Notes\n\nReadable again.")
-    assert dropbox_sync.sync(db).updated == ["/HOA Portal/Board/Notes.txt"]
+    assert store_sync.sync(db).updated == ["/HOA Portal/Board/Notes.txt"]
     assert _docs(db)["/HOA Portal/Board/Notes.txt"].status == "ready"
 
 
 def test_restored_file_that_cant_be_read_stays_hidden(dropbox, db):
     fid = dropbox.add("/HOA Portal/Everyone/A.md", POOL_TEXT)
     dropbox.add("/HOA Portal/Everyone/B.md", POOL_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     dropbox.move(fid, "/HOA Portal/Archive/A.md")
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     dropbox.move(fid, "/HOA Portal/Board/A.md")
     dropbox.unreadable.add(fid)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     doc = _docs(db)["/HOA Portal/Board/A.md"]
     assert doc.deleted_at is not None and doc.role_names == ["board"]
 
@@ -407,18 +407,18 @@ def test_restored_file_that_cant_be_read_stays_hidden(dropbox, db):
 def test_passing_dropbox_error_on_an_edit_keeps_the_old_text(dropbox, db, make_user):
     homeowner = make_user(Role.HOMEOWNER)
     fid = dropbox.add("/HOA Portal/Everyone/Pool rules.md", POOL_TEXT)
-    assert dropbox_sync.sync(db).error == ""
+    assert store_sync.sync(db).error == ""
     # A small edit in the same folder, and Dropbox has a bad minute while it's read.
     dropbox.edit(fid, POOL_TEXT + b"\n\nGuests must sign in.")
     dropbox.unreadable.add(fid)
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert [f["path"] for f in result.failed] == ["/HOA Portal/Everyone/Pool rules.md"]
     doc = _docs(db)["/HOA Portal/Everyone/Pool rules.md"]
     assert doc.status == "ready" and doc.error == ""
     assert retrieve(db, homeowner, "pool open")  # still answers from the old text
 
     dropbox.unreadable.clear()  # the next sync tries again
-    assert dropbox_sync.sync(db).updated == ["/HOA Portal/Everyone/Pool rules.md"]
+    assert store_sync.sync(db).updated == ["/HOA Portal/Everyone/Pool rules.md"]
     texts = " ".join(s.text for s in retrieve(db, homeowner, "guests sign in", min_score=-1))
     assert "Guests must sign in" in texts
 
@@ -428,11 +428,11 @@ def test_file_moved_while_being_read_waits_for_the_next_sync(dropbox, db, make_u
     homeowner = make_user(Role.HOMEOWNER)
     fid = dropbox.add("/HOA Portal/Everyone/Notes.md", POOL_TEXT)
     if known:
-        dropbox_sync.sync(db)
+        store_sync.sync(db)
     dropbox.edit(fid, BOARD_TEXT)
     # Listed under Everyone, but in Board/ by the time the sync downloads it.
     dropbox.move_on_download[fid] = "/HOA Portal/Board/Notes.md"
-    result = dropbox_sync.sync(db)
+    result = store_sync.sync(db)
     assert [f["path"] for f in result.failed] == ["/HOA Portal/Everyone/Notes.md"]
     assert all("collections" not in s.text for s in retrieve(db, homeowner, "Lot 7", min_score=-1))
     docs = _docs(db)
@@ -441,7 +441,7 @@ def test_file_moved_while_being_read_waits_for_the_next_sync(dropbox, db, make_u
     else:
         assert docs == {}
 
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     doc = _docs(db)["/HOA Portal/Board/Notes.md"]
     assert doc.role_names == ["board"] and doc.status == "ready"
     assert all("collections" not in s.text for s in retrieve(db, homeowner, "Lot 7", min_score=-1))
@@ -449,7 +449,7 @@ def test_file_moved_while_being_read_waits_for_the_next_sync(dropbox, db, make_u
 
 def test_download_checks_the_folder_the_file_is_in_now(dropbox, client_for, db):
     fid = dropbox.add("/HOA Portal/Everyone/Minutes.md", BOARD_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     doc_id = _docs(db)["/HOA Portal/Everyone/Minutes.md"].id
     owner = client_for(Role.HOMEOWNER)
     assert owner.get(f"/documents/{doc_id}/download").content == BOARD_TEXT
@@ -472,7 +472,7 @@ def test_download_checks_the_folder_the_file_is_in_now(dropbox, client_for, db):
 def test_file_that_grew_since_the_sync_goes_by_link(dropbox, client_for, db, monkeypatch):
     monkeypatch.setattr(get_settings(), "download_redirect_over_mb", 1)
     fid = dropbox.add("/HOA Portal/Everyone/Budget.md", POOL_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     doc_id = _docs(db)["/HOA Portal/Everyone/Budget.md"].id
     dropbox.edit(fid, POOL_TEXT + b"x" * (2 * 1024 * 1024))  # too big for a Lambda response
     resp = client_for(Role.HOMEOWNER).get(f"/documents/{doc_id}/download", follow_redirects=False)
@@ -482,7 +482,7 @@ def test_file_that_grew_since_the_sync_goes_by_link(dropbox, client_for, db, mon
 
 def test_reindex_of_a_moved_file_syncs_instead(dropbox, client_for, db, make_user):
     fid = dropbox.add("/HOA Portal/Everyone/Notes.md", POOL_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     doc_id = _docs(db)["/HOA Portal/Everyone/Notes.md"].id
     dropbox.move(fid, "/HOA Portal/Board/Notes.md")
     dropbox.edit(fid, BOARD_TEXT)
@@ -495,11 +495,11 @@ def test_reindex_of_a_moved_file_syncs_instead(dropbox, client_for, db, make_use
 
 def test_reindex_from_the_command_line_skips_moved_files(dropbox, db):
     fid = dropbox.add("/HOA Portal/Everyone/Notes.md", POOL_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     dropbox.move(fid, "/HOA Portal/Board/Notes.md")
     dropbox.edit(fid, BOARD_TEXT)
     doc = _docs(db)["/HOA Portal/Everyone/Notes.md"]
-    with pytest.raises(DropboxError, match="moved"):
+    with pytest.raises(StoreError, match="moved"):
         doc_service.index_document(db, doc)
 
 
@@ -508,7 +508,7 @@ def test_sync_report_hides_names_of_files_the_viewer_cant_see(dropbox, client_fo
     dropbox.add("/HOA Portal/Management/vendor notes.pdf", b"not a pdf")
     dropbox.add("/HOA Portal/Drafts/settlement draft.md", POOL_TEXT)
     dropbox.add("/HOA Portal/Everyone/Pool rules.md", POOL_TEXT)
-    dropbox_sync.sync(db)
+    store_sync.sync(db)
     mgr = client_for(Role.MANAGEMENT).get("/documents/upload").text
     assert "vendor notes" in mgr
     assert "executive session" not in mgr and "1 in folders you can't see" in mgr

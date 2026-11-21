@@ -80,19 +80,23 @@ def create_document(
 
 
 def read_bytes(doc: Document) -> bytes:
-    """The document's file: from Dropbox for synced documents, else from storage.
+    """The document's file: from its document store for synced documents, else storage.
 
-    A Dropbox file is fetched by id, wherever it is now. If it has moved to a folder
+    A store's file is fetched by id, wherever it is now. If it has moved to a folder
     with another audience since the last sync, its new contents must not be indexed
     under the old one, so that is an error until the sync catches up.
     """
-    if doc.source == "dropbox":
-        from app.dropbox import DropboxError, get_dropbox
-        from app.services.dropbox_sync import roles_for
+    if doc.from_store:
+        from sqlalchemy.orm import object_session
 
-        data, meta = get_dropbox().download_with_meta(doc.source_id)
-        if roles_for(meta.path_lower) != doc.role_names:
-            raise DropboxError("The file has moved in Dropbox since the last check")
+        from app.stores import StoreError, store_for
+
+        store = store_for(object_session(doc), doc.source)
+        if store is None:
+            raise StoreError("The document store this file came from isn't connected now")
+        data, meta = store.download_with_meta(doc.source_id)
+        if store.roles_for(meta.path_lower) != doc.role_names:
+            raise StoreError(f"The file has moved in {store.title} since the last check")
         return data
     return get_storage().get(doc.storage_key)
 

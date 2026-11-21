@@ -186,6 +186,9 @@ class Settings(BaseSettings):
     # Master key for encrypting uploaded files on disk. 32 bytes, urlsafe base64.
     # Generate: python -m app.cli generate-key
     storage_encryption_key: str = _secret()
+    # Seals each community's own passwords and each document store's token in the
+    # database (32 random bytes, base64). Only needed once a community or store has one.
+    secrets_encryption_key: str = _secret()
     local_storage_dir: str = "./var/documents"
     s3_bucket: str = ""
     s3_region: str = "us-east-1"
@@ -315,7 +318,7 @@ class Settings(BaseSettings):
     @property
     def dropbox_folder_map(self) -> list[tuple[str, list[str]]]:
         """(lower-cased folder path, roles), deepest folders first."""
-        return _parse_folder_roles(self.dropbox_folder_roles)
+        return parse_folder_roles(self.dropbox_folder_roles)
 
     @property
     def amenity_groups(self) -> list[AmenityGroup]:
@@ -387,7 +390,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_production(self) -> Settings:
-        _parse_folder_roles(self.dropbox_folder_roles)  # fail fast on a bad mapping
+        parse_folder_roles(self.dropbox_folder_roles)  # fail fast on a bad mapping
         if self.dropbox_namespace_id and not self.dropbox_namespace_id.strip().isdigit():
             raise ValueError("DROPBOX_NAMESPACE_ID must be a number, e.g. 1234567890")
         _amenity_groups(self.amenities)
@@ -450,22 +453,23 @@ class Settings(BaseSettings):
         return self
 
 
-def _parse_folder_roles(raw: str) -> list[tuple[str, list[str]]]:
+def parse_folder_roles(raw: str, what: str = "DROPBOX_FOLDER_ROLES") -> list[tuple[str, list[str]]]:
+    """{"folder": ["group", ...]} as (folder path, groups), deepest folders first."""
     shareable = {"board", "management", "homeowner"}
     try:
         data = json.loads(raw)
     except ValueError as exc:
-        raise ValueError("DROPBOX_FOLDER_ROLES must be a JSON object") from exc
+        raise ValueError(f"{what} must be a JSON object") from exc
     if not isinstance(data, dict) or not data:
-        raise ValueError("DROPBOX_FOLDER_ROLES must be a non-empty JSON object")
+        raise ValueError(f"{what} must be a non-empty JSON object")
     out = []
     for folder, roles in data.items():
         path = "/".join(p for p in str(folder).strip().lower().split("/") if p)
         if not path or not isinstance(roles, list) or not roles:
-            raise ValueError(f"DROPBOX_FOLDER_ROLES: bad entry for {folder!r}")
+            raise ValueError(f"{what}: bad entry for {folder!r}")
         bad = set(roles) - shareable
         if bad:
-            raise ValueError(f"DROPBOX_FOLDER_ROLES: unknown group(s) {sorted(bad)} for {folder!r}")
+            raise ValueError(f"{what}: unknown group(s) {sorted(bad)} for {folder!r}")
         out.append((path, sorted(set(roles))))
     return sorted(out, key=lambda item: item[0].count("/"), reverse=True)
 
@@ -475,6 +479,84 @@ def _amenity_groups(raw: str) -> list[AmenityGroup]:
     return parse_amenities(raw)
 
 
+# What each community (HOA) may set for itself, in communities.settings. Everything else
+# belongs to the whole deployment and comes only from the environment and the secret.
+COMMUNITY_FIELDS = frozenset(
+    {
+        "hoa_name",
+        "base_url",
+        "hoa_timezone",
+        "amenities",
+        "management_notify_emails",
+        "escalations_per_day",
+        "chat_daily_limit_per_user",
+        "chat_monthly_budget_usd",
+        "email_from",
+        "email_reply_to",
+        "smtp_username",
+        "inbox_address",
+        "duty_reminder_hour",
+        "weekly_review_enabled",
+        "weekly_review_day",
+        "weekly_review_lookahead_days",
+        "weekly_review_document_days",
+        "weekly_review_minutes_days",
+    }
+)
+
+
+# A community's own passwords. Set with `set-community-secret`; sealed in communities.secrets.
+COMMUNITY_SECRETS = frozenset({"smtp_password", "inbox_app_password"})
+
+# What a community other than the first never borrows from the deployment: who it is, where
+# it lives, who hears from it, and its mail and inbox credentials. Unset, these are the
+# defaults. (The deployment's Dropbox is the first community's only: see app.stores.)
+NOT_INHERITED = frozenset(
+    {
+        "hoa_name",
+        "base_url",
+        "management_notify_emails",
+        "email_from",
+        "email_reply_to",
+        "smtp_username",
+        "smtp_password",
+        "inbox_address",
+        "inbox_app_password",
+    }
+)
+
+
 @lru_cache
-def get_settings() -> Settings:
+def base_settings() -> Settings:
+    """The deployment's settings, before any community's own."""
     return Settings()
+
+
+def with_overrides(
+    base: Settings, overrides: dict[str, Any], *, inherit_all: bool = True
+) -> Settings:
+    """`base` with a community's own values, checked like any other settings.
+
+    inherit_all=False is for any community but the first: NOT_INHERITED start from their
+    defaults instead of the deployment's values."""
+    unknown = set(overrides) - COMMUNITY_FIELDS - COMMUNITY_SECRETS
+    if unknown:
+        raise ValueError(f"not a community setting: {', '.join(sorted(unknown))}")
+    if not overrides and inherit_all:
+        return base
+    values = base.model_dump()
+    if not inherit_all:
+        values.update({k: Settings.model_fields[k].get_default() for k in NOT_INHERITED})
+    return Settings.model_validate({**values, **overrides})
+
+
+def get_settings() -> Settings:
+    """The settings for the work at hand: the current community's, else the deployment's."""
+    from app.tenancy import current_community_id
+
+    cid = current_community_id()
+    if cid is None:
+        return base_settings()
+    from app.communities import settings_for
+
+    return settings_for(cid)
