@@ -475,6 +475,55 @@ def _amenity_groups(raw: str) -> list[AmenityGroup]:
     return parse_amenities(raw)
 
 
+# What each community (HOA) may set for itself, in communities.settings. Everything else
+# belongs to the whole deployment and comes only from the environment and the secret.
+COMMUNITY_FIELDS = frozenset(
+    {
+        "hoa_name",
+        "base_url",
+        "hoa_timezone",
+        "amenities",
+        "management_notify_emails",
+        "escalations_per_day",
+        "chat_daily_limit_per_user",
+        "chat_monthly_budget_usd",
+        "email_from",
+        "email_reply_to",
+        "dropbox_root",
+        "dropbox_folder_roles",
+        "duty_reminder_hour",
+        "weekly_review_enabled",
+        "weekly_review_day",
+        "weekly_review_lookahead_days",
+        "weekly_review_document_days",
+        "weekly_review_minutes_days",
+    }
+)
+
+
 @lru_cache
-def get_settings() -> Settings:
+def base_settings() -> Settings:
+    """The deployment's settings, before any community's own."""
     return Settings()
+
+
+def with_overrides(base: Settings, overrides: dict[str, Any]) -> Settings:
+    """`base` with a community's own values, checked like any other settings."""
+    unknown = set(overrides) - COMMUNITY_FIELDS
+    if unknown:
+        raise ValueError(f"not a community setting: {', '.join(sorted(unknown))}")
+    if not overrides:
+        return base
+    return Settings.model_validate({**base.model_dump(), **overrides})
+
+
+def get_settings() -> Settings:
+    """The settings for the work at hand: the current community's, else the deployment's."""
+    from app.tenancy import current_community_id
+
+    cid = current_community_id()
+    if cid is None:
+        return base_settings()
+    from app.communities import settings_for
+
+    return settings_for(cid)
