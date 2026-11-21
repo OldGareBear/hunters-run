@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.communities import community_for_scope
 from app.config import get_settings
 from app.db import session_factory
 from app.routes import (
@@ -34,7 +35,7 @@ from app.security.auth import (
     csrf_protect,
     set_csrf_cookie,
 )
-from app.tenancy import DEFAULT_COMMUNITY_ID, for_community
+from app.tenancy import for_community
 from app.web import FLASH_COOKIE, redirect, render
 
 log = logging.getLogger(__name__)
@@ -54,8 +55,8 @@ class CommunityMiddleware:
 
 
 def community_for(scope) -> int:
-    """The community a request is for. There is one so far; web addresses come next."""
-    return DEFAULT_COMMUNITY_ID
+    """The community a request is for, by its web address (app/communities.py)."""
+    return community_for_scope(scope)
 
 
 CSP = (

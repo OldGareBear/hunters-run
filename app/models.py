@@ -48,6 +48,9 @@ class Community(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     slug: Mapped[str] = mapped_column(String(63), unique=True)
     name: Mapped[str] = mapped_column(String(200), default="")
+    # The community's own settings (app.config.COMMUNITY_FIELDS); the rest are inherited
+    # from the deployment. Its web address is its base_url.
+    settings: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     created_at: Mapped[datetime] = _ts(default=utcnow)
 
 

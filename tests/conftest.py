@@ -33,6 +33,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 from app import db as app_db  # noqa: E402
+from app.communities import clear_cache as clear_community_cache  # noqa: E402
 from app.db import Base  # noqa: E402
 from app.email.providers import get_provider  # noqa: E402
 from app.models import Community, User  # noqa: E402
@@ -54,7 +55,10 @@ def database():
     Base.metadata.create_all(engine)
     with engine.begin() as conn:
         conn.execute(Community.__table__.insert().values(id=DEFAULT_COMMUNITY_ID, slug="default"))
+        if engine.dialect.name == "postgresql":  # as migration 0009 does
+            conn.execute(text("SELECT setval(pg_get_serial_sequence('communities', 'id'), 1)"))
     get_provider().sent.clear()
+    clear_community_cache()
     with for_community(DEFAULT_COMMUNITY_ID):
         yield
     Base.metadata.drop_all(engine)

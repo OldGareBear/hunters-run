@@ -10,7 +10,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
-from app.config import get_settings
+from app.config import base_settings
 
 
 class Base(DeclarativeBase):
@@ -48,7 +48,7 @@ def configure(url: str | None = None) -> None:
     global _engine, _SessionLocal
     if _engine is not None:
         _engine.dispose()
-    s = get_settings()
+    s = base_settings()
     _engine = make_engine(url or s.database_url, null_pool=s.database_null_pool and not url)
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
 
