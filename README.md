@@ -185,6 +185,7 @@ The app refuses to start with `APP_ENV=production` unless the settings are produ
 2. In the Dropbox App Console, create an app with **Scoped access** and **Full Dropbox** access. Under Permissions, enable only `files.metadata.read` and `files.content.read`. The portal can then read but never change anything. Full Dropbox access lets it reach that account's shared folder, which is another reason to connect a dedicated HOA account rather than someone's personal one.
 3. Run `python -m app.cli dropbox-auth` on your own computer. It asks for the app key and secret, gives you a link to approve while signed in to that Dropbox account, and prints a refresh token.
 4. `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` and `DROPBOX_REFRESH_TOKEN` go in the secret (DEPLOY.md, step 4). Set `DROPBOX_ROOT` if you used another folder name.
+5. **Team space:** if the folder is in a Dropbox team (business) account's team folder, the portal can't reach it by path from the member's own folder. Set `DROPBOX_NAMESPACE_ID` (in the secret is fine) to the team folder's namespace id and keep `DROPBOX_ROOT` as the path inside it, e.g. `/HOA Portal`. Or set it to the team's root namespace id (`root_info.root_namespace_id` from Dropbox's `users/get_current_account`, which differs from `home_namespace_id` in a team space) and make `DROPBOX_ROOT` start with the team folder's name. Every Dropbox call then sends the `Dropbox-API-Path-Root` header for that namespace. Personal accounts leave it empty.
 
 ### Running it somewhere else
 

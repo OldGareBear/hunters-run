@@ -69,8 +69,15 @@ class DropboxClient:
         max_retries: int = 3,
         timeout: float | httpx.Timeout = 60,
         max_wait: float = 60,
+        namespace_id: str = "",
     ) -> None:
         self._creds = (app_key, app_secret, refresh_token)
+        # Paths are read inside this namespace (a team space or team folder) when set.
+        self._path_root = (
+            json.dumps({".tag": "namespace_id", "namespace_id": namespace_id.strip()})
+            if namespace_id.strip()
+            else None
+        )
         self._http = httpx.Client(timeout=timeout, transport=transport)
         self._token: str | None = None
         self._token_expires = 0.0
@@ -101,6 +108,8 @@ class DropboxClient:
         resp: httpx.Response | None = None
         for attempt in range(self._max_retries + 1):
             headers = {"Authorization": f"Bearer {self._access_token()}"}
+            if self._path_root:
+                headers["Dropbox-API-Path-Root"] = self._path_root
             if arg is not None:
                 headers["Dropbox-API-Arg"] = json.dumps(arg)  # ASCII-escaped, as required
             try:
@@ -132,6 +141,11 @@ class DropboxClient:
             pass
         if resp.status_code == 409 and "not_found" in summary:
             return DropboxError(f"{what}: not found in Dropbox")
+        if resp.status_code == 422:  # the path root (DROPBOX_NAMESPACE_ID) was refused
+            return DropboxError(
+                f"{what}: Dropbox refused DROPBOX_NAMESPACE_ID ({summary or 'invalid root'}). "
+                "Check it's a namespace the connected account can read."
+            )
         return DropboxError(f"{what} failed ({resp.status_code} {summary})".strip())
 
     def list_files(self, root: str) -> Iterator[DropboxFile]:
@@ -194,5 +208,6 @@ def get_dropbox(for_request: bool = False) -> DropboxClient:
         app_key=s.dropbox_app_key,
         app_secret=s.dropbox_app_secret,
         refresh_token=s.dropbox_refresh_token,
+        namespace_id=s.dropbox_namespace_id,
         **(REQUEST_LIMITS if for_request else {}),
     )

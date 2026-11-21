@@ -159,6 +159,11 @@ class Settings(BaseSettings):
     dropbox_app_secret: str = _secret()
     dropbox_refresh_token: str = _secret()
     dropbox_root: str = "/HOA Portal"
+    # For a Dropbox team space, the namespace that DROPBOX_ROOT is inside: a team folder's
+    # own namespace id (then DROPBOX_ROOT is the path inside it), or the team's root
+    # namespace (then DROPBOX_ROOT starts with the team folder's name). Empty means the
+    # connected account's own folder, which is right for a personal or older team account.
+    dropbox_namespace_id: str = ""
     # Subfolder (relative to DROPBOX_ROOT) -> groups who can see files in it. A file
     # takes the deepest matching folder; files outside every listed folder are ignored.
     dropbox_folder_roles: str = json.dumps(
@@ -383,6 +388,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _check_production(self) -> Settings:
         _parse_folder_roles(self.dropbox_folder_roles)  # fail fast on a bad mapping
+        if self.dropbox_namespace_id and not self.dropbox_namespace_id.strip().isdigit():
+            raise ValueError("DROPBOX_NAMESPACE_ID must be a number, e.g. 1234567890")
         _amenity_groups(self.amenities)
         try:
             ZoneInfo(self.hoa_timezone)
