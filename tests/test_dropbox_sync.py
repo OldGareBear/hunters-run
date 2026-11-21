@@ -540,3 +540,84 @@ def test_web_requests_wait_briefly_for_dropbox(monkeypatch):
     with pytest.raises(DropboxError):
         client.download("id:x")
     assert len(calls) == 2 and waits == [2.0]  # one retry, after 2 s rather than 5 minutes
+
+
+@pytest.mark.parametrize("namespace_id", ["", "12345"])
+def test_team_space_reads_inside_its_namespace(namespace_id):
+    """A team folder in a Dropbox team space is outside the member's own folder, so every
+    call names its namespace; a personal account sends no path root at all."""
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth2/token"):
+            assert "dropbox-api-path-root" not in request.headers
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 14400})
+        seen.append(request.headers.get("dropbox-api-path-root"))
+        meta = {"id": "id:a", "name": "a.txt", "path_lower": "/hoa portal/everyone/a.txt"}
+        if request.url.path.endswith("/files/list_folder"):
+            return httpx.Response(200, json={"entries": [{".tag": "file", **meta}]})
+        if request.url.path.endswith("/files/download"):
+            return httpx.Response(
+                200, content=b"x", headers={"Dropbox-API-Result": json.dumps(meta)}
+            )
+        return httpx.Response(200, json={"link": "https://dl.example/a", "metadata": meta})
+
+    client = DropboxClient(
+        app_key="k",
+        app_secret="s",
+        refresh_token="r",
+        transport=httpx.MockTransport(handler),
+        namespace_id=namespace_id,
+    )
+    assert [f.id for f in client.list_files("/HOA Portal")] == ["id:a"]
+    client.download("id:a")
+    client.temporary_link("id:a")
+    expected = (
+        json.dumps({".tag": "namespace_id", "namespace_id": "12345"}) if namespace_id else None
+    )
+    assert seen == [expected] * 3
+
+
+def test_a_refused_namespace_says_which_setting(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth2/token"):
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 14400})
+        return httpx.Response(422, json={"error_summary": "no_permission/"})
+
+    client = DropboxClient(
+        app_key="k",
+        app_secret="s",
+        refresh_token="r",
+        transport=httpx.MockTransport(handler),
+        namespace_id="999",
+    )
+    with pytest.raises(DropboxError, match="DROPBOX_NAMESPACE_ID"):
+        list(client.list_files("/HOA Portal"))
+
+
+def test_namespace_id_must_be_a_number(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("DROPBOX_NAMESPACE_ID", "ns:12345")
+    with pytest.raises(ValueError, match="DROPBOX_NAMESPACE_ID must be a number"):
+        Settings()
+    monkeypatch.setenv("DROPBOX_NAMESPACE_ID", "12345")
+    assert Settings().dropbox_namespace_id == "12345"
+
+
+def test_the_client_uses_the_namespace_setting(monkeypatch):
+    import app.dropbox as dbx
+
+    s = get_settings()
+    for name, value in [
+        ("dropbox_app_key", "k"),
+        ("dropbox_app_secret", "s"),
+        ("dropbox_refresh_token", "r"),
+        ("dropbox_namespace_id", "777"),
+    ]:
+        monkeypatch.setattr(s, name, value)
+    dbx.get_dropbox.cache_clear()
+    try:
+        assert '"namespace_id": "777"' in dbx.get_dropbox()._path_root
+    finally:
+        dbx.get_dropbox.cache_clear()

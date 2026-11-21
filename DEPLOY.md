@@ -116,6 +116,8 @@ Put everything in a file outside the repository, for example `~/hoa-secret.json`
 }
 ```
 
+If the Dropbox folder is in a **team space** (a Dropbox team folder rather than your own folder), also add `"DROPBOX_NAMESPACE_ID": "the team folder's namespace id"`; README.md, Documents (Dropbox), says how to find it. Leave it out for a personal Dropbox.
+
 Then store it and delete the file:
 
 ```
