@@ -95,28 +95,41 @@ First, the Gmail account the portal sends from:
 2. Turn on **2-Step Verification** for it (Google Account → Security). App passwords need it.
 3. Create an **app password** (Google Account → Security → 2-Step Verification → App passwords, or search the account settings for "App passwords"). Name it "HOA portal". Google shows a 16-letter password once; copy it. It only lets the portal send and read mail, can't change the account, and you can revoke it there at any time.
 
-Then make a random session key:
+Then create the secret file, outside the repository. In AWS CloudShell, paste this. It writes `~/hoa-secret.json`, readable only by you, with a random `SECRET_KEY` already filled in and a placeholder for everything else (it won't overwrite a file that's already there):
 
 ```
-python -c "import secrets; print(secrets.token_urlsafe(48))"
-```
-
-Put everything in a file outside the repository, for example `~/hoa-secret.json`:
-
-```json
+if [ -e ~/hoa-secret.json ]; then echo "You already have ~/hoa-secret.json; open it with: nano ~/hoa-secret.json"; else
+umask 077
+cat > ~/hoa-secret.json <<EOF
 {
-  "SECRET_KEY": "the random value from above",
-  "DATABASE_URL": "postgresql+psycopg://…?sslmode=require",
-  "DROPBOX_APP_KEY": "…",
-  "DROPBOX_APP_SECRET": "…",
-  "DROPBOX_REFRESH_TOKEN": "…",
-  "ANTHROPIC_API_KEY": "…",
-  "SMTP_USERNAME": "yourhoa@gmail.com",
-  "SMTP_PASSWORD": "the 16-letter app password, without spaces"
+  "SECRET_KEY": "$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')",
+  "DATABASE_URL": "PASTE_NEON_CONNECTION_STRING",
+  "ANTHROPIC_API_KEY": "PASTE_ANTHROPIC_KEY",
+  "SMTP_USERNAME": "PASTE_HOA_GMAIL_ADDRESS",
+  "SMTP_PASSWORD": "PASTE_16_LETTER_APP_PASSWORD",
+  "DROPBOX_APP_KEY": "PASTE_DROPBOX_APP_KEY",
+  "DROPBOX_APP_SECRET": "PASTE_DROPBOX_APP_SECRET",
+  "DROPBOX_REFRESH_TOKEN": "PASTE_DROPBOX_REFRESH_TOKEN",
+  "DROPBOX_NAMESPACE_ID": ""
 }
+EOF
+echo "Created ~/hoa-secret.json"
+fi
 ```
 
-If the Dropbox folder is in a **team space** (a Dropbox team folder rather than your own folder), also add `"DROPBOX_NAMESPACE_ID": "the team folder's namespace id"`; README.md, Documents (Dropbox), says how to find it. Leave it out for a personal Dropbox.
+Open it with `nano ~/hoa-secret.json` and replace each `PASTE_…` value, keeping the quotes:
+
+- `DATABASE_URL`: the Neon connection string from step 2 (`postgresql+psycopg://…?sslmode=require`).
+- `ANTHROPIC_API_KEY`: the key from step 3.
+- `SMTP_USERNAME` and `SMTP_PASSWORD`: the HOA's Gmail address and its 16-letter app password from above, without spaces.
+- `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` and `DROPBOX_REFRESH_TOKEN`: from the Dropbox app; README.md, Documents (Dropbox), says how to get them.
+- `DROPBOX_NAMESPACE_ID`: only if the Dropbox folder is in a **team space** (a Dropbox team folder rather than your own folder), the team folder's namespace id; the same README section says how to find it. Leave it `""` for a personal Dropbox.
+
+Save with Ctrl+O and Enter, then quit with Ctrl+X. Typing the values in the editor, not on the command line, keeps them out of your shell history. Check the file is valid JSON:
+
+```
+python3 -m json.tool ~/hoa-secret.json > /dev/null && echo OK
+```
 
 Then store it and delete the file:
 
