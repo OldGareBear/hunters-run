@@ -1,3 +1,4 @@
+import contextvars
 import threading
 
 import pytest
@@ -132,7 +133,10 @@ def test_concurrent_sends_queue_once(client_for, make_user, db):
         finally:
             s.close()
 
-    threads = [threading.Thread(target=send) for _ in range(2)]
+    # A thread starts with no community; give each the test's.
+    threads = [
+        threading.Thread(target=contextvars.copy_context().run, args=(send,)) for _ in range(2)
+    ]
     for t in threads:
         t.start()
     for t in threads:

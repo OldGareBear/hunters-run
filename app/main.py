@@ -34,9 +34,29 @@ from app.security.auth import (
     csrf_protect,
     set_csrf_cookie,
 )
+from app.tenancy import DEFAULT_COMMUNITY_ID, for_community
 from app.web import FLASH_COOKIE, redirect, render
 
 log = logging.getLogger(__name__)
+
+
+class CommunityMiddleware:
+    """Runs each request, and the background work it starts, for one community."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        with for_community(community_for(scope)):
+            await self.app(scope, receive, send)
+
+
+def community_for(scope) -> int:
+    """The community a request is for. There is one so far; web addresses come next."""
+    return DEFAULT_COMMUNITY_ID
+
 
 CSP = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
@@ -53,6 +73,7 @@ def create_app() -> FastAPI:
         redoc_url=None,
         openapi_url=None if settings.is_production else "/openapi.json",
     )
+    app.add_middleware(CommunityMiddleware)
     static_dir = Path(__file__).resolve().parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 

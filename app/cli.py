@@ -218,7 +218,10 @@ def main() -> None:
     sub.add_parser("seed").set_defaults(func=cmd_seed)
     sub.add_parser("reindex").set_defaults(func=cmd_reindex)
     args = parser.parse_args()
-    args.func(args)
+    from app.tenancy import DEFAULT_COMMUNITY_ID, for_community
+
+    with for_community(DEFAULT_COMMUNITY_ID):
+        args.func(args)
 
 
 if __name__ == "__main__":

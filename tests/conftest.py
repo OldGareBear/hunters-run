@@ -35,9 +35,10 @@ from sqlalchemy import text  # noqa: E402
 from app import db as app_db  # noqa: E402
 from app.db import Base  # noqa: E402
 from app.email.providers import get_provider  # noqa: E402
-from app.models import User  # noqa: E402
+from app.models import Community, User  # noqa: E402
 from app.permissions import Role  # noqa: E402
 from app.security.passwords import hash_password  # noqa: E402
+from app.tenancy import DEFAULT_COMMUNITY_ID, for_community  # noqa: E402
 
 PASSWORD = "correct horse battery"
 
@@ -51,8 +52,11 @@ def database():
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(Community.__table__.insert().values(id=DEFAULT_COMMUNITY_ID, slug="default"))
     get_provider().sent.clear()
-    yield
+    with for_community(DEFAULT_COMMUNITY_ID):
+        yield
     Base.metadata.drop_all(engine)
 
 

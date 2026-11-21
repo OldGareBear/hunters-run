@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.db import session_factory, utcnow
 from app.email.outbox import deliver_pending
 from app.models import EmailMessage, LoginAttempt, PasswordReset, UserSession
+from app.tenancy import DEFAULT_COMMUNITY_ID, for_community
 
 log = logging.getLogger("app.worker")
 _stop = False
@@ -107,6 +108,11 @@ def maybe_sync(db, now: float, *, force: bool = False) -> None:
 
 def run_once(*, force_sync: bool = False) -> int:
     """One pass. force_sync syncs Dropbox now, e.g. from a schedule that runs hourly."""
+    with for_community(DEFAULT_COMMUNITY_ID):
+        return _run_once(force_sync=force_sync)
+
+
+def _run_once(*, force_sync: bool) -> int:
     db = session_factory()()
     try:
         maybe_read_inbox(db)

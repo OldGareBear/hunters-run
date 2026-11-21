@@ -81,7 +81,7 @@ def roles_for(path_lower: str) -> list[str] | None:
 
 def _acquire(db: Session) -> bool:
     now = utcnow()
-    if db.get(SyncState, SOURCE) is None:
+    if db.scalar(select(SyncState).where(SyncState.source == SOURCE)) is None:
         db.add(SyncState(source=SOURCE, last_summary={}, last_error=""))
         db.commit()
     claimed = db.execute(
@@ -115,7 +115,7 @@ def _renew(db: Session) -> None:
 
 
 def last_state(db: Session) -> SyncState | None:
-    return db.get(SyncState, SOURCE)
+    return db.scalar(select(SyncState).where(SyncState.source == SOURCE))
 
 
 def _title(name: str) -> str:

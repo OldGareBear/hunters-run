@@ -16,6 +16,7 @@ from functools import lru_cache
 from fastapi import BackgroundTasks
 
 from app.config import get_settings
+from app.tenancy import require_community
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ def run_later(
 ) -> None:
     """Run `task` on the tasks function if there is one, else `local(**payload)` in-process."""
     if get_settings().tasks_function_name:
-        background.add_task(invoke_task, task, **payload)
+        # The tasks function runs it for the community this request is for.
+        background.add_task(invoke_task, task, community_id=require_community(), **payload)
     else:
         background.add_task(local, **payload)
