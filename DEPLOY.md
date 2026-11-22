@@ -199,7 +199,7 @@ git checkout -q main && git pull -q && ./scripts/create-admin.sh
 
 It ends with "Created administrator …". Sign in at the portal's address (the deploy's summary in the Actions tab shows it) and invite everyone else from the **People** page. Running the script again for the same address only says that the account already exists. The first Dropbox import runs within the hour, or press **Check Dropbox now** on the Documents page.
 
-Outside CloudShell the script needs the AWS CLI signed in to the same account and Python 3.12 or newer. If you deployed to another region, run it as `AWS_REGION=your-region ./scripts/create-admin.sh`.
+Outside CloudShell the script needs the AWS CLI signed in to the same account and Python 3.12 or newer. If you deployed to another region, run it as `HOA_REGION=your-region ./scripts/create-admin.sh`. It ignores `AWS_REGION`, because CloudShell sets that to whichever region its tab is in.
 
 ### 9. Optional: your own web address
 

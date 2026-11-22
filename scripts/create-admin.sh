@@ -9,7 +9,8 @@
 # administrator's password. Safe to run again: it says so if the account already exists.
 set -euo pipefail
 
-REGION="${AWS_REGION:-us-east-1}"
+# HOA_REGION, not AWS_REGION: CloudShell sets AWS_REGION to whichever region its tab is in.
+REGION="${HOA_REGION:-us-east-1}"
 SECRET_ID="${SECRET_ID:-hoa-portal/production}"
 VENV="${HOA_VENV:-$HOME/.hoa-portal-venv}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
