@@ -288,6 +288,11 @@ class Settings(BaseSettings):
     doc_sorting_per_pass: int = Field(default=60, ge=1, le=1000)
     doc_sorting_batch: int = Field(default=15, ge=1, le=50)
     doc_sorting_excerpt_chars: int = Field(default=1500, ge=0, le=20_000)
+    # Action items read from meeting minutes and suggested as one-time duties.
+    action_items_enabled: bool = True
+    action_items_days: int = Field(default=120, ge=1, le=3650)  # only minutes this recent
+    action_items_per_pass: int = Field(default=3, ge=1, le=50)
+    action_items_max_chars: int = Field(default=20_000, ge=1000, le=200_000)
 
     # --- Inbox to cc ------------------------------------------------------------
     # A dedicated Gmail address board and management members cc on email chains. The

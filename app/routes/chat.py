@@ -44,8 +44,23 @@ def chat_index(
     request: Request, user: User = Depends(require_perm(Perm.CHAT)), db: Session = Depends(get_db)
 ):
     return render(
-        request, "chat/chat.html", conversations=_recent(db, user), conv=None, **_limits(db, user)
+        request,
+        "chat/chat.html",
+        conversations=_recent(db, user),
+        conv=None,
+        action_items=_action_items(db, user),
+        **_limits(db, user),
     )
+
+
+def _action_items(db: Session, user: User) -> int:
+    """How many action items from minutes wait for this person to add or reject."""
+    if not has_perm(user, Perm.DUTIES_MANAGE):
+        return 0
+    from app.services import action_items, duty_suggestions
+
+    rows = duty_suggestions.open_for(db, user)
+    return sum(1 for r in rows if r.source == action_items.SOURCE)
 
 
 def _limits(db: Session, user: User) -> dict:

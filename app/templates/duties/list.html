@@ -17,6 +17,26 @@
   </table>
 </section>
 
+<section class="card" id="action-items">
+  <div class="head-row"><h2>Suggested from meeting minutes</h2>
+    <form method="post" action="/duties/suggestions/minutes" class="inline">{{ csrf_input(request) }}<button>Read new minutes</button></form></div>
+  <p class="muted small">The assistant reads new meeting minutes for things someone agreed to do, and suggests each one here with who it thinks is responsible and when it's due. Add it as it is, change who, when or the wording first, or reject it. Nothing goes on the calendar until you add it.</p>
+  {% if action_items %}
+  <table class="table">
+    <thead><tr><th>Action item</th><th>Who</th><th>Due</th><th>From</th><th></th></tr></thead>
+    <tbody>{% for x in action_items %}
+      <tr><td>{{ x.title }}{% if x.details %}<div class="muted small">{{ x.details }}</div>{% endif %}{% if x.repeat != "none" %}<div class="muted small">Repeats {{ x.repeat }}</div>{% endif %}</td>
+      <td class="small">{% for o in x.owners %}{{ names.get(o) or (role_label(o) if "@" not in o else o) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td class="nowrap">{{ x.due.strftime("%b") }} {{ x.due.day }}{% if x.due.year != today.year %}, {{ x.due.year }}{% endif %}</td>
+      <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">Minutes</a>{% endfor %}</td>
+      <td class="nowrap"><form method="post" action="/duties/suggestions/{{ x.id }}/add" class="inline">{{ csrf_input(request) }}<button class="primary">Add</button></form>
+        <a href="/duties/new?suggestion={{ x.id }}">Edit and add</a>
+        <form method="post" action="/duties/suggestions/{{ x.id }}/dismiss" class="inline">{{ csrf_input(request) }}<button class="link">Reject</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="muted">No action items waiting.</p>{% endif %}
+</section>
+
 <section class="card" id="suggestions">
   <div class="head-row"><h2>Possibly missing</h2>
     <form method="post" action="/duties/suggestions/look" class="inline">{{ csrf_input(request) }}<button>Look for missing duties</button></form></div>
@@ -26,7 +46,7 @@
     <thead><tr><th>Duty</th><th>Repeats</th><th>Why</th><th></th></tr></thead>
     <tbody>{% for x in suggestions %}
       <tr><td>{{ x.title }}{% if x.details %}<div class="muted small">{{ x.details }}</div>{% endif %}</td>
-      <td>{{ x.repeat | capitalize }}<div class="muted small">from {{ x.due.strftime("%b") }} {{ x.due.day }}</div></td>
+      <td>{{ repeat_label(x.repeat) }}<div class="muted small">from {{ x.due.strftime("%b") }} {{ x.due.day }}</div></td>
       <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">Source</a>{% endfor %}</td>
       <td class="nowrap"><a class="button primary" href="/duties/new?suggestion={{ x.id }}">Add</a>
         <form method="post" action="/duties/suggestions/{{ x.id }}/dismiss" class="inline">{{ csrf_input(request) }}<button class="link">Dismiss</button></form></td></tr>
@@ -41,7 +61,7 @@
     <thead><tr><th>Duty</th><th>Repeats</th><th>Next due</th><th>Usually done by</th><th></th></tr></thead>
     <tbody>{% for d in duties %}
       <tr><td><a href="/duties/{{ d.id }}">{{ d.title }}</a></td>
-      <td>{{ d.repeat | capitalize }}</td>
+      <td>{{ repeat_label(d.repeat) }}</td>
       <td>{% set nd = next_due[d.id] %}{% if nd %}{{ nd.isoformat() }}{% else %}<span class="muted">Done</span>{% endif %}</td>
       <td class="small">{% for o in d.owners %}{{ role_label(o) if "@" not in o else o }}{% if not loop.last %}, {% endif %}{% endfor %}{% if d.hard_deadline %} <span class="pill">Hard deadline</span>{% endif %}</td>
       <td><form method="post" action="/duties/{{ d.id }}/delete" class="inline" data-confirm="Delete this duty? The weekly review stops raising it.">{{ csrf_input(request) }}<button class="link danger">Delete</button></form></td></tr>
@@ -54,7 +74,7 @@
   <p class="muted small">Either of two layouts, as an Excel file (.xlsx) or a CSV:</p>
   <ul class="muted small">
     <li><strong>A month calendar:</strong> January to December across the top, days 1 to 31 down the first column, and a task in each cell. Every task repeats yearly on its day. Who usually does each task starts as the board (management for tasks that start "Mgt. Co"), and any change you make here is kept when you upload again. To mark a hard deadline in Excel, fill the cell with the color of a cell that says "Hard Deadline" (or orange); in a CSV, put ! before or after the task. A day the month doesn't have, like April 31, moves to the month's last day.</li>
-    <li><strong>A list of duties:</strong> a CSV with the columns title, details, owners, first_due, repeat and hard_deadline (yes or blank). Owners are optional: email addresses, board or management, separated by semicolons. Repeat is none, weekly, monthly, quarterly, twice a year or yearly. <a href="/duties/template.csv">Download a template</a>{% if duties %} or <a href="/duties/duties.csv">download the current duties</a>{% endif %}.</li>
+    <li><strong>A list of duties:</strong> a CSV with the columns title, details, owners, first_due, repeat and hard_deadline (yes or blank). Owners are optional: email addresses, board or management, separated by semicolons. Repeat is none (one time), weekly, monthly, quarterly, twice a year or yearly. <a href="/duties/template.csv">Download a template</a>{% if duties %} or <a href="/duties/duties.csv">download the current duties</a>{% endif %}.</li>
   </ul>
   <p class="muted small">A duty with the same title as one already here is updated; nothing is deleted. If anything in the file has a problem, nothing is saved.</p>
   <form method="post" action="/duties/upload" enctype="multipart/form-data">

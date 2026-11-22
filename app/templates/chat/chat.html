@@ -16,6 +16,7 @@
   <section class="chat">
     {% if not conv %}
       <h1>Ask Hunter</h1>
+      {% if action_items %}<p class="notice">{{ action_items }} action item{{ "s" if action_items != 1 }} from meeting minutes {{ "are" if action_items != 1 else "is" }} waiting for the board. <a href="/duties#action-items">Add or reject {{ "them" if action_items != 1 else "it" }}</a>.</p>{% endif %}
       <p class="muted">Hunter answers questions about the community. Answers come only from documents your account can see, with links to the source. If the documents don't cover it, you can send the question to management.</p>
       {% if limits.blocked_reason %}
       <p class="notice">{{ limits.blocked_reason }}{% if has_perm(user, Perm.ASK_MANAGEMENT) %} <a href="/ask-management">Ask management</a>.{% endif %}</p>
