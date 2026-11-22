@@ -185,14 +185,21 @@ Merge the pull request into `main`, or if it's already merged, run the **Deploy*
 
 ### 8. Create the first administrator
 
-From your clone of the repository, with the Neon connection string from step 2:
+In AWS CloudShell, the same place as steps 1 and 4, paste this (with your repository in place of `OWNER/REPO` if you haven't cloned it there yet):
 
 ```
-pip install -e .
-DATABASE_URL='postgresql+psycopg://…?sslmode=require' python -m app.cli create-admin you@example.com
+cd ~/hunters-run 2>/dev/null || { git clone https://github.com/OWNER/REPO.git ~/hunters-run && cd ~/hunters-run; }
+git checkout -q main && git pull -q && ./scripts/create-admin.sh
 ```
 
-It asks for a password. Sign in at the portal's address and invite everyone else from the People page. The first Dropbox import runs within the hour, or press **Check Dropbox now** on the Documents page.
+`scripts/create-admin.sh` does the rest by itself. It reads the database address from the secret you stored in step 4, installs Python 3.12 and the portal's libraries the first time (a minute or two), then asks for:
+
+1. **Your email address**, the one you'll sign in with.
+2. **A password** of at least 12 characters, twice. It isn't shown as you type.
+
+It ends with "Created administrator …". Sign in at the portal's address (the deploy's summary in the Actions tab shows it) and invite everyone else from the **People** page. Running the script again for the same address only says that the account already exists. The first Dropbox import runs within the hour, or press **Check Dropbox now** on the Documents page.
+
+Outside CloudShell the script needs the AWS CLI signed in to the same account and Python 3.12 or newer. If you deployed to another region, run it as `AWS_REGION=your-region ./scripts/create-admin.sh`.
 
 ### 9. Optional: your own web address
 
