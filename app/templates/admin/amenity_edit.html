@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ row.label }}{% endblock %}
+{% block content %}
+<h1>{{ row.label }} <span class="muted small">{{ row.key }}</span></h1>
+{% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="/admin/amenities/{{ row.id }}">
+  {{ csrf_input(request) }}
+  <section class="card">
+    <label class="check"><input type="checkbox" name="enabled" value="1" {% if values.enabled %}checked{% endif %}> Taking bookings</label>
+    <label>Name <input type="text" name="label" maxlength="200" value="{{ values.label }}" required></label>
+    <label>Description <span class="muted small">(shown on the Book page)</span>
+      <textarea name="description" rows="2">{{ values.description }}</textarea></label>
+    <label>Spaces <span class="muted small">(one per line as <code>short-name: Name</code>; a space's short name can't change once booked)</span>
+      <textarea name="spaces" rows="3" required>{{ values.spaces }}</textarea></label>
+    <label>Rules people see <span class="muted small">(one per line)</span>
+      <textarea name="notes" rows="3">{{ values.notes }}</textarea></label>
+  </section>
+  <section class="card">
+    <h2>Booking rules</h2>
+    {% for name, label, help in rule_fields %}
+    <label>{{ label }}{% if help %} <span class="muted small">{{ help }}</span>{% endif %}
+      <input type="text" name="{{ name }}" value="{{ '' if values[name] is none else values[name] }}"></label>
+    {% endfor %}
+    {% for name, label in flags %}
+    <label class="check"><input type="checkbox" name="{{ name }}" value="1" {% if values[name] in (true, "1", "on") %}checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+    <p class="muted small">Limits count every space in this amenity together, per household.</p>
+  </section>
+  <button class="primary">Save</button>
+  <a href="/admin/amenities">Back</a>
+</form>
+{% endblock %}

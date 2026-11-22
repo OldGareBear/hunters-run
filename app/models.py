@@ -363,6 +363,31 @@ class EmailMessage(CommunityOwned, Base):
 RESERVATION_ACTIVE = ("pending", "confirmed")
 
 
+class Amenity(CommunityOwned, Base):
+    """A bookable amenity group (tennis courts, the clubhouse) and its booking rules.
+
+    Each community keeps its own; admins edit them at /admin/amenities. `spaces` is the
+    ordered list of things booked ({"slug", "name"}), `rules` only the rules that differ
+    from the defaults in app.amenities.Rules. Reservations refer to the key and the space
+    slug, so neither changes once set.
+    """
+
+    __tablename__ = "amenities"
+    __table_args__ = (UniqueConstraint("community_id", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(60))
+    label: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    notes: Mapped[list] = mapped_column(JSON, default=list)
+    spaces: Mapped[list] = mapped_column(JSON, default=list)
+    rules: Mapped[dict] = mapped_column(JSON, default=dict)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
+
+
 class Reservation(CommunityOwned, Base):
     """A booking of one amenity space. Times are stored in UTC."""
 

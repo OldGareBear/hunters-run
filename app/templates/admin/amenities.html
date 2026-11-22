@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Amenities{% endblock %}
+{% block content %}
+<div class="head-row">
+  <h1>Amenities</h1>
+  <a class="button" href="/reservations">Book page</a>
+</div>
+<section class="card">
+  <p class="muted small">What people can book, and the rules for each. Changes show on the Book page within a minute.</p>
+  <table class="table">
+    <thead><tr><th>Amenity</th><th>Spaces</th><th>Status</th><th>Order</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr><td><a href="/admin/amenities/{{ r.id }}">{{ r.label }}</a> <span class="muted small">{{ r.key }}</span></td>
+      <td>{% for s in r.spaces %}{{ s.name }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{{ "On" if r.enabled else "Off" }}</td>
+      <td>{% for step, label in ((-1, "Up"), (1, "Down")) %}<form method="post" action="/admin/amenities/{{ r.id }}/move" class="inline">{{ csrf_input(request) }}<input type="hidden" name="step" value="{{ step }}"><button class="link">{{ label }}</button></form> {% endfor %}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">No amenities yet. Add one below, or import a file.</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+<section class="card">
+  <h2>Add an amenity</h2>
+  <form method="post" action="/admin/amenities" class="row">
+    {{ csrf_input(request) }}
+    <label class="grow">Name <input type="text" name="label" maxlength="200" required placeholder="Pool"></label>
+    <label>Short name <input type="text" name="key" maxlength="59" required pattern="[a-z0-9][a-z0-9-]*" placeholder="pool"></label>
+    <button>Add</button>
+  </form>
+  <p class="muted small">The short name is used in links and can't change later. New amenities start turned off.</p>
+</section>
+<section class="card">
+  <h2>Import or export</h2>
+  <p><a class="button" href="/admin/amenities/export">Export as JSON</a></p>
+  <form method="post" action="/admin/amenities/import">
+    {{ csrf_input(request) }}
+    <label>Paste JSON <span class="muted small">(the Export format; amenities with the same short name are replaced, others are kept)</span>
+      <textarea name="data" rows="8" required></textarea>
+    </label>
+    <button>Import</button>
+  </form>
+</section>
+{% endblock %}

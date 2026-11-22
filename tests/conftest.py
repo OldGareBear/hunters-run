@@ -34,12 +34,14 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 from app import db as app_db  # noqa: E402
+from app.amenities import DEFAULT_AMENITIES  # noqa: E402
 from app.communities import clear_cache as clear_community_cache  # noqa: E402
 from app.db import Base  # noqa: E402
 from app.email.providers import get_provider  # noqa: E402
 from app.models import Community, User  # noqa: E402
 from app.permissions import Role  # noqa: E402
 from app.security.passwords import hash_password  # noqa: E402
+from app.services import amenity_config  # noqa: E402
 from app.tenancy import DEFAULT_COMMUNITY_ID, for_community  # noqa: E402
 
 PASSWORD = "correct horse battery"
@@ -60,7 +62,11 @@ def database():
             conn.execute(text("SELECT setval(pg_get_serial_sequence('communities', 'id'), 1)"))
     get_provider().sent.clear()
     clear_community_cache()
+    amenity_config.clear_cache()
     with for_community(DEFAULT_COMMUNITY_ID):
+        with app_db.session_factory()() as session:  # what migration 0012 gives the first HOA
+            amenity_config.import_data(session, DEFAULT_AMENITIES)
+            session.commit()
         yield
     Base.metadata.drop_all(engine)
 

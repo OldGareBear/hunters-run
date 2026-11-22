@@ -306,7 +306,8 @@ class Settings(BaseSettings):
     # --- Reservations -------------------------------------------------------
     # Local time zone for opening hours and calendars (an IANA name).
     hoa_timezone: str = "America/New_York"
-    # Bookable amenities and their rules; see app/amenities.py for every option.
+    # Only seeds the first community's amenities when migration 0012 moves them into the
+    # database; after that they're edited at /admin/amenities. See app/amenities.py.
     amenities: str = json.dumps(DEFAULT_AMENITIES)
 
     seed_demo_password: str = Field(default="", repr=False)
@@ -319,10 +320,6 @@ class Settings(BaseSettings):
     def dropbox_folder_map(self) -> list[tuple[str, list[str]]]:
         """(lower-cased folder path, roles), deepest folders first."""
         return parse_folder_roles(self.dropbox_folder_roles)
-
-    @property
-    def amenity_groups(self) -> list[AmenityGroup]:
-        return _amenity_groups(self.amenities)
 
     @property
     def management_notify_list(self) -> list[str]:
@@ -486,7 +483,6 @@ COMMUNITY_FIELDS = frozenset(
         "hoa_name",
         "base_url",
         "hoa_timezone",
-        "amenities",
         "management_notify_emails",
         "escalations_per_day",
         "chat_daily_limit_per_user",

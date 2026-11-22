@@ -3,6 +3,7 @@
 {% block content %}
 <div class="head-row">
   <h1>Book an amenity</h1>
+  {% if has_perm(user, Perm.AMENITIES_CONFIGURE) %}<a class="button" href="/admin/amenities">Amenities and rules</a>{% endif %}
   {% if has_perm(user, Perm.RESERVATIONS_MANAGE) %}<a class="button" href="/reservations/manage">Requests and bookings{% if pending_count %} ({{ pending_count }} waiting){% endif %}</a>{% endif %}
 </div>
 {% if has_perm(user, Perm.RESERVATIONS_BOOK) %}
