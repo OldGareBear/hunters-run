@@ -64,6 +64,10 @@ class Perm(StrEnum):
     RESERVATIONS_MANAGE = "reservations.manage"
     # Add amenities and set their booking rules (the board decides these).
     AMENITIES_CONFIGURE = "amenities.configure"
+    # Fill in the HOA's online forms (an architectural review request, say).
+    FORMS_FILL = "forms.fill"
+    # Build forms, choose who gets submissions, and read every submission.
+    FORMS_MANAGE = "forms.manage"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {
@@ -82,6 +86,8 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.INBOX_VIEW,
             Perm.RESERVATIONS_BOOK,
             Perm.AMENITIES_CONFIGURE,
+            Perm.FORMS_FILL,
+            Perm.FORMS_MANAGE,
         }
     ),
     Role.MANAGEMENT: frozenset(
@@ -96,7 +102,9 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.INBOX_VIEW,
         }
     ),
-    Role.HOMEOWNER: frozenset({Perm.CHAT, Perm.ASK_MANAGEMENT, Perm.RESERVATIONS_BOOK}),
+    Role.HOMEOWNER: frozenset(
+        {Perm.CHAT, Perm.ASK_MANAGEMENT, Perm.RESERVATIONS_BOOK, Perm.FORMS_FILL}
+    ),
 }
 
 

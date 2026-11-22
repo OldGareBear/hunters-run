@@ -14,6 +14,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -535,6 +536,83 @@ class AuditLog(CommunityOwned, Base):
     actor: Mapped[User | None] = relationship()
 
 
+class EmailAttachment(CommunityOwned, Base):
+    """A file sent with a queued email. Deleted once the email has gone (or failed)."""
+
+    __tablename__ = "email_attachments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(
+        ForeignKey("email_messages.id", ondelete="CASCADE"), index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class Form(CommunityOwned, Base):
+    """A form people fill in online (app.forms has the field format). The board and
+    admins build them at /admin/forms."""
+
+    __tablename__ = "forms"
+    __table_args__ = (UniqueConstraint("community_id", "slug"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    fields: Mapped[list] = mapped_column(JSON, default=list)
+    recipients: Mapped[list] = mapped_column(JSON, default=list)
+    notify_management: Mapped[bool] = mapped_column(Boolean, default=False)
+    copy_submitter: Mapped[bool] = mapped_column(Boolean, default=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
+
+
+class FormSubmission(CommunityOwned, Base):
+    """One person's copy of a form: a draft they can come back to, then submitted. A
+    submission keeps the fields it was submitted with, so later edits to the form don't
+    change it."""
+
+    __tablename__ = "form_submissions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    form_id: Mapped[int] = mapped_column(ForeignKey("forms.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    answers: Mapped[dict] = mapped_column(JSON, default=dict)
+    fields: Mapped[list] = mapped_column(JSON, default=list)  # as submitted
+    title: Mapped[str] = mapped_column(String(200), default="")  # as submitted
+    sent_to: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    form: Mapped[Form] = relationship()
+    user: Mapped[User | None] = relationship()
+    files: Mapped[list[FormFile]] = relationship(
+        back_populates="submission", cascade="all, delete-orphan", order_by="FormFile.id"
+    )
+
+
+class FormFile(CommunityOwned, Base):
+    """A file attached to a form (proof of insurance, a sketch, photos)."""
+
+    __tablename__ = "form_files"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    submission_id: Mapped[int] = mapped_column(
+        ForeignKey("form_submissions.id", ondelete="CASCADE"), index=True
+    )
+    field_key: Mapped[str] = mapped_column(String(60))
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+
+    submission: Mapped[FormSubmission] = relationship(back_populates="files")
+
+
 __all__ = [
     "AuditLog",
     "ChatMessage",
@@ -545,7 +623,11 @@ __all__ = [
     "DocumentAccess",
     "DocumentChunk",
     "EmailBlast",
+    "EmailAttachment",
     "EmailMessage",
+    "Form",
+    "FormFile",
+    "FormSubmission",
     "Invite",
     "LoginAttempt",
     "PasswordReset",

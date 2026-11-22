@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}{{ form.title }}{% endblock %}
+{% block content %}
+<div class="head-row">
+  <h1>{{ form.title }} <span class="muted small">{{ form.slug }}</span></h1>
+  <span><a class="button" href="/forms/{{ form.slug }}/preview">Preview</a> <a class="button" href="/admin/forms/{{ form.id }}/export">Export</a></span>
+</div>
+<section class="card">
+  <h2>Settings</h2>
+  <form method="post" action="/admin/forms/{{ form.id }}/settings">
+    {{ csrf_input(request) }}
+    <label class="check"><input type="checkbox" name="enabled" value="1" {% if form.enabled %}checked{% endif %}> On: people can fill it in</label>
+    <label>Title <input type="text" name="title" maxlength="200" required value="{{ form.title }}"></label>
+    <label>Introduction <span class="muted small">(shown at the top of the form)</span>
+      <textarea name="description" rows="3">{{ form.description }}</textarea></label>
+    <label>Send submissions to <span class="muted small">(email addresses, separated by commas)</span>
+      <textarea name="recipients" rows="2">{{ form.recipients | join(", ") }}</textarea></label>
+    <label class="check"><input type="checkbox" name="notify_management" value="1" {% if form.notify_management %}checked{% endif %}> Also send to management{% if management %} <span class="muted small">(now {{ management | join(", ") }})</span>{% endif %}</label>
+    <label class="check"><input type="checkbox" name="copy_submitter" value="1" {% if form.copy_submitter %}checked{% endif %}> Email the person a copy</label>
+    <button class="primary">Save settings</button>
+  </form>
+  <p class="muted small">Each submission is emailed as one PDF with the answers, followed by the pictures and PDFs people attached. Replies go to the person who sent it.</p>
+</section>
+<section class="card">
+  <h2>Questions</h2>
+  {% for f in fields %}
+  <details class="field-edit">
+    <summary>{{ loop.index }}. {{ f.label }} <span class="muted small">{{ type_labels[f.type] }}{% if f.required %}, required{% endif %}{% if f.show_if %}, shown when {{ f.show_if[0] }} is {{ f.show_if[1] }}{% endif %}</span></summary>
+    <form method="post" action="/admin/forms/{{ form.id }}/fields/{{ f.key }}">
+      {{ csrf_input(request) }}
+      {% with fld = f %}{% include "admin/_field_form.html" %}{% endwith %}
+      <p class="row"><button name="action" value="save">Save</button>
+      <button class="link" name="action" value="up">Move up</button>
+      <button class="link" name="action" value="down">Move down</button>
+      <button class="link danger" name="action" value="delete" data-confirm="Remove this question? Drafts lose its answer.">Remove</button>
+      <span class="muted small">key {{ f.key }}</span></p>
+    </form>
+  </details>
+  {% else %}<p class="muted">No questions yet.</p>{% endfor %}
+  <h3>Add a question</h3>
+  <form method="post" action="/admin/forms/{{ form.id }}/fields">
+    {{ csrf_input(request) }}
+    {% with fld = none %}{% include "admin/_field_form.html" %}{% endwith %}
+    <button>Add</button>
+  </form>
+</section>
+<section class="card">
+  <details>
+    <summary>Edit the whole form as JSON</summary>
+    <form method="post" action="/admin/forms/{{ form.id }}/json">
+      {{ csrf_input(request) }}
+      <textarea name="data" rows="20" class="mono">{{ json_text }}</textarea>
+      <button>Save JSON</button>
+    </form>
+    <p class="muted small">The format is described in app/forms.py in the portal's code.</p>
+  </details>
+</section>
+<section class="card">
+  <h2>Submissions</h2>
+  <table class="table">
+    <thead><tr><th>Reference</th><th>From</th><th>Submitted</th></tr></thead>
+    <tbody>{% for s in submissions %}
+      <tr><td><a href="/forms/s/{{ s.id }}">{{ reference(s) }}</a></td><td>{{ s.user.display_name if s.user else "Former member" }}</td><td>{{ s.submitted_at.strftime("%b %-d, %Y") }}</td></tr>
+    {% else %}<tr><td colspan="3" class="muted">None yet.</td></tr>{% endfor %}</tbody>
+  </table>
+  {% if not submissions %}
+  <form method="post" action="/admin/forms/{{ form.id }}/delete" data-confirm="Delete this form?">{{ csrf_input(request) }}<button class="link danger">Delete this form</button></form>
+  {% endif %}
+</section>
+{% endblock %}

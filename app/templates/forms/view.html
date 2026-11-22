@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ sub.title }}{% endblock %}
+{% block content %}
+<div class="head-row">
+  <h1>{{ sub.title }}</h1>
+  <a class="button" href="/forms/s/{{ sub.id }}/pdf">Open as PDF</a>
+</div>
+<section class="card">
+  <p>{{ reference }}. Submitted {{ submitted.strftime("%B %-d, %Y at %-I:%M %p") }}{% if sub.user %} by {{ sub.user.display_name }} ({{ sub.user.email }}{% if sub.user.unit %}, {{ sub.user.unit }}{% endif %}){% endif %}.</p>
+  <p class="muted small">Sent to {{ sub.sent_to }}.</p>
+</section>
+<section class="card">
+  {% for f in fields %}
+    {% if f.type == "section" %}<h2>{{ f.label }}</h2>
+    {% else %}
+    <p><strong>{{ f.label }}</strong><br>
+    {% if f.type == "file" %}
+      {% for x in files.get(f.key, []) %}{% if x.size <= max_download %}<a href="/forms/s/{{ sub.id }}/files/{{ x.id }}">{{ x.filename }}</a>{% else %}{{ x.filename }} <span class="muted small">(in the email)</span>{% endif %}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">None</span>{% endfor %}
+    {% elif f.type == "signature" and answers.get(f.key) %}{{ answers[f.key] }} <span class="muted small">(typed as a signature)</span>
+    {% else %}<span style="white-space:pre-wrap">{{ display(f, answers.get(f.key)) or "-" }}</span>{% endif %}
+    </p>
+    {% endif %}
+  {% endfor %}
+</section>
+<p><a href="/forms">Back to forms</a></p>
+{% endblock %}

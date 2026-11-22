@@ -1,0 +1,3 @@
+Thanks, {{ submitter }}. Your {{ form_title }} form ({{ reference }}) went to {{ sent_to }}.
+
+Your copy is attached.

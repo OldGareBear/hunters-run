@@ -1,0 +1,6 @@
+{{ submitter }} ({{ submitter_email }}{% if unit %}, {{ unit }}{% endif %}) submitted the {{ form_title }} form ({{ reference }}).
+
+The finished form is attached{% if extra_files %}, along with {{ extra_files }} other file{{ "" if extra_files == 1 else "s" }} they included{% endif %}. Reply to this email to reach them.
+{% if link %}
+See it in the portal: {{ link }}
+{% endif %}

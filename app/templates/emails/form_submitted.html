@@ -1,0 +1,6 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p>{{ submitter }} ({{ submitter_email }}{% if unit %}, {{ unit }}{% endif %}) submitted the <strong>{{ form_title }}</strong> form ({{ reference }}).</p>
+<p>The finished form is attached{% if extra_files %}, along with {{ extra_files }} other file{{ "" if extra_files == 1 else "s" }} they included{% endif %}. Reply to this email to reach them.</p>
+{% if link %}<p><a href="{{ link }}">See it in the portal</a></p>{% endif %}
+{% endblock %}
