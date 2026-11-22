@@ -130,6 +130,33 @@ def cmd_sync(_args) -> None:
         sys.exit(1)
 
 
+def cmd_sort_documents(args) -> None:
+    """Sort every waiting document into the taxonomy now (--again: every document not
+    sorted by hand). Prints counts only, never document names."""
+    from sqlalchemy import update
+
+    from app.models import Document
+    from app.services import doc_tagging
+
+    with session_factory()() as db:
+        if args.again:
+            db.execute(
+                update(Document).where(Document.sorted_by != "manual").values(sorted_version=0)
+            )
+            db.commit()
+        total = doc_tagging.Run()
+        while True:
+            run = doc_tagging.sort_waiting(db, use_model=not args.rules_only)
+            total.sorted += run.sorted
+            total.by_model += run.by_model
+            total.by_rules += run.by_rules
+            total.left = run.left
+            total.notes = run.notes or total.notes
+            if not run.sorted or not run.left:
+                break
+    print(total.summary())
+
+
 def cmd_create_admin(args) -> None:
     db = session_factory()()
     email = accounts.normalise_email(args.email)
@@ -421,6 +448,10 @@ def main() -> None:
     sub.add_parser("dropbox-auth").set_defaults(func=cmd_dropbox_auth)
     sub.add_parser("sync").set_defaults(func=cmd_sync)
     sub.add_parser("dropbox-sync").set_defaults(func=cmd_sync)  # its name before stores
+    p = sub.add_parser("sort-documents")
+    p.add_argument("--again", action="store_true", help="re-sort all but hand-sorted ones")
+    p.add_argument("--rules-only", action="store_true", help="don't use the assistant")
+    p.set_defaults(func=cmd_sort_documents)
     p = sub.add_parser("create-admin")
     p.add_argument("email")
     p.add_argument("--name", default="")

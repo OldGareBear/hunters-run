@@ -172,6 +172,15 @@ class Document(CommunityOwned, Base):
     source_id: Mapped[str | None] = mapped_column(String(200))  # the store's file id
     source_path: Mapped[str] = mapped_column(String(1000), default="", server_default="")
     source_rev: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    # Where it sits in the taxonomy (app/taxonomy.py): see app/services/doc_tagging.py.
+    # The date the document is about (a meeting's, a budget year's start), when it has one.
+    doc_date: Mapped[date | None] = mapped_column(Date)
+    # How it was last sorted: "" (not yet), "rules", "model" or "manual" (never re-sorted).
+    sorted_by: Mapped[str] = mapped_column(String(10), default="", server_default="")
+    # The taxonomy version and file contents it was sorted with; either changing re-sorts it.
+    sorted_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sorted_sha256: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    sorted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     uploaded_by: Mapped[User | None] = relationship()
     access: Mapped[list[DocumentAccess]] = relationship(
@@ -180,6 +189,20 @@ class Document(CommunityOwned, Base):
     chunks: Mapped[list[DocumentChunk]] = relationship(
         back_populates="document", cascade="all, delete-orphan", passive_deletes=True
     )
+    categories: Mapped[list[DocumentCategory]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="(DocumentCategory.primary.desc(), DocumentCategory.category_key)",
+    )
+
+    @property
+    def primary_category(self) -> str:
+        return next((c.category_key for c in self.categories if c.primary), "")
+
+    @property
+    def category_keys(self) -> list[str]:
+        return [c.category_key for c in self.categories]
 
     @property
     def role_names(self) -> list[str]:
@@ -189,6 +212,42 @@ class Document(CommunityOwned, Base):
     def from_store(self) -> bool:
         """Read from a document store, which decides who sees it, rather than uploaded."""
         return self.source != "upload"
+
+
+class DocCategory(Base):
+    """A category of the global taxonomy (app/taxonomy.py), copied from the code so tags can
+    point at it. Shared by every community, so it has no community_id."""
+
+    __tablename__ = "doc_categories"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    label: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    parent_key: Mapped[str | None] = mapped_column(String(80))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    retired: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class DocumentCategory(CommunityOwned, Base):
+    """One of a document's places in the taxonomy. A document has one primary category and
+    up to two more (minutes filed with a meeting's handouts, say)."""
+
+    __tablename__ = "document_categories"
+    __table_args__ = (UniqueConstraint("document_id", "category_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), index=True
+    )
+    category_key: Mapped[str] = mapped_column(ForeignKey("doc_categories.key"), index=True)
+    primary: Mapped[bool] = mapped_column(Boolean, default=False)
+    # "rules", "model" or "manual"; and how sure the sorter was ("high", "medium", "low").
+    source: Mapped[str] = mapped_column(String(10))
+    confidence: Mapped[str] = mapped_column(String(10), default="")
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    document: Mapped[Document] = relationship(back_populates="categories")
 
 
 class DocumentStoreRecord(CommunityOwned, Base):
@@ -658,7 +717,9 @@ __all__ = [
     "AuditLog",
     "ChatMessage",
     "Conversation",
+    "DocCategory",
     "Document",
+    "DocumentCategory",
     "Duty",
     "DutyReminder",
     "DocumentAccess",

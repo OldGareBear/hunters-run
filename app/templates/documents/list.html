@@ -8,18 +8,32 @@
 {% if has_perm(user, Perm.DOCS_MANAGE) %}{% for name, error in sync_errors %}
 <p class="flash error">The last check of {{ name }} had a problem: {{ error }} <a href="/documents/upload">Details</a></p>
 {% endfor %}{% endif %}
+{% if menu %}
+<nav class="filters" aria-label="Filter by kind of document">
+  <a href="/documents"{% if not chosen %} class="active"{% endif %}>All</a>
+  {% for g in menu %}<a href="/documents?category={{ g.key }}"{% if chosen and chosen.group == g.key %} class="active"{% endif %}>{{ g.label }} <span class="muted">{{ g.count }}</span></a>{% endfor %}
+</nav>
+{% for g in menu %}{% if chosen and chosen.group == g.key and g.leaves | length > 1 %}
+<nav class="filters sub" aria-label="{{ g.label }}">
+  <a href="/documents?category={{ g.key }}"{% if chosen.key == g.key %} class="active"{% endif %}>All {{ g.label | lower }}</a>
+  {% for c in g.leaves %}<a href="/documents?category={{ c.key }}"{% if chosen.key == c.key %} class="active"{% endif %}>{{ c.label }} <span class="muted">{{ c.count }}</span></a>{% endfor %}
+</nav>
+{% endif %}{% endfor %}
+{% endif %}
+{% if waiting and has_perm(user, Perm.DOCS_MANAGE) %}<p class="muted small">{{ waiting }} document{{ "s" if waiting != 1 }} not sorted yet. New documents are sorted within the hour.</p>{% endif %}
 <table class="table">
-  <thead><tr><th>Title</th><th>Who can see it</th><th>Added</th><th>Status</th></tr></thead>
+  <thead><tr><th>Title</th><th>Kind</th><th>Date</th><th>Who can see it</th><th>Status</th></tr></thead>
   <tbody>
   {% for d in documents %}
   <tr>
     <td><a href="/documents/{{ d.id }}">{{ d.title }}</a><div class="muted small">{{ d.filename }}</div></td>
+    <td>{% for c in d.categories %}<a class="pill{% if not c.primary %} muted{% endif %}" href="/documents?category={{ c.category_key }}">{{ category_label(c.category_key) }}</a> {% endfor %}</td>
+    <td class="nowrap">{% if d.doc_date %}{{ d.doc_date.strftime("%b %-d, %Y") }}{% else %}<span class="muted">Added {{ d.created_at.strftime("%b %-d, %Y") }}</span>{% endif %}</td>
     <td>{% for r in d.role_names %}<span class="pill">{{ role_label(r) }}</span> {% endfor %}</td>
-    <td>{{ d.created_at.strftime("%b %-d, %Y") }}</td>
     <td>{% if d.status == "ready" %}Indexed{% elif d.status == "failed" %}<span class="bad">Not indexed</span>{% else %}Processing{% endif %}</td>
   </tr>
   {% else %}
-  <tr><td colspan="4" class="muted">No documents yet.</td></tr>
+  <tr><td colspan="5" class="muted">{% if chosen %}No documents of this kind.{% else %}No documents yet.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

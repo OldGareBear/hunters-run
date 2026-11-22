@@ -130,3 +130,8 @@ code { font-size: .8rem; word-break: break-word; }
 .field-edit summary { cursor: pointer; }
 textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: .85rem; }
 .nowrap { white-space: nowrap; }
+.filters { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .75rem; }
+.filters a { padding: .2rem .65rem; border-radius: 999px; background: var(--pill); text-decoration: none; font-size: .88rem; }
+.filters a.active { outline: 2px solid currentColor; }
+.filters.sub a { font-size: .8rem; }
+a.pill { text-decoration: none; }

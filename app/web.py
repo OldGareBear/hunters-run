@@ -36,6 +36,17 @@ def csrf_input(request: Request) -> Markup:
     )
 
 
+def category_label(key: str, full: bool = False) -> str:
+    """A taxonomy category's name; with full, its group's too ("Finance: Budgets")."""
+    from app.taxonomy import BY_KEY
+
+    c = BY_KEY.get(key)
+    if c is None:
+        return key
+    group = BY_KEY.get(c.group)
+    return f"{group.label}: {c.label}" if full and group and c.is_leaf else c.label
+
+
 def role_label(role: str) -> str:
     try:
         return Role(role).label
@@ -76,6 +87,7 @@ templates.env.globals.update(
     ALL_ROLES=ALL_ROLES,
     SHAREABLE_ROLES=SHAREABLE_ROLES,
     role_label=role_label,
+    category_label=category_label,
     settings=get_settings,
 )
 templates.env.filters["nl2p"] = nl2p

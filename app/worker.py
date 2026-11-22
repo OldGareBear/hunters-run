@@ -1,5 +1,6 @@
 """Background worker: for every community, reads the inbox people cc, runs the weekly
-review, delivers the email outbox, syncs the document stores and prunes expired rows.
+review, delivers the email outbox, syncs the document stores, sorts new documents into
+the taxonomy and prunes expired rows.
 
 Run: python -m app.worker            (loops forever)
      python -m app.worker --once     (one pass, e.g. from cron)
@@ -108,6 +109,21 @@ def maybe_sync(db, now: float, *, force: bool = False) -> None:
             log.info("community %s, %s sync: %s", cid, store.name, result.summary())
 
 
+def maybe_sort_documents(db) -> None:
+    """Sort waiting documents into the taxonomy (new ones, changed ones, and all of them
+    after a deploy that changes it). Bounded per pass; the rest wait for the next."""
+    from app.services import doc_tagging
+
+    try:
+        run = doc_tagging.sort_waiting(db)
+    except Exception:  # a bad sort mustn't stop the pruning
+        db.rollback()
+        log.exception("sorting documents failed")
+        return
+    if run.sorted:
+        log.info("community %s, documents: %s", require_community(), run.summary())
+
+
 def community_ids() -> list[int]:
     with get_engine().connect() as conn:  # communities has no row-level security
         return list(conn.scalars(select(Community.id).order_by(Community.id)))
@@ -137,6 +153,7 @@ def _run_once(*, force_sync: bool) -> int:
         except Exception:  # a store that can't be built mustn't stop the pruning
             db.rollback()
             log.exception("document sync failed")
+        maybe_sort_documents(db)
         prune(db)
         return sent
     finally:

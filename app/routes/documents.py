@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from urllib.parse import quote
 
 from fastapi import (
@@ -15,6 +16,7 @@ from fastapi import (
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.orm import Session
 
+from app import taxonomy
 from app.audit import audit
 from app.background import run_later
 from app.config import get_settings
@@ -26,10 +28,11 @@ from app.permissions import (
     Role,
     can_manage_document,
     can_view_document,
+    has_perm,
 )
 from app.security.auth import require_perm, require_user
+from app.services import doc_tagging, store_sync
 from app.services import documents as doc_service
-from app.services import store_sync
 from app.stores import DocumentStore, StoreError, store_for, stores
 from app.web import redirect, render
 
@@ -125,18 +128,48 @@ def _run_sync(actor_id: int | None = None) -> None:
     try:
         actor = db.get(User, actor_id) if actor_id else None
         store_sync.sync_all(db, actor=actor)
+        doc_tagging.sort_waiting(db)  # what the sync found gets its place right away
     finally:
         db.close()
 
 
+def _taxonomy_menu(found) -> list[dict]:
+    """The groups and leaves that hold any of the viewer's documents, with counts."""
+    menu = []
+    for group in taxonomy.GROUPS:
+        if not found[group.key]:
+            continue
+        leaves = [
+            {"key": c.key, "label": c.label, "count": found[c.key]}
+            for c in taxonomy.leaves_of(group.key)
+            if found[c.key]
+        ]
+        menu.append(
+            {"key": group.key, "label": group.label, "count": found[group.key], "leaves": leaves}
+        )
+    return menu
+
+
 @router.get("")
 def list_documents(
-    request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)
+    request: Request,
+    category: str = "",
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
 ):
+    documents = doc_service.list_visible(db, user)
+    menu = _taxonomy_menu(doc_tagging.counts(documents))
+    waiting = sum(1 for d in documents if not d.categories)
+    chosen = taxonomy.BY_KEY.get(category)
+    if chosen:
+        documents = doc_tagging.in_category(documents, chosen.key)
     return render(
         request,
         "documents/list.html",
-        documents=doc_service.list_visible(db, user),
+        documents=documents,
+        menu=menu,
+        chosen=chosen,
+        waiting=waiting,
         store_mode=_store_mode(db),
         sync_errors=[
             (st.name, state.last_error)
@@ -255,6 +288,9 @@ def show(
         "documents/show.html",
         doc=doc,
         can_manage=can_manage_document(user, doc),
+        can_sort=has_perm(user, Perm.DOCS_MANAGE),
+        groups=[(g, taxonomy.leaves_of(g.key)) for g in taxonomy.GROUPS],
+        category=taxonomy.BY_KEY,
         store_title=_store_title(db, doc) if doc.from_store else "",
     )
 
@@ -325,6 +361,53 @@ def download(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.post("/{doc_id}/categories")
+def set_categories(
+    request: Request,
+    doc_id: int,
+    primary: str = Form(""),
+    also: list[str] = Form(default=[]),
+    doc_date: str = Form(""),
+    automatic: str = Form(""),
+    user: User = Depends(require_perm(Perm.DOCS_MANAGE)),
+    db: Session = Depends(get_db),
+):
+    doc = _visible(db, user, doc_id)
+    before = doc.category_keys
+    if automatic:
+        doc_tagging.sort_again(db, doc)
+        audit(
+            db,
+            "document.sorting_reset",
+            actor=user,
+            target_type="document",
+            target_id=doc.id,
+            request=request,
+        )
+        db.commit()
+        return redirect(f"/documents/{doc.id}", "It will be sorted automatically again shortly.")
+    try:
+        when = date.fromisoformat(doc_date) if doc_date else None
+    except ValueError:
+        return redirect(f"/documents/{doc.id}", "That date isn't valid.", "error")
+    try:
+        after = doc_tagging.set_by_hand(db, doc, [primary, *also], user, doc_date=when)
+    except ValueError as exc:
+        return redirect(f"/documents/{doc.id}", str(exc), "error")
+    audit(
+        db,
+        "document.sorted",
+        actor=user,
+        target_type="document",
+        target_id=doc.id,
+        request=request,
+        before=before,
+        after=after,
+    )
+    db.commit()
+    return redirect(f"/documents/{doc.id}", "Categories saved. Automatic sorting leaves it be.")
 
 
 @router.post("/{doc_id}/visibility")
