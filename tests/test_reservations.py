@@ -240,7 +240,7 @@ def _tomorrow(hour: int) -> str:
 
 def test_booking_through_the_pages_and_privacy(client_for, db):
     owner = client_for(Role.HOMEOWNER, "owner@example.com")
-    owner.user.unit = "7C"
+    owner.user.unit = "7C West"  # a space: random CSRF tokens on the page can't contain it
     db.merge(owner.user)
     db.commit()
     other = client_for(Role.HOMEOWNER, "other@example.com")
@@ -255,8 +255,8 @@ def test_booking_through_the_pages_and_privacy(client_for, db):
     week = resp.headers["location"]
     assert "Yours" in owner.get(week).text
     seen = other.get(week).text
-    assert "Booked" in seen and "7C" not in seen and "owner@example.com" not in seen
-    assert "7C" in mgr.get(week).text
+    assert "Booked" in seen and "7C West" not in seen and "owner@example.com" not in seen
+    assert "7C West" in mgr.get(week).text
 
     # Rule errors come back on the form.
     again = owner.post_form("/reservations/tennis", {"start": _tomorrow(15), "minutes": "60"})

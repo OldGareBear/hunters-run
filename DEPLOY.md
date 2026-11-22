@@ -230,11 +230,31 @@ To turn it on, use the same Gmail account the portal sends from:
 
 Then tell the board and management the address. Mail that reaches the inbox before it's turned on is read too, back to 10 days.
 
+### 11. Optional: read the logs from Grafana Cloud
+
+Grafana Cloud's free tier can read the portal's CloudWatch logs where they are, so you (or an assistant connected to your Grafana stack) can search them without opening the AWS console. Nothing is copied out of AWS and no AWS keys are stored in Grafana: Grafana assumes a role that can only read the portal's own log groups. Each search is a CloudWatch Logs Insights query, billed at $0.005 per GB scanned; the portal's logs are a few megabytes, so that rounds to nothing.
+
+1. In Grafana Cloud, open **Connections** → **Add new connection** → **Amazon CloudWatch** → **Add new data source**. Under **Authentication provider**, choose **Grafana Assume Role**, set **Default region** to the portal's region (`us-east-1`), and expand **How to create an IAM role for grafana to assume**. Leave the tab open; you need the **Grafana account ID** and **External ID** it shows.
+2. Back in `infra/bootstrap` (where step 1's `terraform.tfstate` is), get the latest code and look at the plan with the same `-var` flags as step 1, plus the two values:
+   ```
+   git pull
+   terraform plan -var github_repo=OWNER/REPO -var region=us-east-1 \
+     -var grafana_account_id=GRAFANA_ACCOUNT_ID -var grafana_external_id=EXTERNAL_ID
+   ```
+   It should say **2 to add, 0 to change, 0 to destroy** (the role and its policy). If it wants to change or destroy anything, a flag from step 1 is missing (for example `github_subject_prefix`); stop and add it. Then run the same command with `apply` instead of `plan`.
+3. Copy the role it prints:
+   ```
+   terraform output -raw grafana_logs_role_arn
+   ```
+   Paste it into **Assume Role ARN** on the Grafana tab, then **Save & test**.
+
+In Grafana, **Explore** → the CloudWatch data source → **CloudWatch Logs**, and pick `/aws/lambda/hoa-portal-web` or `/aws/lambda/hoa-portal-tasks`. To undo it, delete the data source in Grafana and run the step 2 command again without the two Grafana flags.
+
 ## Day to day
 
 - **Deploys** happen on every merge to `main`. A failed test stops the deploy before anything changes. After the image is built, the tasks function moves to the new code and runs the migrations; only then does the web function move. So a failed migration leaves the web pages on the previous code and the workflow fails; fix it and merge again. Until then the tasks function runs the new code against the old schema, and on Lambda it does all the email and Dropbox work: if the release touches a table the migration was meant to change, password resets, invitations, notifications and syncs may fail until the fix deploys.
 - **Migrations must work with the previous release**, because the web function runs the old code against the new schema for the minute between the migration and its own update. Add columns as nullable or with a default, and drop or rename one only in a later release, once no deployed code uses it.
-- **Logs** are in CloudWatch under `/aws/lambda/hoa-portal-web` and `/aws/lambda/hoa-portal-tasks`.
+- **Logs** are in CloudWatch under `/aws/lambda/hoa-portal-web` and `/aws/lambda/hoa-portal-tasks`, and in Grafana Cloud if you did step 11.
 - **Background work.** Email goes out right after the action that caused it. Every hour the tasks function retries any email that failed and checks Dropbox. So a file moved in Dropbox shows its new place (and the chatbot its new text) within the hour, or straight away after **Check Dropbox now**. Change the schedule with `worker_schedule` in `infra/app/variables.tf`.
 - **Large downloads.** Lambda can return at most 6 MB, so files over 4 MB are handed to Dropbox as a temporary download link (valid for four hours) after the portal checks the person may see them, in the folder the file is in now.
 - **Rolling back.** Revert the change on `main`; the merge deploys the previous version. A rollback keeps the database as it is: if the reverted change added a migration, the older code finds the database at a revision it doesn't know, leaves the schema alone and says so in the deploy log. That's safe because of the rule above, which is why it matters: a migration the previous release can't run against has no way back. To bring a reverted change back, revert the revert, or build its new migration on top of the reverted one. A new migration built on the older revision would be skipped as "older than the database" (the deploy shows a warning), and the new code would run against the wrong schema.

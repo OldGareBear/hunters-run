@@ -18,3 +18,8 @@ output "ses_dkim_records" {
     { type = "CNAME", name = "${t}._domainkey.${var.email_domain}", value = "${t}.dkim.amazonses.com" }
   ]
 }
+
+output "grafana_logs_role_arn" {
+  description = "Paste into the CloudWatch data source's Assume Role ARN field (DEPLOY.md, step 11)."
+  value       = local.grafana ? aws_iam_role.grafana_logs[0].arn : ""
+}
