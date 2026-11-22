@@ -117,6 +117,9 @@ data "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
+  # What GitHub puts before ":ref:..." in the token's sub claim.
+  github_subject = var.github_subject_prefix != "" ? var.github_subject_prefix : "repo:${var.github_repo}"
+
   oidc_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
 }
 
@@ -132,7 +135,7 @@ resource "aws_iam_role" "deploy" {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
           # Only the main branch of this one repository can deploy.
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repo}:ref:refs/heads/main"
+          "token.actions.githubusercontent.com:sub" = "${local.github_subject}:ref:refs/heads/main"
         }
       }
     }]
