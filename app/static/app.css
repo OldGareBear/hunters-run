@@ -114,3 +114,18 @@ code { font-size: .8rem; word-break: break-word; }
 .card.narrow.below-photo { margin-top: 1.25rem; }
 
 .email-body { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: #f7f7f5; padding: 1rem; border-radius: 6px; }
+
+/* Online forms */
+.online-form .field { margin-bottom: 1rem; }
+.online-form .field[hidden] { display: none; }
+.online-form .has-error input, .online-form .has-error textarea, .online-form .has-error select { border-color: #b3261e; }
+.online-form fieldset { border: 0; padding: 0; margin: 0; }
+.online-form legend { font-weight: 600; margin-bottom: .25rem; }
+.online-form .help { display: block; font-weight: 400; }
+.online-form .file-line { display: flex; gap: .5rem; align-items: center; font-weight: 400; }
+.req { font-weight: 400; color: #5b6475; font-size: .85em; }
+.offscreen { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.form-row + .form-row { border-top: 1px solid #e3e6ec; margin-top: 1rem; padding-top: 1rem; }
+.field-edit { border-top: 1px solid #e3e6ec; padding: .5rem 0; }
+.field-edit summary { cursor: pointer; }
+textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: .85rem; }

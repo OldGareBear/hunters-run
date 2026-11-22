@@ -1,0 +1,19 @@
+{# The add/edit field controls; `fld` is the field being edited, or none. #}
+<div class="row">
+  <label>Kind <select name="type">{% for t, label in type_labels.items() %}<option value="{{ t }}" {% if (fld.type if fld else "text") == t %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label class="grow">Question or heading <input type="text" name="label" required maxlength="300" value="{{ fld.label if fld else '' }}"></label>
+  {% if not fld %}<label>Key <input type="text" name="key" maxlength="60" pattern="[a-z][a-z0-9_]*" placeholder="made from the question"></label>{% endif %}
+</div>
+<label>Help text <span class="muted small">(under the question; for a heading, the text under it)</span>
+  <textarea name="help" rows="2">{{ fld.help if fld else '' }}</textarea></label>
+<label>Options <span class="muted small">(for drop-down, pick one and pick any: one per line)</span>
+  <textarea name="options" rows="3">{{ fld.options | join("\n") if fld else '' }}</textarea></label>
+<div class="row">
+  <label class="check"><input type="checkbox" name="required" value="1" {% if fld and fld.required %}checked{% endif %}> Required</label>
+  <label class="check"><input type="checkbox" name="multiple" value="1" {% if fld and fld.multiple %}checked{% endif %}> Several files</label>
+  <label>Fill in from their account <select name="prefill"><option value="">No</option>{% for p in ("name", "email", "unit") %}<option value="{{ p }}" {% if fld and fld.prefill == p %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
+</div>
+<div class="row">
+  <label>Only show when <select name="show_if_field"><option value="">Always show</option>{% for o in fields if o.type in choice_types and (not fld or o.key != fld.key) %}<option value="{{ o.key }}" {% if fld and fld.show_if and fld.show_if[0] == o.key %}selected{% endif %}>{{ o.label[:60] }}</option>{% endfor %}</select></label>
+  <label class="grow">has the answer <input type="text" name="show_if_value" value="{{ fld.show_if[1] if fld and fld.show_if else '' }}" placeholder="one of that question's options"></label>
+</div>

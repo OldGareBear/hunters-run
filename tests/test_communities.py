@@ -195,7 +195,12 @@ def test_announcements_reach_only_the_communitys_people(db, ours, other):
 
 
 # The migrations that turn on row security, each for the tables it lists.
-SECURED_BY = ("0009_communities", "0011_document_stores", "0012_amenities_table")
+SECURED_BY = (
+    "0009_communities",
+    "0011_document_stores",
+    "0012_amenities_table",
+    "0013_online_forms",
+)
 
 
 def _migration(name="0009_communities"):

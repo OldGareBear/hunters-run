@@ -26,10 +26,12 @@ def test_policy_matrix():
     assert Perm.ASK_MANAGEMENT not in POLICY[Role.MANAGEMENT]
     assert Perm.ASK_MANAGEMENT in POLICY[Role.BOARD]
     assert POLICY[Role.HOMEOWNER] == frozenset(
-        {Perm.CHAT, Perm.ASK_MANAGEMENT, Perm.RESERVATIONS_BOOK}
+        {Perm.CHAT, Perm.ASK_MANAGEMENT, Perm.RESERVATIONS_BOOK, Perm.FORMS_FILL}
     )
     assert Perm.RESERVATIONS_MANAGE in POLICY[Role.MANAGEMENT]
     assert Perm.RESERVATIONS_MANAGE not in POLICY[Role.BOARD]
+    assert Perm.FORMS_MANAGE in POLICY[Role.BOARD]
+    assert Perm.FORMS_MANAGE not in POLICY[Role.MANAGEMENT]
 
 
 def test_local_storage_round_trip_and_tamper(tmp_path):

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}{{ form.title }}{% endblock %}
+{% block content %}
+<h1>{{ form.title }}</h1>
+{% if preview %}<div class="flash" role="status">Preview. Nothing you type here is saved.{% if not form.enabled %} The form is off, so people can't see it yet.{% endif %}</div>{% endif %}
+{% if form.description %}<section class="card">{{ form.description | nl2p }}</section>{% endif %}
+{% for msg in issues or [] %}<div class="flash error" role="alert">{{ msg }}</div>{% endfor %}
+{% if errors %}<div class="flash error" role="alert">Some answers need a look before this can be sent. They're marked below.</div>{% endif %}
+<form method="post" action="{{ '/forms/s/%d' % sub.id if sub else '#' }}" enctype="multipart/form-data" class="online-form">
+  {{ csrf_input(request) }}
+  {% if sub %}<button name="action" value="save" class="offscreen" tabindex="-1" aria-hidden="true">Save</button>{% endif %}
+  <section class="card">
+  {% for f in fields %}
+    <div class="field{% if errors.get(f.key) %} has-error{% endif %}" data-key="{{ f.key }}"{% if f.show_if %} data-show-field="{{ f.show_if[0] }}" data-show-value="{{ f.show_if[1] }}"{% endif %}>
+    {% set value = answers.get(f.key) %}
+    {% if f.type == "section" %}
+      <h2>{{ f.label }}</h2>
+      {% if f.help %}{{ f.help | nl2p }}{% endif %}
+    {% elif f.type == "checkbox" %}
+      <label class="check"><input type="checkbox" name="{{ f.key }}" value="yes" {% if value %}checked{% endif %}> {{ f.label }}{% if f.required %} <span class="req">(required)</span>{% endif %}</label>
+      {% if f.help %}<p class="muted small">{{ f.help }}</p>{% endif %}
+    {% elif f.type in ("radio", "checkboxes") %}
+      <fieldset>
+        <legend>{{ f.label }}{% if f.required %} <span class="req">(required)</span>{% endif %}</legend>
+        {% if f.help %}<p class="muted small">{{ f.help }}</p>{% endif %}
+        {% for o in f.options %}
+        <label class="check"><input type="{{ 'radio' if f.type == 'radio' else 'checkbox' }}" name="{{ f.key }}" value="{{ o }}" {% if (f.type == 'radio' and value == o) or (f.type == 'checkboxes' and value and o in value) %}checked{% endif %}> {{ o }}</label>
+        {% endfor %}
+      </fieldset>
+    {% else %}
+      <label>{{ f.label }}{% if f.required %} <span class="req">(required)</span>{% endif %}
+        {% if f.help %}<span class="muted small help">{{ f.help }}</span>{% endif %}
+        {% if f.type == "textarea" %}
+        <textarea name="{{ f.key }}" rows="4" maxlength="{{ f.max_length or 5000 }}">{{ value or "" }}</textarea>
+        {% elif f.type == "select" %}
+        <select name="{{ f.key }}"><option value="">Choose one</option>{% for o in f.options %}<option value="{{ o }}" {% if value == o %}selected{% endif %}>{{ o }}</option>{% endfor %}</select>
+        {% elif f.type == "file" %}
+        {% for x in files.get(f.key, []) %}
+        <span class="file-line">{{ x.filename }} <span class="muted small">{{ (x.size / 1024) | round(0) | int }} KB</span>
+          {% if sub %}<button class="link danger" name="action" value="remove:{{ x.id }}">Remove</button>{% endif %}</span>
+        {% endfor %}
+        <input type="file" name="{{ f.key }}" accept="{{ accept }}" {% if f.multiple %}multiple{% endif %}>
+        <span class="muted small">PDF, picture or Word file, up to 8 MB each. Files are kept when you save.</span>
+        {% elif f.type == "signature" %}
+        <input type="text" name="{{ f.key }}" value="{{ value or '' }}" maxlength="{{ f.max_length or 200 }}" autocomplete="name" placeholder="Type your full name">
+        <span class="muted small">Typing your name here signs the form.</span>
+        {% else %}
+        <input type="{{ {'email': 'email', 'phone': 'tel', 'date': 'date', 'number': 'text'}.get(f.type, 'text') }}" name="{{ f.key }}" value="{{ value or '' }}"{% if f.max_length %} maxlength="{{ f.max_length }}"{% endif %}{% if f.type == 'number' %} inputmode="decimal"{% endif %}>
+        {% endif %}
+      </label>
+    {% endif %}
+    {% if errors.get(f.key) %}<p class="bad small">{{ errors[f.key] }}</p>{% endif %}
+    </div>
+  {% endfor %}
+  </section>
+  {% if sub %}
+  <p class="row">
+    <button class="primary" name="action" value="submit" data-busy="Sending…">Submit</button>
+    <button name="action" value="save">Save and finish later</button>
+    <a href="/forms">Back to forms</a>
+  </p>
+  <p class="row"><button class="link danger" name="action" value="delete" formnovalidate data-confirm="Delete this draft and its files?">Delete this draft</button></p>
+  {% else %}
+  <p class="row"><a href="/admin/forms">Back to forms</a></p>
+  {% endif %}
+</form>
+{% endblock %}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Build forms{% endblock %}
+{% block content %}
+<h1>Build forms</h1>
+<section class="card">
+  <table class="table">
+    <thead><tr><th>Form</th><th>Status</th><th>Submitted</th></tr></thead>
+    <tbody>{% for f in forms %}
+      <tr><td><a href="/admin/forms/{{ f.id }}">{{ f.title }}</a> <span class="muted small">{{ f.slug }}</span></td>
+      <td>{{ "On" if f.enabled else "Off" }}</td><td>{{ counts.get(f.id, 0) }}</td></tr>
+    {% else %}<tr><td colspan="3" class="muted">No forms yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+<section class="card">
+  <h2>New form</h2>
+  <form method="post" action="/admin/forms">
+    {{ csrf_input(request) }}
+    <div class="row">
+      <label class="grow">Title <input type="text" name="title" maxlength="200" placeholder="Architectural review request"></label>
+      <label>Short name <input type="text" name="slug" maxlength="59" required pattern="[a-z0-9][a-z0-9-]*" placeholder="arb"></label>
+    </div>
+    <label>Or paste a form to import <span class="muted small">(the JSON that Export gives; leave blank to start empty)</span>
+      <textarea name="data" rows="5"></textarea></label>
+    <button>Create</button>
+  </form>
+  <p class="muted small">New forms start turned off, so you can build and preview them first.</p>
+</section>
+{% if recent %}
+<section class="card">
+  <h2>Recent submissions</h2>
+  <table class="table">
+    <thead><tr><th>Form</th><th>From</th><th>Submitted</th></tr></thead>
+    <tbody>{% for s in recent %}
+      <tr><td><a href="/forms/s/{{ s.id }}">{{ s.title }}</a> <span class="muted small">{{ reference(s) }}</span></td>
+      <td>{{ s.user.display_name if s.user else "Former member" }}</td><td>{{ s.submitted_at.strftime("%b %-d, %Y") }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

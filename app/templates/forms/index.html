@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Forms{% endblock %}
+{% block content %}
+<div class="head-row">
+  <h1>Forms</h1>
+  {% if has_perm(user, Perm.FORMS_MANAGE) %}<a class="button" href="/admin/forms">Build forms and see submissions</a>{% endif %}
+</div>
+{% if forms %}
+<section class="card">
+  {% for f in forms %}
+  <div class="form-row">
+    <h2>{{ f.title }}</h2>
+    {% if f.description %}{{ f.description | nl2p }}{% endif %}
+    <form method="post" action="/forms/{{ f.slug }}/start" class="inline">{{ csrf_input(request) }}<button class="primary">Fill it in</button></form>
+  </div>
+  {% endfor %}
+</section>
+{% elif has_perm(user, Perm.FORMS_FILL) %}
+<section class="card"><p class="muted">There are no forms to fill in yet.</p></section>
+{% endif %}
+{% if mine %}
+<section class="card">
+  <h2>Your forms</h2>
+  <table class="table">
+    <thead><tr><th>Form</th><th>Status</th><th>Last change</th></tr></thead>
+    <tbody>{% for s in mine %}
+      <tr><td><a href="/forms/s/{{ s.id }}">{{ s.title or s.form.title }}</a>{% if s.status == "submitted" %} <span class="muted small">{{ reference(s) }}</span>{% endif %}</td>
+      <td><span class="status {{ 'confirmed' if s.status == 'submitted' else 'pending' }}">{{ "Submitted" if s.status == "submitted" else "Draft" }}</span></td>
+      <td>{{ (s.submitted_at or s.updated_at).strftime("%b %-d, %Y") }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

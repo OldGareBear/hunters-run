@@ -9,13 +9,13 @@ from datetime import timedelta
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import utcnow
 from app.email.providers import EmailSendError, OutgoingEmail, get_provider
-from app.models import EmailMessage
+from app.models import EmailAttachment, EmailMessage
 
 log = logging.getLogger(__name__)
 
@@ -46,9 +46,12 @@ def enqueue(
     blast_id: int | None = None,
     cc: str = "",
     reply_to: str = "",
+    attachments: list[tuple[str, str, bytes]] | None = None,
     **ctx,
 ) -> EmailMessage:
-    """Queue one message. `to` and `cc` may hold several addresses, comma separated."""
+    """Queue one message. `to` and `cc` may hold several addresses, comma separated.
+    `attachments` are (filename, content type, bytes); they're kept only until the
+    message has gone."""
     text, html = render(template, **ctx)
     msg = EmailMessage(
         to_email=to,
@@ -61,6 +64,14 @@ def enqueue(
         blast_id=blast_id,
     )
     db.add(msg)
+    if attachments:
+        db.flush()
+        for filename, content_type, data in attachments:
+            db.add(
+                EmailAttachment(
+                    message_id=msg.id, filename=filename, content_type=content_type, data=data
+                )
+            )
     return msg
 
 
@@ -69,12 +80,22 @@ def enqueue(
 # Messages to management hold a homeowner's question; the inboxes are the record.
 # Weekly reviews quote board-only or management-only documents; the review page keeps
 # what was sent, for admins.
-UNKEPT_KINDS = ("invite", "reset", "escalation", "weekly")
+# A submitted form is kept as the submission itself.
+UNKEPT_KINDS = ("invite", "reset", "escalation", "weekly", "form")
 
 
 def _forget_body(m: EmailMessage) -> None:
     if m.kind in UNKEPT_KINDS and m.status in ("sent", "failed"):
         m.text_body = m.html_body = ""
+
+
+def _attachments(db: Session, m: EmailMessage) -> list[tuple[str, str, bytes]]:
+    rows = db.scalars(
+        select(EmailAttachment)
+        .where(EmailAttachment.message_id == m.id)
+        .order_by(EmailAttachment.id)
+    )
+    return [(a.filename, a.content_type, a.data) for a in rows]
 
 
 def _backoff(attempts: int) -> timedelta:
@@ -128,6 +149,7 @@ def deliver_pending(db: Session, *, limit: int = 200) -> int:
                     html=m.html_body,
                     kind="broadcast" if m.kind == "blast" else "transactional",
                     headers=headers,
+                    attachments=_attachments(db, m),
                 )
             )
             m.status = "sent"
@@ -148,5 +170,7 @@ def deliver_pending(db: Session, *, limit: int = 200) -> int:
             m.next_attempt_at = utcnow() + _backoff(m.attempts)
             log.exception("email %s failed unexpectedly", m.id)
         _forget_body(m)
+        if m.status in ("sent", "failed"):
+            db.execute(delete(EmailAttachment).where(EmailAttachment.message_id == m.id))
         db.commit()
     return sent

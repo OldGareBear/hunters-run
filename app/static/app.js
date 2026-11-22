@@ -30,3 +30,22 @@ document.addEventListener("keydown", (event) => {
     el.form.requestSubmit();
   }
 });
+
+// Online forms: show a question only when the answer it depends on is picked.
+// Without JavaScript every question shows, and hidden ones are simply not required.
+function formAnswers(form, name) {
+  return Array.from(form.elements)
+    .filter((el) => el.name === name && (!["checkbox", "radio"].includes(el.type) || el.checked))
+    .map((el) => el.value);
+}
+function updateShown(form) {
+  form.querySelectorAll("[data-show-field]").forEach((block) => {
+    const parent = form.querySelector(`[data-key="${block.dataset.showField}"]`);
+    const parentShown = !parent || !parent.hidden;
+    block.hidden = !(parentShown && formAnswers(form, block.dataset.showField).includes(block.dataset.showValue));
+  });
+}
+document.querySelectorAll("form.online-form").forEach((form) => {
+  updateShown(form);
+  form.addEventListener("change", () => updateShown(form));
+});

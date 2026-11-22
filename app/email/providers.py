@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import smtplib
 import ssl
@@ -28,6 +29,8 @@ class OutgoingEmail:
     headers: dict[str, str] = field(default_factory=dict)
     cc: str = ""  # comma separated
     reply_to: str = ""  # overrides EMAIL_REPLY_TO for this message
+    # (filename, content type, bytes)
+    attachments: list[tuple[str, str, bytes]] = field(default_factory=list)
 
 
 def _addresses(value: str) -> list[str]:
@@ -74,6 +77,11 @@ def _mime(s: Settings, msg: OutgoingEmail) -> MimeMessage:
     m.set_content(msg.text)
     if msg.html:
         m.add_alternative(msg.html, subtype="html")
+    for filename, content_type, data in msg.attachments:
+        maintype, _, subtype = (content_type or "application/octet-stream").partition("/")
+        m.add_attachment(
+            data, maintype=maintype, subtype=subtype or "octet-stream", filename=filename
+        )
     return m
 
 
@@ -158,6 +166,15 @@ class PostmarkProvider:
             payload["HtmlBody"] = msg.html
         if msg.cc:
             payload["Cc"] = ", ".join(_addresses(msg.cc))
+        if msg.attachments:
+            payload["Attachments"] = [
+                {
+                    "Name": name,
+                    "ContentType": ctype,
+                    "Content": base64.b64encode(data).decode(),
+                }
+                for name, ctype, data in msg.attachments
+            ]
         if msg.reply_to or s.email_reply_to:
             payload["ReplyTo"] = msg.reply_to or s.email_reply_to
         try:
