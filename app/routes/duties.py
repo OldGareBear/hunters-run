@@ -12,6 +12,7 @@ from app.db import get_db
 from app.models import Duty, DutySuggestion, User
 from app.permissions import Perm
 from app.security.auth import require_perm
+from app.services import action_items
 from app.services import duties as duty_service
 from app.services import duty_suggestions as suggestions
 from app.web import redirect, render
@@ -34,6 +35,8 @@ def _all(db: Session) -> list[Duty]:
 def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
     today = duty_service.local_today()
     duties = _all(db)
+    waiting = suggestions.open_for(db, user)
+    names = {u.email: u.full_name for u in action_items.people(db).values() if u.full_name}
     return render(
         request,
         "duties/list.html",
@@ -42,7 +45,10 @@ def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
         upcoming=duty_service.upcoming(db, today),
         duties=duties,
         next_due={d.id: duty_service.next_due(d, today) for d in duties},
-        suggestions=suggestions.open_for(db, user),
+        suggestions=[x for x in waiting if x.source != action_items.SOURCE],
+        action_items=[x for x in waiting if x.source == action_items.SOURCE],
+        names=names,
+        repeat_label=duty_service.repeat_label,
         **ctx,
     )
 
@@ -127,6 +133,7 @@ def _form(
         duty=duty,
         suggestion=suggestion,
         repeats=list(duty_service.REPEATS),
+        repeat_label=duty_service.repeat_label,
         v=values,
         error=values.pop("error", None),
     )
@@ -167,6 +174,29 @@ def look_for_missing(
     return redirect("/duties#suggestions", found.message)
 
 
+@router.post("/suggestions/minutes")
+def read_minutes(request: Request, user: User = Depends(manager), db: Session = Depends(get_db)):
+    found = action_items.read_minutes(db)
+    audit(db, "action_items.read", actor=user, request=request, read=found.read,
+          added=len(found.added))  # fmt: skip
+    db.commit()
+    return redirect("/duties#action-items", found.message)
+
+
+@router.post("/suggestions/{suggestion_id}/add")
+def add_as_is(
+    request: Request,
+    suggestion_id: int,
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+):
+    """Add a suggestion to the calendar as it stands; "Edit and add" opens the form."""
+    row = _suggestion(db, user, suggestion_id)
+    if row is None:
+        raise HTTPException(404)
+    return _save(request, db, user, None, suggestions.form_values(row), row)
+
+
 @router.post("/suggestions/{suggestion_id}/dismiss")
 def dismiss(
     request: Request,
@@ -181,6 +211,8 @@ def dismiss(
     audit(db, "duty_suggestion.dismissed", actor=user, target_type="duty_suggestion",
           target_id=row.id, request=request)  # fmt: skip
     db.commit()
+    if row.source == action_items.SOURCE:
+        return redirect("/duties#action-items", "Rejected. It won't be suggested again.")
     return redirect("/duties#suggestions", "Dismissed. It won't be suggested again.")
 
 

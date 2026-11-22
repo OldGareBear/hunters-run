@@ -393,7 +393,8 @@ def _taken(db: Session) -> list[DutySuggestion]:
 
 
 def _open(rows: list[DutySuggestion]) -> int:
-    return sum(1 for r in rows if r.status == "open")
+    """Open suggestions of regular duties; action items from minutes don't count."""
+    return sum(1 for r in rows if r.status == "open" and r.source != "minutes")
 
 
 def _new(

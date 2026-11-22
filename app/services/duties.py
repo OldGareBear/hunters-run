@@ -41,6 +41,13 @@ REPEATS: dict[str, tuple[str, int]] = {
     "twice a year": ("months", 6),
     "yearly": ("months", 12),
 }
+
+
+def repeat_label(repeat: str) -> str:
+    """How a repeat reads on a page: "One time" for none, "Twice a year" and so on."""
+    return "One time" if repeat == "none" else repeat.capitalize()
+
+
 REPEAT_ALIASES = {
     "": "none",
     "once": "none",

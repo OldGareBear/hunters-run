@@ -111,7 +111,7 @@ The Duties page (`/duties`) lists recurring duties, such as reviewing the monthl
 
 - **Upload:** either the board's month calendar (January to December across the top, days 1 to 31 down the first column, a task in each cell, each repeating yearly), as an Excel file or a CSV; or a CSV list with the columns `title`, `details`, `owners`, `first_due`, `repeat` and `hard_deadline`. A duty with the same title as an existing one is updated, and nothing is ever deleted by an upload. If anything has a problem, nothing is saved and the page lists each problem. In the month calendar, a hard deadline is a cell filled with the color of the cell reading "Hard Deadline" (orange if there isn't one), or a `!` before or after the task in a CSV. A day the month lacks, such as April 31, moves to the month's last day with a warning.
 - **Owners** are optional: a hint (email addresses, `board` or `management`) for the weekly review. Owners and details changed on the page are kept when the calendar is uploaded again.
-- **Repeats:** none, weekly, monthly, quarterly, twice a year or yearly. A monthly duty on the 31st falls on the last day of shorter months.
+- **Repeats:** none (a one-time duty, shown as *One time*), weekly, monthly, quarterly, twice a year or yearly. A monthly duty on the 31st falls on the last day of shorter months.
 
 **The weekly review** (`app/services/weekly_review.py`) runs on `WEEKLY_REVIEW_DAY` (Monday) from `DUTY_REMINDER_HOUR` (7 AM local), from the hourly background job. It emails each board or management member one digest of their next best actions, and nobody in a week with nothing worth acting on.
 
@@ -128,6 +128,13 @@ The Duties page (`/duties`) lists recurring duties, such as reviewing the monthl
 - Nothing is added by itself. Suggestions wait under *Possibly missing* on the Duties page: *Add* opens the Add a duty form filled in from it, and *Dismiss* means it isn't suggested again. At most five wait at once.
 - New suggestions are listed at the end of that week's email to board members and admins (only those who are getting an email that week). One that rests on documents is shown only to people who may read them all.
 - A look that would read the same as the last one (same duties, passages and decisions) is skipped, so the assistant isn't paid twice for the same answer.
+
+**Action items from meeting minutes** (`app/services/action_items.py`): the background job reads each new or changed set of minutes once (documents sorted as *Meetings > Minutes*, or, until sorted, named minutes) from the last `ACTION_ITEMS_DAYS` (120) days, `ACTION_ITEMS_PER_PASS` (3) at a time, and asks the assistant for the things someone agreed to do. *Read new minutes* on the Duties page does the same on demand.
+
+- Each becomes a one-time suggestion under *Suggested from meeting minutes*, with who the assistant thinks is responsible (a board member, management or the board), a due date (the one the minutes give, or a month after the meeting) and the words it came from. *Add* puts it on the calendar as it is, *Edit and add* opens the form to change who, when or the wording first, and *Reject* means it isn't suggested again.
+- Board members and admins see a count of waiting items when they sign in.
+- The assistant sees board, management and admin names with short ids, never email addresses; an owner it names must be one of those ids, `board` or `management`. Items already on the calendar or suggested before are skipped. Action items don't count toward the five regular-duty suggestions.
+- Each read is one model call, counted in the chatbot's monthly budget; over budget, minutes wait. With the assistant off (`LLM_PROVIDER=offline`), nothing is suggested.
 
 **The inbox to cc** (`app/services/inbound_email.py`, optional): board and management members add the HOA's Gmail address (`INBOX_ADDRESS`) as a recipient on an email chain, and the next weekly review reads it like a document. The portal reads that inbox over IMAP with an app password every `INBOX_FETCH_HOURS` (24) and just before each review.
 

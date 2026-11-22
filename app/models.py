@@ -181,6 +181,9 @@ class Document(CommunityOwned, Base):
     sorted_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     sorted_sha256: Mapped[str] = mapped_column(String(64), default="", server_default="")
     sorted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The file contents last read for action items, when it's minutes: see
+    # app/services/action_items.py. Changed minutes are read again.
+    actions_read_sha256: Mapped[str] = mapped_column(String(64), default="", server_default="")
 
     uploaded_by: Mapped[User | None] = relationship()
     access: Mapped[list[DocumentAccess]] = relationship(
@@ -571,7 +574,7 @@ class DutySuggestion(CommunityOwned, Base):
     due: Mapped[date] = mapped_column(Date)  # a first due date to start from
     owners: Mapped[list[str]] = mapped_column(JSON, default=list)
     why: Mapped[str] = mapped_column(Text, default="")
-    source: Mapped[str] = mapped_column(String(20), default="common")  # common|documents
+    source: Mapped[str] = mapped_column(String(20), default="common")  # common|documents|minutes
     # Documents it rests on: only people who may read all of them see it.
     doc_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(20), default="open", index=True)

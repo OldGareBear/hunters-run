@@ -124,6 +124,21 @@ def maybe_sort_documents(db) -> None:
         log.info("community %s, documents: %s", require_community(), run.summary())
 
 
+def maybe_read_minutes(db) -> None:
+    """Read new meeting minutes for action items, a few a pass (each is a model call)."""
+    from app.services import action_items
+
+    try:
+        found = action_items.read_minutes(db)
+    except Exception:
+        db.rollback()
+        log.exception("reading minutes for action items failed")
+        return
+    if found.read:
+        log.info("community %s, minutes read: %d, action items: %d", require_community(),
+                 found.read, len(found.added))  # fmt: skip
+
+
 def community_ids() -> list[int]:
     with get_engine().connect() as conn:  # communities has no row-level security
         return list(conn.scalars(select(Community.id).order_by(Community.id)))
@@ -154,6 +169,7 @@ def _run_once(*, force_sync: bool) -> int:
             db.rollback()
             log.exception("document sync failed")
         maybe_sort_documents(db)
+        maybe_read_minutes(db)
         prune(db)
         return sent
     finally:
