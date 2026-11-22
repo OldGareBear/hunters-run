@@ -17,6 +17,24 @@
   </table>
 </section>
 
+<section class="card" id="suggestions">
+  <div class="head-row"><h2>Possibly missing</h2>
+    <form method="post" action="/duties/suggestions/look" class="inline">{{ csrf_input(request) }}<button>Look for missing duties</button></form></div>
+  <p class="muted small">Each week the review reads the calendar and your documents for regular duties that aren't on it yet, like an annual meeting the bylaws set or a yearly filing. Nothing is added until you add it.</p>
+  {% if suggestions %}
+  <table class="table">
+    <thead><tr><th>Duty</th><th>Repeats</th><th>Why</th><th></th></tr></thead>
+    <tbody>{% for x in suggestions %}
+      <tr><td>{{ x.title }}{% if x.details %}<div class="muted small">{{ x.details }}</div>{% endif %}</td>
+      <td>{{ x.repeat | capitalize }}<div class="muted small">from {{ x.due.strftime("%b") }} {{ x.due.day }}</div></td>
+      <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">Source</a>{% endfor %}</td>
+      <td class="nowrap"><a class="button primary" href="/duties/new?suggestion={{ x.id }}">Add</a>
+        <form method="post" action="/duties/suggestions/{{ x.id }}/dismiss" class="inline">{{ csrf_input(request) }}<button class="link">Dismiss</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="muted">Nothing to suggest right now.</p>{% endif %}
+</section>
+
 <section class="card">
   <h2>All duties</h2>
   <table class="table">

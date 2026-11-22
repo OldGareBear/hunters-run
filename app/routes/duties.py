@@ -9,10 +9,11 @@ from sqlalchemy.orm import Session
 
 from app.audit import audit
 from app.db import get_db
-from app.models import Duty, User
+from app.models import Duty, DutySuggestion, User
 from app.permissions import Perm
 from app.security.auth import require_perm
 from app.services import duties as duty_service
+from app.services import duty_suggestions as suggestions
 from app.web import redirect, render
 
 router = APIRouter(prefix="/duties")
@@ -30,7 +31,7 @@ def _all(db: Session) -> list[Duty]:
     return sorted(db.scalars(select(Duty)), key=lambda d: d.title.lower())
 
 
-def _index(request: Request, db: Session, status: int = 200, **ctx):
+def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
     today = duty_service.local_today()
     duties = _all(db)
     return render(
@@ -41,13 +42,14 @@ def _index(request: Request, db: Session, status: int = 200, **ctx):
         upcoming=duty_service.upcoming(db, today),
         duties=duties,
         next_due={d.id: duty_service.next_due(d, today) for d in duties},
+        suggestions=suggestions.open_for(db, user),
         **ctx,
     )
 
 
 @router.get("")
 def index(request: Request, user: User = Depends(manager), db: Session = Depends(get_db)):
-    return _index(request, db)
+    return _index(request, db, user)
 
 
 @router.post("/upload")
@@ -61,7 +63,7 @@ def upload(
     try:
         parsed = duty_service.parse_upload(file.filename or "", data)
     except duty_service.DutyError as exc:
-        return _index(request, db, 400, error=str(exc), errors=exc.errors)
+        return _index(request, db, user, 400, error=str(exc), errors=exc.errors)
     added, updated = duty_service.import_rows(db, parsed.rows, by=user)
     audit(
         db,
@@ -102,7 +104,13 @@ def template(user: User = Depends(manager)):
     )
 
 
-def _form(request: Request, duty: Duty | None, status: int = 200, **values):
+def _form(
+    request: Request,
+    duty: Duty | None,
+    status: int = 200,
+    suggestion: DutySuggestion | None = None,
+    **values,
+):
     if duty is not None and not values:
         values = {
             "title": duty.title,
@@ -117,15 +125,63 @@ def _form(request: Request, duty: Duty | None, status: int = 200, **values):
         "duties/form.html",
         status,
         duty=duty,
+        suggestion=suggestion,
         repeats=list(duty_service.REPEATS),
         v=values,
         error=values.pop("error", None),
     )
 
 
+def _suggestion(db: Session, user: User, suggestion_id: int | str | None) -> DutySuggestion | None:
+    """An open suggestion this person may see, or None."""
+    try:
+        row = db.get(DutySuggestion, int(suggestion_id)) if suggestion_id else None
+    except (TypeError, ValueError):
+        return None
+    if row is None or row.status != "open" or not suggestions.may_see(user, row, db):
+        return None
+    return row
+
+
 @router.get("/new")
-def new(request: Request, user: User = Depends(manager)):
+def new(
+    request: Request,
+    suggestion: int | None = None,
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+):
+    row = _suggestion(db, user, suggestion)
+    if row is not None:
+        return _form(request, None, suggestion=row, **suggestions.form_values(row))
     return _form(request, None)
+
+
+@router.post("/suggestions/look")
+def look_for_missing(
+    request: Request, user: User = Depends(manager), db: Session = Depends(get_db)
+):
+    found = suggestions.look(db)
+    audit(db, "duty_suggestions.looked", actor=user, request=request, added=len(found.added),
+          mode=found.mode)  # fmt: skip
+    db.commit()
+    return redirect("/duties#suggestions", found.message)
+
+
+@router.post("/suggestions/{suggestion_id}/dismiss")
+def dismiss(
+    request: Request,
+    suggestion_id: int,
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+):
+    row = _suggestion(db, user, suggestion_id)
+    if row is None:
+        raise HTTPException(404)
+    suggestions.decide(db, row, user, duty=None)
+    audit(db, "duty_suggestion.dismissed", actor=user, target_type="duty_suggestion",
+          target_id=row.id, request=request)  # fmt: skip
+    db.commit()
+    return redirect("/duties#suggestions", "Dismissed. It won't be suggested again.")
 
 
 @router.get("/{duty_id}")
@@ -135,14 +191,25 @@ def edit(
     return _form(request, _get(db, duty_id))
 
 
-def _save(request: Request, db: Session, user: User, duty: Duty | None, values: dict):
+def _save(
+    request: Request,
+    db: Session,
+    user: User,
+    duty: Duty | None,
+    values: dict,
+    suggestion: DutySuggestion | None = None,
+):
     try:
         fields = duty_service.parse_fields(**values)
         saved = duty_service.save(db, fields, by=user, duty=duty)
     except (ValueError, duty_service.DutyError) as exc:
         msg = str(exc)
-        return _form(request, duty, 400, error=msg[:1].upper() + msg[1:], **values)
+        return _form(
+            request, duty, 400, suggestion=suggestion, error=msg[:1].upper() + msg[1:], **values
+        )
     db.flush()
+    if suggestion is not None:
+        suggestions.decide(db, suggestion, user, duty=saved)
     audit(
         db,
         "duty.updated" if duty else "duty.created",
@@ -164,6 +231,7 @@ def create(
     first_due: str = Form(""),
     repeat: str = Form("none"),
     hard_deadline: str = Form(""),
+    suggestion_id: str = Form(""),
     user: User = Depends(manager),
     db: Session = Depends(get_db),
 ):
@@ -175,7 +243,7 @@ def create(
         repeat=repeat,
         hard_deadline=hard_deadline,
     )
-    return _save(request, db, user, None, values)
+    return _save(request, db, user, None, values, _suggestion(db, user, suggestion_id))
 
 
 @router.post("/{duty_id}")

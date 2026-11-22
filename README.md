@@ -6,7 +6,7 @@ A private, invite-only website for a homeowners association. It has six parts:
 - **Hunter, the chatbot.** It answers questions from the documents the person asking is allowed to read, and cites its sources.
 - **Email announcements.** The board can send them to homeowners, with a preview and an audit trail.
 - **Asking management.** When Hunter can't help, a homeowner can send the question to management. It goes as an email with the homeowner copied, so management answers by replying and the conversation carries on by email. The portal keeps no copy. The email ends with a clearly marked **Hunter Bot Context** section: facts from the documents that help management answer or decide whether it needs the board, each with a link to its source.
-- **Duty calendar and weekly review.** Recurring board and management duties, uploaded as the board's month-grid calendar (Excel or CSV), a CSV list, or one at a time. Once a week the portal reviews the calendar and recent documents, meeting minutes above all, and emails board and management members their next best actions, only when something needs them.
+- **Duty calendar and weekly review.** Recurring board and management duties, uploaded as the board's month-grid calendar (Excel or CSV), a CSV list, or one at a time. Once a week the portal reviews the calendar and recent documents, meeting minutes above all, and emails board and management members their next best actions, only when something needs them. It also suggests regular duties the calendar seems to be missing, from the HOA's documents and common HOA routines.
 - **Amenity booking.** Households book the tennis court from a weekly calendar, under limits that keep things fair, and request the clubhouse, which management approves.
 - **Online forms.** The board builds the HOA's forms (an architectural review request, say), and homeowners fill them in, save drafts and attach files. Submitting emails one finished PDF to the people the form names.
 
@@ -100,6 +100,12 @@ The Duties page (`/duties`) lists recurring duties, such as reviewing the monthl
 - **Fallback:** with the assistant off, over budget or failing, the plain version goes out: the required duties, to their usual owners.
 - **Once a week:** a `weekly_reviews` row with a unique week is written before anything is sent. Each email is in the audit log, and email bodies aren't kept after sending.
 - **Admins** can see what each week sent, and preview this week without sending, at `/admin/weekly-review`.
+
+**Missing duties** (`app/services/duty_suggestions.py`): with each weekly review, and when someone presses *Look for missing duties* on the Duties page, the portal looks for regular duties that aren't on the calendar. The assistant reads the calendar, passages from documents the board can read that mention a schedule ("each March", "annually", "no later than"), and a short list of routines most HOAs have (budget, insurance renewal, tax return and so on; pool work only when there's a pool amenity). It suggests what's missing, citing the passage or routine each one rests on; anything citing an id it wasn't given, or close to a duty already on the calendar, is dropped. Without the assistant, only the common routines no duty mentions are suggested.
+
+- Nothing is added by itself. Suggestions wait under *Possibly missing* on the Duties page: *Add* opens the Add a duty form filled in from it, and *Dismiss* means it isn't suggested again. At most five wait at once.
+- New suggestions are listed at the end of that week's email to board members and admins (only those who are getting an email that week). One that rests on documents is shown only to people who may read them all.
+- A look that would read the same as the last one (same duties, passages and decisions) is skipped, so the assistant isn't paid twice for the same answer.
 
 **The inbox to cc** (`app/services/inbound_email.py`, optional): board and management members add the HOA's Gmail address (`INBOX_ADDRESS`) as a recipient on an email chain, and the next weekly review reads it like a document. The portal reads that inbox over IMAP with an app password every `INBOX_FETCH_HOURS` (24) and just before each review.
 
