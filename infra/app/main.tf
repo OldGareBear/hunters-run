@@ -43,24 +43,25 @@ locals {
     TASKS_FUNCTION_NAME           = local.tasks_function
     DOCUMENT_SOURCE               = "dropbox"
     DOWNLOAD_REDIRECT_OVER_MB     = "4"
-    RETRIEVAL                     = "keyword"
-    EMBEDDING_PROVIDER            = "hashing"
-    LLM_PROVIDER                  = "anthropic"
-    ANTHROPIC_MODEL               = var.anthropic_model
-    CHAT_PRICE_INPUT_PER_MTOK     = var.chat_price_input_per_mtok
-    CHAT_PRICE_OUTPUT_PER_MTOK    = var.chat_price_output_per_mtok
-    CHAT_DAILY_LIMIT_PER_USER     = tostring(var.chat_daily_limit_per_user)
-    CHAT_MONTHLY_BUDGET_USD       = tostring(var.chat_monthly_budget_usd)
-    EMAIL_PROVIDER                = local.email_provider
-    SES_REGION                    = local.smtp ? "" : local.region
-    SMTP_HOST                     = local.smtp ? var.smtp_host : ""
-    SMTP_PORT                     = local.smtp ? tostring(var.smtp_port) : ""
-    SMTP_STARTTLS                 = local.smtp ? "true" : ""
-    EMAIL_FROM                    = var.email_from
-    EMAIL_SEND_INLINE             = "true"
-    MANAGEMENT_NOTIFY_EMAILS      = var.management_notify_emails
-    INBOX_ADDRESS                 = var.inbox_address
-    PYTHONDONTWRITEBYTECODE       = "1"
+    # Keyword search alone until VOYAGE_API_KEY is in the secret (DEPLOY.md, step 12).
+    RETRIEVAL                  = "hybrid"
+    EMBEDDING_PROVIDER         = "voyage"
+    LLM_PROVIDER               = "anthropic"
+    ANTHROPIC_MODEL            = var.anthropic_model
+    CHAT_PRICE_INPUT_PER_MTOK  = var.chat_price_input_per_mtok
+    CHAT_PRICE_OUTPUT_PER_MTOK = var.chat_price_output_per_mtok
+    CHAT_DAILY_LIMIT_PER_USER  = tostring(var.chat_daily_limit_per_user)
+    CHAT_MONTHLY_BUDGET_USD    = tostring(var.chat_monthly_budget_usd)
+    EMAIL_PROVIDER             = local.email_provider
+    SES_REGION                 = local.smtp ? "" : local.region
+    SMTP_HOST                  = local.smtp ? var.smtp_host : ""
+    SMTP_PORT                  = local.smtp ? tostring(var.smtp_port) : ""
+    SMTP_STARTTLS              = local.smtp ? "true" : ""
+    EMAIL_FROM                 = var.email_from
+    EMAIL_SEND_INLINE          = "true"
+    MANAGEMENT_NOTIFY_EMAILS   = var.management_notify_emails
+    INBOX_ADDRESS              = var.inbox_address
+    PYTHONDONTWRITEBYTECODE    = "1"
   }
   # An optional setting left empty is left out, the same to the app as unset.
   env = { for k, v in local.env_all : k => v if v != "" }

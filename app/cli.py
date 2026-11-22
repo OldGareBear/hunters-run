@@ -6,7 +6,8 @@ python -m app.cli generate-key                 # STORAGE_, SECRETS_ENCRYPTION_KE
 python -m app.cli create-admin you@example.com # first administrator (prompts for password)
 python -m app.cli invite person@example.com homeowner
 python -m app.cli seed                         # demo users + sample documents (dev only)
-python -m app.cli reindex                      # rebuild embeddings, e.g. after switching provider
+python -m app.cli embed                        # embed passages for search, e.g. after adding Voyage
+python -m app.cli reindex                      # re-read every document and rebuild its passages
 python -m app.cli communities                  # list the communities and their own settings
 python -m app.cli add-community oak-hill "Oak Hill HOA" BASE_URL=https://oakhill.example.org
 python -m app.cli set-community oak-hill HOA_TIMEZONE=America/Chicago CHAT_MONTHLY_BUDGET_USD=3
@@ -228,6 +229,16 @@ def cmd_seed(_args) -> None:
     print(f"Seeded demo data. Sign in with any of these (password: {password}):")
     for email, _name, role in SEED_USERS:
         print(f"  {role.value:<11} {email}")
+
+
+def cmd_embed(_args) -> None:
+    from app.rag.embed_pass import embed_waiting
+
+    db = session_factory()()
+    run = embed_waiting(db)
+    print(run.summary())
+    if run.error:
+        sys.exit(1)
 
 
 def cmd_reindex(_args) -> None:
@@ -461,6 +472,7 @@ def main() -> None:
     p.add_argument("role", choices=[r.value for r in Role])
     p.set_defaults(func=cmd_invite)
     sub.add_parser("seed").set_defaults(func=cmd_seed)
+    sub.add_parser("embed").set_defaults(func=cmd_embed)
     sub.add_parser("reindex").set_defaults(func=cmd_reindex)
     args = parser.parse_args()
     from app.tenancy import for_community

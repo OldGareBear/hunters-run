@@ -321,9 +321,13 @@ class DocumentChunk(CommunityOwned, Base):
     ordinal: Mapped[int] = mapped_column(Integer)
     page: Mapped[int | None] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text)
-    embedding: Mapped[list[float]] = mapped_column(
-        Vector(EMBEDDING_DIM).with_variant(JSON(), "sqlite")
+    # Null until embedded (Voyage was down at indexing; the worker fills it in later).
+    embedding: Mapped[list[float] | None] = mapped_column(
+        Vector(EMBEDDING_DIM).with_variant(JSON(), "sqlite"), nullable=True
     )
+    # Which embedder made it (Embedder.name). Search compares only vectors of the
+    # embedder in use; "" was made before this was recorded.
+    embedding_model: Mapped[str] = mapped_column(String(64), default="", server_default="")
 
     document: Mapped[Document] = relationship(back_populates="chunks")
 

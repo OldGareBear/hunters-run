@@ -43,7 +43,7 @@ The chatbot uses Claude through the Anthropic API with a **separate API key on p
 
 Each answer uses Claude Haiku 5.5 (`claude-haiku-5-5`, $0.10 per million input tokens and $0.50 per million output tokens), with extended thinking off and at most 1,000 output tokens. A typical question sends about 6,000 tokens of handbook text, so it costs about a tenth of a cent. $5 covers roughly 5,000 questions a month. To change any of these, edit the defaults in `infra/app/variables.tf` (or set `TF_VAR_...` in the deploy workflow) and merge. The portal knows Claude Haiku 5.5, Sonnet 5.5 ($2 / $10 per million tokens) and Opus 5.5 ($4 / $20): switching `anthropic_model` to one of them also switches the prices the budget counts with and the way thinking is turned off, which differs between them. For any other model, also set `chat_price_input_per_mtok` and `chat_price_output_per_mtok`, or the functions refuse to start rather than count the wrong spend. Opus 5.5 can't switch thinking off, so its answers also pay for thinking tokens: the portal runs it at low effort with room for 4,000 output tokens, which makes an answer cost a few cents rather than a tenth of one.
 
-**Search** uses Postgres full-text search to find the handbook passages to send with each question, so there's no second paid account for embeddings. It matches words and their simple variants ("fence", "fences", "fencing"), not synonyms. If answers miss too often, switch to Voyage embeddings (`RETRIEVAL=vector`, `EMBEDDING_PROVIDER=voyage`, a `VOYAGE_API_KEY`), which has a free allowance and is described in the README.
+**Search** finds the passages to send with each question in two ways and combines them. First Hunter rewrites the question into search terms, adding the words the documents are likely to use ("Can I put up a fence?" also looks for enclosure, architectural review and approval); that's one small model call per question, about $0.0001, counted in the monthly budget but not in anyone's daily questions. Then Postgres full-text search runs on both the question and the rewrite, and, once you add a Voyage key (step 12), so does a search by meaning with Voyage embeddings. The results are merged by rank, with rules and governing documents ranked a little higher than minutes or newsletters that mention the same thing. Without a Voyage key, or whenever Voyage is down, it's the word searches alone.
 
 ## What you need first
 
@@ -250,10 +250,40 @@ Grafana Cloud's free tier can read the portal's CloudWatch logs where they are, 
 
 In Grafana, **Explore** → the CloudWatch data source → **CloudWatch Logs**, and pick `/aws/lambda/hoa-portal-web` or `/aws/lambda/hoa-portal-tasks`. To undo it, delete the data source in Grafana and run the step 2 command again without the two Grafana flags.
 
+### 12. Optional: search by meaning with Voyage
+
+Word search misses a question worded differently from the handbook. Voyage AI embeddings match by meaning instead. Voyage gives 200 million free tokens on `voyage-4`; embedding the whole document library takes a few million and each question about twenty, so this should stay free. After that it's $0.06 per million tokens. Voyage's usual limits (2,000 requests and 8 million tokens a minute) need a payment method on the account; without one they're much lower, and the first embedding can take hours instead of minutes. The portal slows down when Voyage says it's going too fast, so either way it finishes.
+
+1. Create an account at [dashboard.voyageai.com](https://dashboard.voyageai.com), add a payment method under **Billing** (for the higher limits; the free tokens are used first), and create an API key under **API keys**.
+2. In AWS CloudShell (us-east-1), copy the secret into a file, add the key and store it again:
+   ```
+   aws secretsmanager get-secret-value --region us-east-1 --secret-id hoa-portal/production \
+     --query SecretString --output text > ~/hoa-secret.json
+   nano ~/hoa-secret.json
+   ```
+   Add a line `"VOYAGE_API_KEY": "pa-...",` after the opening `{`, with your key, then save with Ctrl+O and Enter and quit with Ctrl+X. Check it and store it:
+   ```
+   python3 -m json.tool ~/hoa-secret.json > /dev/null && echo OK
+   aws secretsmanager put-secret-value --region us-east-1 \
+     --secret-id hoa-portal/production --secret-string file://$HOME/hoa-secret.json
+   rm ~/hoa-secret.json
+   ```
+3. Run the **Deploy** workflow from the Actions tab, so the functions read the new secret.
+4. Embed the documents. The hourly pass embeds 600 passages each time, so this happens on its own within a few hours; to do it now, run:
+   ```
+   aws lambda invoke --region us-east-1 --function-name hoa-portal-tasks \
+     --cli-binary-format raw-in-base64-out --payload '{"task":"embed"}' \
+     --cli-read-timeout 900 /dev/stdout
+   ```
+   It answers with something like `embedded 3150 passages, 0 left`. If it says some are left, run it again. Search uses each passage as soon as it's embedded, so answers improve while it runs. New and changed documents are embedded when they're read.
+
+To turn it off, take `VOYAGE_API_KEY` out of the secret the same way and run the Deploy workflow; search goes back to words alone.
+
 ## Day to day
 
 - **Deploys** happen on every merge to `main`. A failed test stops the deploy before anything changes. After the image is built, the tasks function moves to the new code and runs the migrations; only then does the web function move. So a failed migration leaves the web pages on the previous code and the workflow fails; fix it and merge again. Until then the tasks function runs the new code against the old schema, and on Lambda it does all the email and Dropbox work: if the release touches a table the migration was meant to change, password resets, invitations, notifications and syncs may fail until the fix deploys.
 - **Migrations must work with the previous release**, because the web function runs the old code against the new schema for the minute between the migration and its own update. Add columns as nullable or with a default, and drop or rename one only in a later release, once no deployed code uses it.
+- **Search.** If Voyage was down when a document was read, its passages are still searchable by words and the hourly pass embeds them later. The tasks log shows `search: embedded …` when it does.
 - **Logs** are in CloudWatch under `/aws/lambda/hoa-portal-web` and `/aws/lambda/hoa-portal-tasks`, and in Grafana Cloud if you did step 11.
 - **Background work.** Email goes out right after the action that caused it. Every hour the tasks function retries any email that failed and checks Dropbox. So a file moved in Dropbox shows its new place (and the chatbot its new text) within the hour, or straight away after **Check Dropbox now**. Change the schedule with `worker_schedule` in `infra/app/variables.tf`.
 - **Large downloads.** Lambda can return at most 6 MB, so files over 4 MB are handed to Dropbox as a temporary download link (valid for four hours) after the portal checks the person may see them, in the folder the file is in now.

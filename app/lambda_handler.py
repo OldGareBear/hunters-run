@@ -84,6 +84,19 @@ def _dropbox_sync(actor_id: int | None = None) -> str:
     return "synced"
 
 
+def _embed() -> str:
+    """Embed every passage still waiting (after adding VOYAGE_API_KEY), for up to 10
+    minutes of the function's 15; run it again if it says some are left."""
+    from app.db import session_factory
+    from app.rag.embed_pass import embed_waiting
+
+    db = session_factory()()
+    try:
+        return embed_waiting(db, seconds=10 * 60).summary()
+    finally:
+        db.close()
+
+
 def _worker() -> str:
     from app.worker import run_once
 
@@ -110,6 +123,8 @@ def _log(task: str, result: str) -> dict:
 def _community_task(task: str | None, event: dict) -> str:
     if task == "outbox":
         result = _outbox()
+    elif task == "embed":
+        result = _embed()
     elif task == "dropbox-sync":
         actor = event.get("actor_id")
         result = _dropbox_sync(int(actor) if actor else None)

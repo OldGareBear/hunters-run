@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import utcnow
-from app.embeddings import get_embedder
+from app.embeddings import EmbeddingError, get_embedder
 from app.ingest.chunk import chunk_pages
 from app.ingest.extract import ExtractionError, extract_pages, sniff_content_type
 from app.models import Document, DocumentAccess, DocumentChunk, User
@@ -101,6 +101,12 @@ def read_bytes(doc: Document) -> bytes:
     return get_storage().get(doc.storage_key)
 
 
+def embed_text(doc: Document, text: str) -> str:
+    """What gets embedded for a passage: the title first, so short passages keep their
+    context."""
+    return f"{doc.title}\n\n{text}"
+
+
 def index_document(db: Session, doc: Document, data: bytes | None = None) -> None:
     """(Re)build the chunks and embeddings for a document."""
     s = get_settings()
@@ -112,8 +118,15 @@ def index_document(db: Session, doc: Document, data: bytes | None = None) -> Non
         chunks = chunk_pages(pages, s.chunk_size_chars, s.chunk_overlap_chars)
         if not chunks:
             raise ExtractionError("No text could be extracted from this file.")
-        # Prefix the title so short chunks still carry their context.
-        vectors = get_embedder().embed_documents([f"{doc.title}\n\n{c.text}" for c in chunks])
+        embedder = get_embedder()
+        vectors: list = [None] * len(chunks)
+        if embedder is not None:
+            try:
+                vectors = embedder.embed_documents([embed_text(doc, c.text) for c in chunks])
+            except EmbeddingError as exc:
+                # Keyword search works without them; the worker embeds them later.
+                log.warning("document %s: embeddings left for later: %s", doc.id, exc)
+                embedder = None
     except ExtractionError as exc:
         doc.status, doc.error = "failed", str(exc)
         return
@@ -124,7 +137,12 @@ def index_document(db: Session, doc: Document, data: bytes | None = None) -> Non
     for c, vec in zip(chunks, vectors, strict=True):
         db.add(
             DocumentChunk(
-                document_id=doc.id, ordinal=c.ordinal, page=c.page, text=c.text, embedding=vec
+                document_id=doc.id,
+                ordinal=c.ordinal,
+                page=c.page,
+                text=c.text,
+                embedding=vec,
+                embedding_model=embedder.name if embedder and vec is not None else "",
             )
         )
     doc.page_count = max((p.number or 0) for p in pages) or None

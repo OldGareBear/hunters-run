@@ -139,6 +139,24 @@ def maybe_read_minutes(db) -> None:
                  found.read, len(found.added))  # fmt: skip
 
 
+def maybe_embed(db) -> None:
+    """Embed passages that have no vector from the embedder in use yet (after switching
+    to Voyage, or a document indexed while Voyage was down), EMBED_PER_PASS at a time."""
+    from app.rag import embed_pass
+
+    limit = get_settings().embed_per_pass
+    if not limit:
+        return
+    try:
+        run = embed_pass.embed_waiting(db, limit=limit, seconds=300)
+    except Exception:
+        db.rollback()
+        log.exception("embedding passages failed")
+        return
+    if run.done or run.error:
+        log.info("community %s, search: %s", require_community(), run.summary())
+
+
 def community_ids() -> list[int]:
     with get_engine().connect() as conn:  # communities has no row-level security
         return list(conn.scalars(select(Community.id).order_by(Community.id)))
@@ -170,6 +188,7 @@ def _run_once(*, force_sync: bool) -> int:
             log.exception("document sync failed")
         maybe_sort_documents(db)
         maybe_read_minutes(db)
+        maybe_embed(db)
         prune(db)
         return sent
     finally:

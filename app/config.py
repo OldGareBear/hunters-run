@@ -201,13 +201,30 @@ class Settings(BaseSettings):
     # How the assistant finds passages:
     #   keyword: Postgres full-text search (word stems, ranked). Needs no other account.
     #   vector:  embeddings from EMBEDDING_PROVIDER (voyage for real use) and pgvector.
-    retrieval: Literal["keyword", "vector"] = "vector"
+    #   hybrid:  both, fused by rank. Until the embeddings exist (no VOYAGE_API_KEY yet,
+    #            or a reindex still running) or when Voyage fails, it's keyword search.
+    retrieval: Literal["keyword", "vector", "hybrid"] = "hybrid"
+    # Before searching, the assistant rewrites the question as search terms ("Can I put up
+    # a fence?" also looks for fencing, approval, architectural review). One small model
+    # call per question, counted in the monthly budget. Off without the assistant.
+    search_rewrite: bool = True
+    # How long the rewrite and the question's embedding may each take before search goes
+    # on without them, in seconds. Both come before the answer (up to 18 s), and API
+    # Gateway gives up at 29 s.
+    search_timeout_s: float = Field(default=4.0, gt=0, le=5)
+    # How many passages each search brings to the fusion before the best RAG_TOP_K go on.
+    search_candidates: int = Field(default=30, ge=5, le=200)
+    # Rules and governing documents rank a little higher than minutes or newsletters
+    # that mention the same thing. 1 turns it off.
+    search_governing_boost: float = Field(default=1.25, ge=1, le=3)
 
     # --- Embeddings ---------------------------------------------------------
     embedding_provider: Literal["hashing", "voyage"] = "hashing"
     embedding_dim: int = 1024
     voyage_api_key: str = _secret()
-    voyage_model: str = "voyage-3.5"
+    voyage_model: str = "voyage-4"
+    # Passages embedded per worker pass, so a reindex finishes on its own.
+    embed_per_pass: int = Field(default=600, ge=0)
 
     # --- Chat / RAG ---------------------------------------------------------
     llm_provider: Literal["anthropic", "offline"] = "anthropic"
@@ -449,16 +466,20 @@ class Settings(BaseSettings):
                 )
         if self.retrieval == "vector" and self.embedding_provider == "hashing":
             problems.append(
-                "EMBEDDING_PROVIDER=hashing is for development; set RETRIEVAL=keyword "
-                "or EMBEDDING_PROVIDER=voyage"
+                "EMBEDDING_PROVIDER=hashing is for development; set RETRIEVAL=keyword or "
+                "hybrid, or EMBEDDING_PROVIDER=voyage"
             )
         if self.inbox_enabled and not self.inbox_password:
             problems.append(
                 "INBOX_APP_PASSWORD is required when INBOX_ADDRESS is set (or make "
                 "INBOX_ADDRESS the SMTP_USERNAME account, whose password is then used)"
             )
-        if self.embedding_provider == "voyage" and not self.voyage_api_key:
-            problems.append("VOYAGE_API_KEY is required when EMBEDDING_PROVIDER=voyage")
+        if (
+            self.retrieval == "vector"
+            and self.embedding_provider == "voyage"
+            and not self.voyage_api_key
+        ):
+            problems.append("VOYAGE_API_KEY is required for RETRIEVAL=vector with Voyage")
         if problems:
             raise ValueError("Unsafe production configuration: " + "; ".join(problems))
         return self

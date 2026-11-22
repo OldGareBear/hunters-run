@@ -57,9 +57,10 @@ def oak(db):
 
 
 def test_secrets_are_sealed_and_bound_to_their_row():
-    blob = seal({"smtp_password": "pw"}, "community:2")
-    assert "pw" not in blob
-    assert unseal(blob, "community:2") == {"smtp_password": "pw"}
+    # Long enough that it can't turn up in the random ciphertext by chance.
+    blob = seal({"smtp_password": "plain-app-password"}, "community:2")
+    assert "plain-app-password" not in blob
+    assert unseal(blob, "community:2") == {"smtp_password": "plain-app-password"}
     with pytest.raises(SecretsUnavailable, match="don't open"):
         unseal(blob, "community:3")  # copied onto another community's row
 
