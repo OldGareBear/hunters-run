@@ -37,7 +37,10 @@ def tz() -> ZoneInfo:
 
 
 def groups() -> list[AmenityGroup]:
-    return get_settings().amenity_groups
+    """The community's amenities, enabled or not (disabled ones take no new bookings)."""
+    from app.services.amenity_config import all_groups
+
+    return all_groups()
 
 
 def find_space(slug: str) -> tuple[AmenityGroup, str] | None:
@@ -332,6 +335,8 @@ def book(
     if found is None:
         raise ReservationError("That amenity doesn't exist.")
     group, name = found
+    if not group.enabled and not block:
+        raise ReservationError(f"{group.label} isn't taking bookings right now.")
     if block and not has_perm(user, Perm.RESERVATIONS_MANAGE):
         raise ReservationError("Only management can block time.")
     if not block and not has_perm(user, Perm.RESERVATIONS_BOOK):

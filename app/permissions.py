@@ -62,6 +62,8 @@ class Perm(StrEnum):
     RESERVATIONS_BOOK = "reservations.book"
     # Approve and decline requests, cancel anyone's booking, block time, see who booked.
     RESERVATIONS_MANAGE = "reservations.manage"
+    # Add amenities and set their booking rules (the board decides these).
+    AMENITIES_CONFIGURE = "amenities.configure"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {
@@ -79,6 +81,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.DUTIES_MANAGE,
             Perm.INBOX_VIEW,
             Perm.RESERVATIONS_BOOK,
+            Perm.AMENITIES_CONFIGURE,
         }
     ),
     Role.MANAGEMENT: frozenset(

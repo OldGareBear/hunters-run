@@ -18,6 +18,7 @@ from app.db import session_factory
 from app.routes import (
     account,
     admin,
+    amenity_admin,
     auth,
     blasts,
     chat,
@@ -84,6 +85,7 @@ def create_app() -> FastAPI:
         chat,
         documents,
         reservations,
+        amenity_admin,
         duties,
         inbox,
         weekly_review,

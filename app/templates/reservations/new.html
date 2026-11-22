@@ -5,6 +5,7 @@
   <h1>{{ space_label }}</h1>
   <p>Starting {{ when.strftime("%A, %B %-d") }} at {{ fmt_time(when) }}</p>
   {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+  {% if not group.enabled %}<p class="bad">{{ group.label }} isn't taking bookings right now.</p>{% endif %}
   {% if can_book %}
   <form method="post" action="/reservations/{{ space }}">
     {{ csrf_input(request) }}

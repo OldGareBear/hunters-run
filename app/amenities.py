@@ -1,6 +1,11 @@
-"""Bookable amenities and their rules, read from the AMENITIES setting.
+"""Bookable amenities and their rules.
 
-AMENITIES is a JSON object of amenity groups. Each group lists its spaces (the
+Each community keeps its own amenities in the database (the amenities table, edited at
+/admin/amenities, see app/services/amenity_config.py). They import and export in the
+format below, which is also the format of the old AMENITIES setting: migration 0012
+turned that setting into the first community's rows, and new communities start with none.
+
+The format is a JSON object of amenity groups. Each group lists its spaces (the
 things you actually book, like "Tennis court 1") and the rules that apply to it.
 Limits are per household and count across every space in the group, so a
 household can't get around them by booking the other court.
@@ -80,6 +85,9 @@ class AmenityGroup:
     rules: Rules
     description: str = ""
     notes: tuple[str, ...] = field(default_factory=tuple)
+    # A disabled amenity takes no new bookings and leaves the Book page; its bookings
+    # keep their names and rules.
+    enabled: bool = True
 
     @property
     def open_time(self) -> time:
@@ -152,6 +160,10 @@ def parse_amenities(raw: str) -> list[AmenityGroup]:
         data = json.loads(raw)
     except ValueError as exc:
         raise ValueError("AMENITIES must be a JSON object") from exc
+    return parse_amenity_data(data)
+
+
+def parse_amenity_data(data) -> list[AmenityGroup]:
     if not isinstance(data, dict):
         raise ValueError("AMENITIES must be a JSON object of amenity groups")
     groups: list[AmenityGroup] = []
@@ -196,6 +208,21 @@ def parse_amenities(raw: str) -> list[AmenityGroup]:
             )
         )
     return groups
+
+
+def to_config(group: AmenityGroup) -> dict:
+    """The group in the import format, with only the rules that differ from the defaults."""
+    defaults = Rules()
+    cfg: dict = {"label": group.label, "spaces": dict(group.spaces)}
+    if group.description:
+        cfg["description"] = group.description
+    if group.notes:
+        cfg["notes"] = list(group.notes)
+    for f in fields(Rules):
+        value = getattr(group.rules, f.name)
+        if value != getattr(defaults, f.name):
+            cfg[f.name] = value
+    return cfg
 
 
 def _check_rules(where: str, r: Rules) -> None:

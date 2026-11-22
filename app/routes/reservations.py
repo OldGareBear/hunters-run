@@ -42,7 +42,7 @@ def index(request: Request, user: User = Depends(require_user), db: Session = De
     return render(
         request,
         "reservations/index.html",
-        groups=svc.groups(),
+        groups=[g for g in svc.groups() if g.enabled],
         mine=svc.upcoming_for(db, user) if has_perm(user, Perm.RESERVATIONS_BOOK) else [],
         pending_count=len(svc.pending_requests(db)) if manager else 0,
     )
@@ -201,7 +201,7 @@ def _form_ctx(user, group, space, name, when, **extra):
         "start": when.strftime("%Y-%m-%dT%H:%M"),
         "durations": fits,
         "block_lengths": block_lengths,
-        "can_book": has_perm(user, Perm.RESERVATIONS_BOOK),
+        "can_book": group.enabled and has_perm(user, Perm.RESERVATIONS_BOOK),
         "can_block": has_perm(user, Perm.RESERVATIONS_MANAGE),
         "rules": svc.rule_summary(group),
         **extra,
