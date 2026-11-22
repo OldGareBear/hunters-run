@@ -8,5 +8,13 @@
 {% if i.why %}   Why you: {{ i.why }}
 {% endif %}{% for d in i.documents %}   From: {{ d.title }} {{ d.link }}
 {% endfor %}{% endfor %}
+{% if suggestions %}
+
+Possibly missing from the duty calendar
+{% for x in suggestions %}
+- {{ x.title }} ({{ x.repeat }}). {{ x.why }}
+{% endfor %}
+Add or dismiss them on the Duties page: {{ suggestions_link }}
+{% endif %}
 
 This review goes out on {{ weekday }}s, and only when something needs you. See the duty calendar: {{ link }}

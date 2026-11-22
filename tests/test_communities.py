@@ -200,6 +200,7 @@ SECURED_BY = (
     "0011_document_stores",
     "0012_amenities_table",
     "0013_online_forms",
+    "0014_duty_suggestions",
 )
 
 

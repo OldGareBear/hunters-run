@@ -495,6 +495,47 @@ class WeeklyReview(CommunityOwned, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class DutySuggestion(CommunityOwned, Base):
+    """A regular duty that may be missing from the calendar, found by the weekly review
+    (app/services/duty_suggestions.py). Nothing is added to the calendar until someone
+    adds it; a dismissed suggestion isn't made again."""
+
+    __tablename__ = "duty_suggestions"
+    __table_args__ = (UniqueConstraint("community_id", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # What makes it the same suggestion again: "common:<routine>" or "title:<words>".
+    key: Mapped[str] = mapped_column(String(160))
+    title: Mapped[str] = mapped_column(String(200))
+    details: Mapped[str] = mapped_column(Text, default="")
+    repeat: Mapped[str] = mapped_column(String(20), default="yearly")
+    due: Mapped[date] = mapped_column(Date)  # a first due date to start from
+    owners: Mapped[list[str]] = mapped_column(JSON, default=list)
+    why: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(20), default="common")  # common|documents
+    # Documents it rests on: only people who may read all of them see it.
+    doc_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    duty_id: Mapped[int | None] = mapped_column(ForeignKey("duties.id", ondelete="SET NULL"))
+
+
+class DutySuggestionRun(CommunityOwned, Base):
+    """One look for missing duties. The fingerprint of what it read lets the next look
+    skip the assistant when nothing has changed."""
+
+    __tablename__ = "duty_suggestion_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    mode: Mapped[str] = mapped_column(String(20))  # model|common
+    added: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(Text, default="")
+    ran_at: Mapped[datetime] = _ts(default=utcnow)
+
+
 class InboundEmail(CommunityOwned, Base):
     """An email read from the inbox people cc (INBOX_ADDRESS), kept for the weekly review.
 

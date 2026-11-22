@@ -57,11 +57,12 @@ from app.models import (
     DocumentAccess,
     DocumentChunk,
     Duty,
+    DutySuggestion,
     InboundEmail,
     User,
     WeeklyReview,
 )
-from app.permissions import Role, can_view_document
+from app.permissions import Perm, Role, can_view_document, has_perm
 from app.services import chat_limits, inbound_email
 from app.services.duties import occurrences
 from app.services.reservations import tz
@@ -149,6 +150,8 @@ class Plan:
     digests: list[tuple[Person, list[Action]]]
     docs: dict[int, Document] = field(default_factory=dict)
     emails: dict[int, InboundEmail] = field(default_factory=dict)
+    # Duties this week's look found missing from the calendar (board emails mention them).
+    suggestions: list[DutySuggestion] = field(default_factory=list)
 
 
 def week_start(day: date) -> date:
@@ -476,7 +479,8 @@ class AnthropicReviewer:
             max_retries=2,
         )
 
-    def review(self, *, system: str, prompt: str) -> ModelReply:
+    def review(self, *, system: str, prompt: str, schema: dict | None = None) -> ModelReply:
+        """One request whose answer is JSON in `schema` (the review's, unless given)."""
         from app.rag.llm import _usage_tokens
 
         s = self.settings
@@ -487,7 +491,7 @@ class AnthropicReviewer:
             "messages": [{"role": "user", "content": prompt}],
             "output_config": {
                 "effort": s.anthropic_effort,
-                "format": {"type": "json_schema", "schema": SCHEMA},
+                "format": {"type": "json_schema", "schema": schema or SCHEMA},
             },
         }
         info = s.model_info
@@ -785,6 +789,23 @@ def summary(p: Plan) -> list[dict]:
     ]
 
 
+def _suggestions_for(db: Session, p: Plan, person: Person) -> list[dict]:
+    """New calendar suggestions for a board member's email: only to the board, who
+    keep the calendar, and only ones resting on documents they may read."""
+    from app.services import duty_suggestions
+
+    user = person.user
+    if user is None or person.role not in (Role.BOARD.value, Role.ADMIN.value):
+        return []
+    if not has_perm(user, Perm.DUTIES_MANAGE):
+        return []
+    return [
+        {"title": x.title, "repeat": x.repeat, "why": x.why}
+        for x in p.suggestions
+        if duty_suggestions.may_see(user, x, db)
+    ]
+
+
 def send(db: Session, p: Plan, review: WeeklyReview) -> int:
     s = get_settings()
     base = s.base_url.rstrip("/")
@@ -811,6 +832,8 @@ def send(db: Session, p: Plan, review: WeeklyReview) -> int:
             items=items,
             link=f"{base}/duties",
             weekday=s.weekly_review_day.capitalize(),
+            suggestions=_suggestions_for(db, p, person),
+            suggestions_link=f"{base}/duties#suggestions",
         )
         audit(
             db,
@@ -841,6 +864,21 @@ def _read_inbox(db: Session) -> None:
         log.exception("weekly review: reading the inbox failed")
 
 
+def _look_for_missing_duties(db: Session, now: datetime) -> list[DutySuggestion]:
+    """New suggestions for the calendar, to mention in this week's emails. A failure
+    here only means none this week."""
+    from app.services import duty_suggestions
+
+    try:
+        found = duty_suggestions.look(db, now=now)
+        db.commit()
+        return found.added
+    except Exception:
+        db.rollback()
+        log.exception("weekly review: looking for missing duties failed")
+        return []
+
+
 def run_if_due(db: Session, *, now: datetime | None = None) -> int:
     """Run this week's review if it's time and it hasn't run. Returns emails queued."""
     s = get_settings()
@@ -862,6 +900,7 @@ def run_if_due(db: Session, *, now: datetime | None = None) -> int:
     try:
         _read_inbox(db)
         p = plan(db, now=now)
+        p.suggestions = _look_for_missing_duties(db, now)
         sent = send(db, p, review)
         review.status, review.mode, review.note = "sent", p.mode, p.note
         review.emails, review.items = sent, summary(p)

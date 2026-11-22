@@ -6,6 +6,8 @@
   {% include "_errors.html" %}
   <form method="post" action="{{ '/duties/%d' % duty.id if duty else '/duties' }}">
     {{ csrf_input(request) }}
+    {% if suggestion %}<input type="hidden" name="suggestion_id" value="{{ suggestion.id }}">
+    <p class="muted small">Suggested because: {{ suggestion.why }} Check the date and details before you save.</p>{% endif %}
     <label>Title <input name="title" maxlength="200" value="{{ v.title or '' }}" required></label>
     <label>Details <textarea name="details" rows="3" maxlength="5000">{{ v.details or '' }}</textarea></label>
     <label>Usually done by (optional) <input name="owners" value="{{ v.owners or '' }}" placeholder="board; treasurer@example.org">
