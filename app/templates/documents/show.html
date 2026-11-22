@@ -11,10 +11,35 @@
     <dt>File</dt><dd>{{ doc.filename }} ({{ (doc.size_bytes / 1024) | round(0) | int }} KB{% if doc.page_count %}, {{ doc.page_count }} pages{% endif %})</dd>
     <dt>Added</dt><dd>{{ doc.created_at.strftime("%b %-d, %Y") }}{% if doc.uploaded_by %} by {{ doc.uploaded_by.display_name }}{% endif %}</dd>
     <dt>Hunter</dt><dd>{% if doc.status == "ready" %}Indexed{% elif doc.status == "failed" %}<span class="bad">Not indexed: {{ doc.error }}</span>{% else %}Processing{% endif %}</dd>
+    <dt>Kind</dt><dd>{% for c in doc.categories %}<a class="pill{% if not c.primary %} muted{% endif %}" href="/documents?category={{ c.category_key }}">{{ category_label(c.category_key, full=True) }}</a> {% else %}<span class="muted">Not sorted yet</span>{% endfor %}{% if doc.sorted_by == "manual" %} <span class="muted small">set by hand</span>{% endif %}</dd>
+    {% if doc.doc_date %}<dt>Date</dt><dd>{{ doc.doc_date.strftime("%b %-d, %Y") }}</dd>{% endif %}
     <dt>Visible to</dt><dd>{% for r in doc.role_names %}<span class="pill">{{ role_label(r) }}</span> {% endfor %}</dd>
     {% if doc.from_store and can_manage %}<dt>In {{ store_title }}</dt><dd>{{ doc.source_path }}</dd>{% endif %}
   </dl>
 </section>
+{% if can_sort %}
+<section class="card">
+  <h2>Kind of document</h2>
+  <form method="post" action="/documents/{{ doc.id }}/categories">
+    {{ csrf_input(request) }}
+    <label>What it is
+      <select name="primary" required>
+        {% for g, leaves in groups %}<optgroup label="{{ g.label }}">{% for c in leaves %}<option value="{{ c.key }}"{% if doc.primary_category == c.key %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</optgroup>{% endfor %}
+      </select>
+    </label>
+    <label>Also (optional)
+      <select name="also" multiple size="6">
+        {% for g, leaves in groups %}<optgroup label="{{ g.label }}">{% for c in leaves %}<option value="{{ c.key }}"{% if c.key in doc.category_keys and c.key != doc.primary_category %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</optgroup>{% endfor %}
+      </select>
+    </label>
+    <label>Date it's about <input type="date" name="doc_date" value="{{ doc.doc_date.isoformat() if doc.doc_date else '' }}"></label>
+    <div class="row">
+      <button>Save</button>
+      {% if doc.sorted_by == "manual" %}<button name="automatic" value="1">Sort automatically again</button>{% endif %}
+    </div>
+  </form>
+</section>
+{% endif %}
 {% if can_manage %}
 <section class="card">
   <h2>Manage</h2>

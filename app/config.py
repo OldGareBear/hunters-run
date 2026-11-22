@@ -280,6 +280,15 @@ class Settings(BaseSettings):
     weekly_review_max_chars: int = Field(default=60_000, ge=5_000, le=400_000)
     weekly_review_max_tokens: int = Field(default=4000, ge=500, le=32_000)
 
+    # --- Sorting documents into the taxonomy -----------------------------------
+    # Each worker pass sorts up to DOC_SORTING_PER_PASS waiting documents (new, changed,
+    # or sorted with an older taxonomy), DOC_SORTING_BATCH to a request to the assistant,
+    # each with the first DOC_SORTING_EXCERPT_CHARS of its text. See app/services/doc_tagging.py.
+    doc_sorting_enabled: bool = True
+    doc_sorting_per_pass: int = Field(default=60, ge=1, le=1000)
+    doc_sorting_batch: int = Field(default=15, ge=1, le=50)
+    doc_sorting_excerpt_chars: int = Field(default=1500, ge=0, le=20_000)
+
     # --- Inbox to cc ------------------------------------------------------------
     # A dedicated Gmail address board and management members cc on email chains. The
     # portal reads it over IMAP with an app password (read-only: it never sends from it,

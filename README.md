@@ -83,6 +83,28 @@ Board members and admins build forms at **Forms → Build forms and see submissi
 
 People see the forms that are on under **Forms**. They can save and come back as often as they like, and attach PDFs, pictures and Word files (8 MB each and 15 MB a form: the hosting takes about 10 MB a request and Gmail 25 MB an email). Submitting checks the required answers for the questions that were shown, then emails one PDF: the answers, then each attached picture and PDF in order, with anything that can't go inside a PDF attached beside it. Replies go to the person who sent it. The submission keeps the questions as they were, so later edits don't change it; the person and the board can read it in the portal, and nobody else can. Drafts are their owner's alone. Files are kept in the database with the submission (Postgres encrypts its storage); an email's attachments are dropped once it has gone.
 
+## Document taxonomy
+
+Every community's documents are sorted into one shared taxonomy (`app/taxonomy.py`):
+governing documents, meetings, finance, vendors and contracts, architectural review, forms,
+compliance and insurance, operations, communications, legal, and other. Each group has a
+few leaf categories, such as `finance.budgets` or `meetings.minutes`. A document gets one
+primary leaf and up to two more (a quote handed out at a meeting is `vendors.proposals` and
+`meetings.materials`), plus the date it's about when it has one.
+
+- **How it's sorted:** rules read the folders and file name; when `LLM_PROVIDER=anthropic`,
+  the assistant also reads the start of the text, in batches, and can only answer with real
+  categories. If it can't be reached, the rules' answer stands.
+- **When:** each worker pass sorts what's waiting (new documents, changed files, and every
+  document after a deploy that bumps `taxonomy.VERSION`), `DOC_SORTING_PER_PASS` at a time.
+  "Check now" on the stores page sorts right after the sync. `python -m app.cli
+  sort-documents [--again] [--rules-only]` does it by hand.
+- **By hand:** board members can set a document's categories and date on its page. Those
+  are kept until someone hands it back to automatic sorting.
+- **Using it:** the Documents page filters by group and leaf. Code can narrow a query with
+  `doc_tagging.in_category_query(q, "finance.budgets")`; the categories also live in the
+  `doc_categories` table for joins.
+
 ## Duty calendar and weekly review
 
 The Duties page (`/duties`) lists recurring duties, such as reviewing the monthly financials or renewing the insurance policy, and what's due in the next 90 days.
