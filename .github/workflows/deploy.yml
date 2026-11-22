@@ -92,9 +92,20 @@ jobs:
         env:
           AWS_MAX_ATTEMPTS: "1" # a timed-out invoke must not start a second migration
         run: |
-          aws lambda invoke --function-name hoa-portal-tasks --cli-binary-format raw-in-base64-out \
-            --cli-read-timeout 900 --cli-connect-timeout 30 \
-            --payload '{"task": "migrate"}' --log-type Tail result.json > invoke.json
+          # On a first deploy the tasks function's policy is seconds old, and IAM can take a
+          # little while to apply it. Reading the secret is the first thing the function does,
+          # before it touches the database, so retrying on that one refusal is safe.
+          for attempt in 1 2 3 4 5 6; do
+            aws lambda invoke --function-name hoa-portal-tasks --cli-binary-format raw-in-base64-out \
+              --cli-read-timeout 900 --cli-connect-timeout 30 \
+              --payload '{"task": "migrate"}' --log-type Tail result.json > invoke.json
+            if grep -q 'AccessDeniedException.*GetSecretValue' result.json && [ "$attempt" -lt 6 ]; then
+              echo "The function can't read the secret yet (IAM is still applying its policy); retrying in 10s."
+              sleep 10
+              continue
+            fi
+            break
+          done
           cat result.json; echo
           if jq -e '.FunctionError' invoke.json > /dev/null; then
             jq -r '.LogResult' invoke.json | base64 -d
