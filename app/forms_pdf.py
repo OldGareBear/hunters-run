@@ -105,7 +105,7 @@ def build(
             value = "; ".join(names) + " (attached)" if names else "None"
         elif f.type == "signature":
             value = answers.get(f.key)
-            value = f"{value} (typed by the owner as their signature)" if value else ""
+            value = f"{value} (typed as their signature, {submitted})" if value else ""
         else:
             value = display(f, answers.get(f.key))
         doc.para(5, _latin1(value or "-"))

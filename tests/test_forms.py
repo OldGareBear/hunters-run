@@ -209,7 +209,7 @@ def test_draft_submit_and_the_emailed_pdf(client_for, db, live_form, make_user, 
     assert names == [f"EXTERIOR-{sub.id} Exterior change request.pdf", "plan.docx"]
     finished = PdfReader(io.BytesIO(to_board.attachments[0][2]))
     text = "".join(p.extract_text() for p in finished.pages)
-    assert "Composite" in text and "Pat Owner (typed by the owner as their signature)" in text
+    assert "Composite" in text and "Pat Owner (typed as their signature" in text
     assert "insurance page 2" in text  # the attached PDF is inside
     assert len(finished.pages) >= 4  # answers, the photo, two insurance pages
     # Attachments are dropped once the emails have gone.
