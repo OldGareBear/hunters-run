@@ -334,11 +334,30 @@ def _parse_date(value: str) -> date | None:
         return None
 
 
+class OverBudget(Exception):
+    """The assistant would take this month's spend past CHAT_MONTHLY_BUDGET_USD."""
+
+
 def model_guesses(db: Session, model, docs: list[Document], guesses: dict[int, Guess]) -> dict:
-    """The assistant's answer for each document it answered for, checked."""
-    reply = model.review(
-        system=SYSTEM_PROMPT, prompt=build_prompt(db, docs, guesses), schema=schema()
-    )
+    """The assistant's answer for each document it answered for, checked. Its cost counts
+    toward the month's budget like any other use of the assistant."""
+    from app.services import chat_limits
+    from app.services import weekly_review as wr
+
+    s = get_settings()
+    prompt = build_prompt(db, docs, guesses)
+    budget = s.chat_monthly_budget_usd
+    if budget and chat_limits.month_spend_usd(db, date.today()) + wr._estimate_usd(prompt) > budget:
+        raise OverBudget()
+    try:
+        reply = model.review(system=SYSTEM_PROMPT, prompt=prompt, schema=schema())
+    except wr.ReviewFailed as exc:
+        chat_limits.record(db, None, model=exc.model or s.anthropic_model,
+                           input_tokens=exc.input_tokens,
+                           output_tokens=exc.output_tokens)  # fmt: skip
+        raise
+    chat_limits.record(db, None, model=reply.model, input_tokens=reply.input_tokens,
+                       output_tokens=reply.output_tokens)  # fmt: skip
     wanted = {d.id for d in docs}
     out: dict[int, Guess] = {}
     for item in (reply.data or {}).get("documents") or []:
@@ -445,6 +464,11 @@ def sort_waiting(
         if model is not None:
             try:
                 answers = model_guesses(db, model, batch, guesses)
+            except OverBudget:
+                model = None  # for the rest of this pass
+                note = "the assistant would go over this month's budget, so rules sorted the rest"
+                if note not in run.notes:
+                    run.notes.append(note)
             except Exception as exc:  # the rules still sort the batch
                 log.warning("sorting documents: the assistant failed: %s", type(exc).__name__)
                 note = "the assistant couldn't be reached, so rules sorted some documents"

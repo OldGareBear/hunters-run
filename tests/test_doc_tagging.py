@@ -288,3 +288,18 @@ def test_setting_categories_on_a_document_page(client_for, db):
     board.post_form(f"/documents/{doc.id}/categories", {"automatic": "1"})
     db.expire_all()
     assert db.get(Document, doc.id).sorted_by == ""
+
+
+def test_the_assistant_counts_toward_the_budget(db, monkeypatch):
+    from app.models import ChatUsage
+
+    _doc(db, "A/Meeting Minutes/Minutes 3.9.2030.pdf")
+    fake = FakeModel(lambda prompt: {"documents": []})
+    monkeypatch.setattr(dt, "get_model", lambda: fake)
+    dt.sort_waiting(db)
+    assert db.query(ChatUsage).count() == 1
+
+    _doc(db, "A/Meeting Minutes/Minutes 4.9.2030.pdf")
+    monkeypatch.setattr(dt.get_settings(), "chat_monthly_budget_usd", 0.000001)
+    run = dt.sort_waiting(db)
+    assert run.by_rules == 1 and "budget" in run.summary() and len(fake.calls) == 1
