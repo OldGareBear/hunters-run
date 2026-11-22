@@ -41,3 +41,23 @@ variable "create_github_oidc_provider" {
   type        = bool
   default     = true
 }
+
+variable "grafana_account_id" {
+  description = <<-EOT
+    Optional: lets Grafana Cloud read the portal's logs in place (DEPLOY.md, step 11).
+    The Grafana account ID shown on the CloudWatch data source's Settings tab, under
+    "How to create an IAM role for grafana to assume". Leave empty to skip.
+  EOT
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.grafana_account_id == "" || can(regex("^[0-9]{12}$", var.grafana_account_id))
+    error_message = "grafana_account_id is a 12-digit AWS account ID."
+  }
+}
+
+variable "grafana_external_id" {
+  description = "The External ID shown next to the Grafana account ID (step 11). Needed with grafana_account_id."
+  type        = string
+  default     = ""
+}

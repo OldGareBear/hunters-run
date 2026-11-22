@@ -318,3 +318,52 @@ resource "aws_iam_role_policy" "deploy" {
     ]
   })
 }
+
+# --- Optional: Grafana Cloud reads the logs in place (DEPLOY.md, step 11) ----------
+# A role Grafana Cloud's CloudWatch data source assumes ("Grafana Assume Role"). It can
+# only read the portal's own Lambda log groups; nothing is copied out of AWS, and no
+# access keys are stored in Grafana. The external ID ties the trust to one Grafana stack.
+locals {
+  grafana = var.grafana_account_id != "" && var.grafana_external_id != ""
+}
+
+resource "aws_iam_role" "grafana_logs" {
+  count = local.grafana ? 1 : 0
+  name  = "${var.name}-grafana-logs"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::${var.grafana_account_id}:root" }
+      Action    = "sts:AssumeRole"
+      Condition = { StringEquals = { "sts:ExternalId" = var.grafana_external_id } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "grafana_logs" {
+  count = local.grafana ? 1 : 0
+  name  = "read-portal-logs"
+  role  = aws_iam_role.grafana_logs[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "ReadPortalLogs"
+        Effect = "Allow"
+        Action = [
+          "logs:GetLogGroupFields", "logs:StartQuery", "logs:GetLogEvents",
+          "logs:FilterLogEvents",
+        ]
+        Resource = [local.log_arns, "${local.log_arns}:*"]
+      },
+      {
+        # These don't take a resource; queries can only be started on the groups above.
+        Sid      = "ListAndFetch"
+        Effect   = "Allow"
+        Action   = ["logs:DescribeLogGroups", "logs:StopQuery", "logs:GetQueryResults", "ec2:DescribeRegions"]
+        Resource = "*"
+      },
+    ]
+  })
+}
