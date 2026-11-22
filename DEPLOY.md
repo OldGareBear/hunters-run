@@ -68,6 +68,14 @@ terraform init
 terraform apply -var github_repo=OWNER/REPO -var region=us-east-1
 ```
 
+If GitHub has the repository's **immutable OIDC subject** turned on, the deploy role needs the token's id-based subject instead. Check with:
+
+```
+curl -s https://api.github.com/repos/OWNER/REPO/actions/oidc/customization/sub
+```
+
+If that shows `"use_immutable_subject": true`, add `-var github_subject_prefix=` with its `sub_claim_prefix` value, for example `-var github_subject_prefix='repo:octo-org@123/octo-repo@456'`. Otherwise the first deploy fails with "Not authorized to perform sts:AssumeRoleWithWebIdentity". (On a private repository that `curl` needs a token: run `gh api repos/OWNER/REPO/actions/oidc/customization/sub` instead.)
+
 Leave out `email_domain`: it's only for sending through SES with your own domain (step 6). If your AWS account already has GitHub's OIDC provider (from another project), add `-var create_github_oidc_provider=false`.
 
 Keep the `terraform.tfstate` file this creates somewhere safe (it isn't secret, but you'll need it to change or remove these pieces later). It's ignored by git.

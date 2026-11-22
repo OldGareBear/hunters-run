@@ -15,6 +15,21 @@ variable "github_repo" {
   type        = string
 }
 
+variable "github_subject_prefix" {
+  description = <<-EOT
+    Only if the repository uses GitHub's immutable OIDC subject (owner and repository ids
+    in the token's sub claim): its sub_claim_prefix, e.g.
+    "repo:octo-org@123/octo-repo@456". DEPLOY.md, step 1, says how to find it. Empty means
+    the plain "repo:owner/name".
+  EOT
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.github_subject_prefix == "" || startswith(var.github_subject_prefix, "repo:")
+    error_message = "github_subject_prefix starts with repo:, e.g. repo:octo-org@123/octo-repo@456."
+  }
+}
+
 variable "email_domain" {
   description = "Domain the portal sends email from (its DNS must be yours). Leave empty to set up email later."
   type        = string
