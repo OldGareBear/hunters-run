@@ -197,7 +197,7 @@ def test_anthropic_request_shape_and_citation_parsing():
     assert "temperature" not in captured
     assert "fallbacks" not in captured  # Haiku has no server-side fallback
     assert captured["thinking"] == {"type": "disabled"}
-    assert captured["max_tokens"] == 1000
+    assert captured["max_tokens"] == 2000
     assert captured["output_config"] == {"effort": "medium"}
     content = captured["messages"][-1]["content"]
     docs = [b for b in content if b["type"] == "document"]
@@ -252,7 +252,7 @@ def test_a_slow_stream_is_abandoned_before_the_request_time_limit(monkeypatch):
     with pytest.raises(llm_module.AnswerTookTooLong) as slow:
         _llm_with(client).answer(question="x", history=[], sources=SOURCES)
     # no usage seen yet: the worst case is counted, since Anthropic bills what it made
-    assert slow.value.output_tokens == 1000
+    assert slow.value.output_tokens == 2000
     assert clock[0] - 1000.0 <= llm_module.ANSWER_DEADLINE_SECONDS + 4  # stopped at once
     assert client.stream_class.closed  # the connection is let go
 
@@ -291,7 +291,7 @@ def test_models_that_always_think_get_room_and_low_effort():
     assert s.anthropic_max_tokens == 8000
     # Models that can turn thinking off keep the usual settings.
     haiku = Settings(llm_provider="anthropic", anthropic_model="claude-haiku-5-5")
-    assert (haiku.anthropic_effort, haiku.anthropic_max_tokens) == ("medium", 1000)
+    assert (haiku.anthropic_effort, haiku.anthropic_max_tokens) == ("medium", 2000)
 
 
 def test_anthropic_refusal_is_reported():

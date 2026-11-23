@@ -44,7 +44,7 @@ class ModelInfo:
 
 
 # Where thinking can't be turned off, max_tokens covers the thinking and the answer
-# together; at the usual 1,000 answers would often be cut short.
+# together; at the usual 2,000 answers would often be cut short.
 ALWAYS_THINKING_MIN_TOKENS = 4000
 
 MODELS = {
@@ -234,7 +234,9 @@ class Settings(BaseSettings):
     anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     # Extended thinking costs output tokens; answers here are lookups, so it's off.
     anthropic_thinking: bool = False
-    anthropic_max_tokens: int = 1000  # cap on each answer's output
+    # Cap on each answer's output. The prompt asks for about 150 words; the cap leaves
+    # room for the citations, which count as output too, so answers aren't cut short.
+    anthropic_max_tokens: int = 2000
     anthropic_fallbacks: bool = False  # server-side refusal fallback (not on Haiku)
     # Usage limits. Questions per person per day (HOA_TIMEZONE), and a portal-wide
     # budget per calendar month: once the month's estimated spend reaches it, the
