@@ -23,11 +23,13 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.config import get_settings
+from app.config import base_settings
 from app.db import Base, utcnow
 from app.tenancy import CommunityOwned, require_community
 
-EMBEDDING_DIM = get_settings().embedding_dim
+# The deployment's setting, not a community's: the column has one size for everyone, and
+# a community's settings come from the database, which would import this module again.
+EMBEDDING_DIM = base_settings().embedding_dim
 
 
 def as_utc(dt: datetime | None) -> datetime | None:
