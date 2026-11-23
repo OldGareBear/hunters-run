@@ -527,3 +527,50 @@ def test_deploy_warns_when_no_migration_ran():
 
     wf = (Path(__file__).parents[1] / ".github/workflows/deploy.yml").read_text()
     assert "newer than this code" in wf and "::warning::" in wf
+
+
+def test_a_cold_tasks_function_can_send_email_for_a_community(tmp_path):
+    """The tasks function's first import of the models can happen inside a community (the
+    "outbox" task right after an invitation). It used to fail with a circular import:
+    models read the community's settings, which import the models again. The email then
+    waited for the hourly pass."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "from app.tenancy import for_community\n"
+        "with for_community(1):\n"
+        "    import app.email.outbox, app.routes.documents\n"
+        "print('imported')\n"
+    )
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp_path / 'cold.db'}"}
+    run = subprocess.run(  # noqa: S603  (a fresh interpreter: nothing imported yet)
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=120
+    )
+    assert run.returncode == 0, run.stderr[-2000:]
+    assert "imported" in run.stdout
+
+
+def test_migrating_leaves_the_functions_logging_alone(monkeypatch):
+    """alembic.ini's logging setup turned the root logger down to WARNING and disabled the
+    app's loggers, so after a deploy's migration the warm tasks function logged nothing."""
+    import logging
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    monkeypatch.setattr(get_settings(), "database_url", "postgresql+psycopg://u:p@db.example/x")
+    root = logging.getLogger()
+    handler = logging.NullHandler()  # Lambda's runtime gives the root logger a handler
+    root.addHandler(handler)
+    level = root.level
+    try:
+        app_log = logging.getLogger("app.worker")
+        cfg = Config(str(Path(__file__).parents[1] / "alembic.ini"))
+        cfg.set_main_option("script_location", str(Path(__file__).parents[1] / "migrations"))
+        command.upgrade(cfg, "head", sql=True)  # offline: connects to nothing
+        assert root.level == level and not app_log.disabled
+    finally:
+        root.removeHandler(handler)
