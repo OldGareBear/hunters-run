@@ -1,8 +1,10 @@
-"""A small, read-only Dropbox API client.
+"""A small Dropbox API client.
 
-The portal only lists and downloads files; it never writes, moves or deletes
-anything in Dropbox. Give the Dropbox app the files.metadata.read and
-files.content.read scopes and nothing else.
+The portal lists and downloads files, and, only where DROPBOX_CAN_ADD is on, adds new
+ones (the Documents page's Add documents). It never replaces, moves or deletes anything
+in Dropbox: a new file whose name is taken gets a numbered name instead. Give the
+Dropbox app the files.metadata.read and files.content.read scopes, plus
+files.content.write for adding (DEPLOY.md, step 13), and nothing else.
 
 Authentication uses a long-lived refresh token (get one with
 `python -m app.cli dropbox-auth`); short-lived access tokens are fetched and
@@ -96,8 +98,17 @@ class DropboxClient:
             return self._token
 
     def _call(
-        self, url: str, *, arg: dict | None = None, json_body: dict | None = None
+        self,
+        url: str,
+        *,
+        arg: dict | None = None,
+        json_body: dict | None = None,
+        content: bytes | None = None,
+        resend: bool = True,
     ) -> httpx.Response:
+        """resend=False: don't send again after a dropped connection or a server error,
+        which may have happened after Dropbox did the work (an upload would be added twice).
+        Refusals Dropbox makes before doing anything (an expired token, 429) are retried."""
         refreshed = False
         resp: httpx.Response | None = None
         for attempt in range(self._max_retries + 1):
@@ -107,9 +118,13 @@ class DropboxClient:
             if arg is not None:
                 headers["Dropbox-API-Arg"] = json.dumps(arg)  # ASCII-escaped, as required
             try:
-                resp = self._http.post(url, headers=headers, json=json_body)
+                if content is not None:
+                    headers["Content-Type"] = "application/octet-stream"
+                    resp = self._http.post(url, headers=headers, content=content)
+                else:
+                    resp = self._http.post(url, headers=headers, json=json_body)
             except httpx.TransportError as exc:
-                if attempt == self._max_retries:
+                if attempt == self._max_retries or not resend:
                     raise DropboxError("Dropbox is unreachable") from exc
                 time.sleep(min(2**attempt, self._max_wait))
                 continue
@@ -117,7 +132,7 @@ class DropboxClient:
                 refreshed = True
                 self._access_token(force=True)
                 continue
-            if resp.status_code == 429 or resp.status_code >= 500:
+            if resp.status_code == 429 or (resp.status_code >= 500 and resend):
                 if attempt < self._max_retries:
                     wait = float(resp.headers.get("Retry-After", 2**attempt))
                     time.sleep(min(wait, self._max_wait))
@@ -135,6 +150,11 @@ class DropboxClient:
             pass
         if resp.status_code == 409 and "not_found" in summary:
             return DropboxError(f"{what}: not found in Dropbox")
+        if resp.status_code in (400, 401) and "files.content.write" in resp.text:
+            return DropboxError(
+                f"{what}: the portal's Dropbox connection can only read. An admin can let it "
+                "add files (DEPLOY.md, step 13)."
+            )
         if resp.status_code == 422:  # the path root (DROPBOX_NAMESPACE_ID) was refused
             return DropboxError(
                 f"{what}: Dropbox refused DROPBOX_NAMESPACE_ID ({summary or 'invalid root'}). "
@@ -190,6 +210,23 @@ class DropboxClient:
         except (KeyError, TypeError, ValueError) as exc:
             raise DropboxError("Download: Dropbox didn't describe the file") from exc
         return resp.content, meta
+
+    def add_file(self, path: str, data: bytes) -> DropboxFile:
+        """Add a new file at `path` (its folders are made as needed). Never replaces one:
+        if the name is taken, Dropbox picks a numbered name, e.g. "Minutes (1).pdf"."""
+        resp = self._call(
+            f"{CONTENT}/files/upload",
+            arg={"path": path, "mode": "add", "autorename": True, "mute": False},
+            content=data,
+            resend=False,
+        )
+        if resp.status_code != 200:
+            raise self._error(resp, "Adding the file")
+        try:
+            body = resp.json()
+            return DropboxFile.from_api({".tag": "file", **body})
+        except (KeyError, TypeError, ValueError) as exc:
+            raise DropboxError("Adding the file: Dropbox didn't describe it") from exc
 
 
 def get_dropbox(for_request: bool = False) -> DropboxClient:

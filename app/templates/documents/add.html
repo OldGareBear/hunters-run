@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Add documents{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Add documents</h1>
+  <p class="muted">They go straight into {{ targets[0].store.name }}, in the folder you choose, and show here once the portal has read them. The folder decides who can see them.</p>
+  {% include "_errors.html" %}
+  <form method="post" action="/documents/add" enctype="multipart/form-data" data-busy="Adding...">
+    {{ csrf_input(request) }}
+    <label>Folder
+      <select name="folder" required>
+        <option value=""{% if not chosen %} selected{% endif %} disabled>Choose a folder</option>
+        {% for t in targets %}<option value="{{ t.path | join('/') }}"{% if t.path | join('/') == chosen %} selected{% endif %}>{{ t.label }} ({% for r in t.roles %}{{ role_label(r) }}{% if not loop.last %}, {% endif %}{% endfor %}){% if t.by_year %}, by year{% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <p class="muted small">In a folder filed by year, each file goes into the folder for the year in its name (a file named "Minutes 2026-11-12" goes into 2026), or this year's.</p>
+    <label>Files (PDF, Word, .txt or .md, up to {{ max_mb }} MB in all) <input type="file" name="files" accept=".pdf,.docx,.txt,.md" multiple required></label>
+    <button class="primary">Add to {{ targets[0].store.name }}</button>
+  </form>
+</section>
+{% endblock %}

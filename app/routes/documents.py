@@ -31,8 +31,9 @@ from app.permissions import (
     has_perm,
 )
 from app.security.auth import require_perm, require_user
-from app.services import doc_folders, doc_tagging, store_sync
+from app.services import doc_adding, doc_folders, doc_tagging, store_sync
 from app.services import documents as doc_service
+from app.services.duties import local_today
 from app.stores import DocumentStore, StoreError, store_for, stores
 from app.web import redirect, render
 
@@ -185,12 +186,118 @@ def list_documents(
         chosen=chosen,
         waiting=waiting,
         store_mode=_store_mode(db),
+        can_add=bool(_add_targets(db, user)),
         sync_errors=[
             (st.name, state.last_error)
             for st in found_stores
             if (state := store_sync.last_state(db, st.key)) and state.last_error
         ],
     )
+
+
+# Lambda takes at most 6 MB per request, and a file arrives base64-encoded.
+ADD_LIMIT_MB = 4
+
+
+def _add_targets(db: Session, user: User) -> list[doc_adding.Target]:
+    if not has_perm(user, Perm.DOCS_UPLOAD):
+        return []
+    found = [st for st in stores(db) if st.can_add]
+    if not found:
+        return []
+    documents = doc_service.list_visible(db, user)
+    return doc_adding.targets(user, documents, found, doc_folders.paths(documents, stores(db)))
+
+
+def _add_page(request, targets, chosen: str, status_code: int = 200, **ctx):
+    return render(
+        request,
+        "documents/add.html",
+        status_code,
+        targets=targets,
+        chosen=chosen,
+        max_mb=ADD_LIMIT_MB,
+        **ctx,
+    )
+
+
+@router.get("/add")
+def add_form(
+    request: Request,
+    folder: str = "",
+    user: User = Depends(require_perm(Perm.DOCS_UPLOAD)),
+    db: Session = Depends(get_db),
+):
+    targets = _add_targets(db, user)
+    if not targets:
+        raise HTTPException(404)
+    here = "/".join(doc_folders.parse(folder))
+    chosen = here if any("/".join(t.path) == here for t in targets) else ""
+    return _add_page(request, targets, chosen)
+
+
+@router.post("/add")
+def add(
+    request: Request,
+    background: BackgroundTasks,
+    folder: str = Form(""),
+    files: list[UploadFile] = File(...),
+    user: User = Depends(require_perm(Perm.DOCS_UPLOAD)),
+    db: Session = Depends(get_db),
+):
+    """Put the files in a folder of the store, then have the store read again."""
+    targets = _add_targets(db, user)
+    if not targets:
+        raise HTTPException(404)
+    chosen = "/".join(doc_folders.parse(folder))
+    target = next((t for t in targets if "/".join(t.path) == chosen), None)
+    if target is None:
+        return _add_page(request, targets, "", 400, error="Choose a folder to add them to.")
+    limit = ADD_LIMIT_MB * 1024 * 1024
+    today = local_today()
+    added, errors, left = [], [], limit
+    for f in files:
+        data = f.file.read(left + 1)
+        if not data:
+            continue
+        if len(data) > left:
+            errors.append(
+                f"{f.filename}: over {ADD_LIMIT_MB} MB in all. Add bigger files in "
+                f"{target.store.name} itself."
+            )
+            continue
+        try:
+            inner, path = doc_adding.destination(user, target, f.filename or "", today)
+            stored = target.store.add_file(path, data)
+        except (doc_adding.AddError, StoreError) as exc:
+            errors.append(str(exc))
+            continue
+        left -= len(data)
+        audit(
+            db,
+            f"document.added_to_{target.store.kind}",
+            actor=user,
+            request=request,
+            path=stored.path_display,
+            roles=inner.roles,
+        )
+        added.append((stored.name, inner))
+    db.commit()
+    if added:
+        run_later(background, "dropbox-sync", _run_sync, actor_id=user.id)
+    if not added:
+        return _add_page(request, targets, chosen, 400, errors=errors or ["Choose a file to add."])
+    names = ", ".join(name for name, _ in added)
+    places = sorted({inner.label for _, inner in added})
+    text = (
+        f"Added {names} to {', '.join(places)} in {target.store.name}. It shows here once "
+        "the portal has read it, usually within a minute."
+    )
+    if errors:
+        return redirect(
+            f"/documents?folder={quote(chosen)}", f"{text} Not added: {' '.join(errors)}", "error"
+        )
+    return redirect(f"/documents?folder={quote(chosen)}", text)
 
 
 @router.get("/upload")

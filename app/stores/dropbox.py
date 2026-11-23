@@ -18,7 +18,8 @@ def _as_written(raw: str) -> list[tuple[str, list[str]]]:
 class DropboxStore(DocumentStore):
     kind = "dropbox"
     title = "Dropbox"
-    CONFIG = frozenset({"root", "folder_roles", "namespace_id"})
+    # can_add: the Documents page may add files (the store's token needs files.content.write).
+    CONFIG = frozenset({"root", "folder_roles", "namespace_id", "can_add"})
     # The app key and secret are the deployment's Dropbox app unless a store has its own.
     SECRETS = frozenset({"refresh_token", "app_key", "app_secret"})
     REQUIRED_SECRETS = frozenset({"refresh_token"})
@@ -38,6 +39,7 @@ class DropboxStore(DocumentStore):
         )
         store.root_setting = "DROPBOX_ROOT"
         store.folders = _as_written(s.dropbox_folder_roles)
+        store.can_add = s.dropbox_can_add
         return store
 
     @classmethod
@@ -61,6 +63,7 @@ class DropboxStore(DocumentStore):
             },
         )
         store.folders = _as_written(roles)
+        store.can_add = config.get("can_add") in (True, "true", "True", "1", "yes")
         return store
 
     @classmethod
@@ -91,3 +94,8 @@ class DropboxStore(DocumentStore):
 
     def temporary_link_with_meta(self, file_id: str) -> tuple[str, StoreFile]:
         return self._client(for_request=True).temporary_link_with_meta(file_id)
+
+    def add_file(self, path_display: str, data: bytes) -> StoreFile:
+        if not self.can_add:
+            return super().add_file(path_display, data)
+        return self._client(for_request=True).add_file(path_display, data)

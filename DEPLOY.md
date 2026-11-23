@@ -9,7 +9,7 @@ This sets the portal up on AWS for a few dozen people at close to no cost. Once 
 | Web app | AWS Lambda (container image) behind an API Gateway HTTP API | $0 (Lambda's always-free tier: 1M requests and 400,000 GB-seconds a month) |
 | Background work (email, Dropbox checks, migrations) | A second Lambda, run hourly by EventBridge and on demand by the web app | $0 |
 | Database | [Neon](https://neon.com) Postgres, free plan | $0 |
-| Documents | The board's Dropbox folder (read-only) | $0 |
+| Documents | The board's Dropbox folder (read-only unless step 13 lets the portal add files) | $0 |
 | Secrets | One AWS Secrets Manager secret | $0.40 a month |
 | Email | The HOA's free Gmail account, over SMTP | $0 (Gmail allows about 500 recipients a day) |
 | Container images | ECR (keeps the last 5) | a few cents |
@@ -305,6 +305,18 @@ Word search misses a question worded differently from the handbook. Voyage AI em
    It answers with something like `embedded 3150 passages, 0 left`. If it says some are left, run it again. Search uses each passage as soon as it's embedded, so answers improve while it runs. New and changed documents are embedded when they're read.
 
 To turn it off, take `VOYAGE_API_KEY` out of the secret the same way and run the Deploy workflow; search goes back to words alone.
+
+### 13. Optional: add documents to Dropbox from the portal
+
+Board, management and admin members can then add files on the Documents page (**Add documents**) without opening Dropbox: they pick a folder they can see, and the file goes into that folder in Dropbox, where the portal reads it within a minute. A folder filed by year (one with subfolders like `2025` and `2026`) takes each file into the year in its name, or this year's, making the folder if it's new. The folder decides who sees the file, as if it had been put there by hand. The portal still never replaces, moves or deletes anything in Dropbox: a name that's taken gets a numbered one, like `Minutes (1).pdf`. Files are added as the Dropbox account that connected the portal, and up to 4 MB go at a time (bigger ones still go in Dropbox itself).
+
+1. In AWS CloudShell, paste this and follow what it says: it has you tick the app's **files.content.write** permission in the Dropbox App Console, approve the app again, and paste the code Dropbox shows. It stores the new token in the secret, with `DROPBOX_CAN_ADD` on.
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/dropbox-allow-adding.sh
+   ```
+2. Run the **Deploy** workflow from the Actions tab, so the portal reads the new secret.
+
+To turn it off, set `"DROPBOX_CAN_ADD": "false"` in the secret the way step 12 adds a key, and run the Deploy workflow.
 
 ## Day to day
 

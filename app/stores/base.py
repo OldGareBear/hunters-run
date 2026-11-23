@@ -1,9 +1,10 @@
-"""What every document store is: a place a board keeps its files, read-only to the portal.
+"""What every document store is: a place a board keeps its files.
 
 A store lists files, gives back a file's bytes (or a short-lived link to them) and says
-where the file is now. The folder a file sits in decides who may see it (folder_roles).
-Adapters (Dropbox, and later others) implement the three reads; the sync and the
-download pages only ever talk to this interface.
+where the file is now. A store that allows it (can_add) also takes new files; nothing in a
+store is ever replaced, moved or deleted by the portal. The folder a file sits in decides
+who may see it (folder_roles). Adapters (Dropbox, and later others) implement the three
+reads; the sync and the download pages only ever talk to this interface.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ class DocumentStore(ABC):
         # For people: each shared folder as written, with who can see it.
         self.folders = [(prefix, roles) for prefix, roles in folder_roles]
         self.root_setting = "the store's root folder"
+        self.can_add = False  # takes new files from the Documents page (add_file)
 
     def roles_for(self, path_lower: str) -> list[str] | None:
         """Groups who may see a file at this path, or None if it isn't in a shared folder."""
@@ -91,3 +93,7 @@ class DocumentStore(ABC):
     @abstractmethod
     def temporary_link_with_meta(self, file_id: str) -> tuple[str, StoreFile]:
         """A short-lived download link for a file too big to pass through, and where it is."""
+
+    def add_file(self, path_display: str, data: bytes) -> StoreFile:
+        """Add a new file at this path, never replacing one; only when can_add."""
+        raise StoreError(f"{self.name} doesn't take new files from the portal")
