@@ -48,7 +48,7 @@ Each answer uses Claude Haiku 5.5 (`claude-haiku-5-5`, $0.10 per million input t
 ## What you need first
 
 - An AWS account you can sign in to as an administrator, with the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) set up (`aws sts get-caller-identity` should work).
-- [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or newer.
+- AWS CloudShell (in the AWS console) for the Terraform steps. `scripts/bootstrap.sh` downloads [Terraform](https://developer.hashicorp.com/terraform/install) there when it's missing; elsewhere, install Terraform 1.10 or newer.
 - The [GitHub CLI](https://cli.github.com) signed in with access to this repository (or you can set the variables on github.com).
 - A free Gmail account for the HOA (step 4 says how to set it up). No domain is needed.
 - Python 3.12 and this repository cloned, for the one-time commands in steps 4 and 8.
@@ -62,23 +62,25 @@ Pick one AWS region and use it everywhere. The examples use `us-east-1`.
 
 This creates the pieces the automatic deploys need: a bucket for Terraform's state, the container registry, the empty secret, and a role that GitHub Actions can use without any stored AWS keys. The role can only be used by workflows running on this repository's `main` branch.
 
-```
-cd infra/bootstrap
-terraform init
-terraform apply -var github_repo=OWNER/REPO -var region=us-east-1
-```
-
-If GitHub has the repository's **immutable OIDC subject** turned on, the deploy role needs the token's id-based subject instead. Check with:
+Open AWS CloudShell from the AWS console (the `>_` icon at the top) and paste this, with your repository in place of `OWNER/REPO`:
 
 ```
-curl -s https://api.github.com/repos/OWNER/REPO/actions/oidc/customization/sub
+cd ~/hunters-run 2>/dev/null || { git clone https://github.com/OWNER/REPO.git ~/hunters-run && cd ~/hunters-run; }
+git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply
 ```
 
-If that shows `"use_immutable_subject": true`, add `-var github_subject_prefix=` with its `sub_claim_prefix` value, for example `-var github_subject_prefix='repo:octo-org@123/octo-repo@456'`. Otherwise the first deploy fails with "Not authorized to perform sts:AssumeRoleWithWebIdentity". (On a private repository that `curl` needs a token: run `gh api repos/OWNER/REPO/actions/oidc/customization/sub` instead.)
+`scripts/bootstrap.sh` does the rest by itself, and the later steps that change these pieces (5, 6 and 11) run it the same way, so each one works from a new CloudShell session:
 
-Leave out `email_domain`: it's only for sending through SES with your own domain (step 6). If your AWS account already has GitHub's OIDC provider (from another project), add `-var create_github_oidc_provider=false`.
+- It downloads Terraform if CloudShell doesn't have it, runs `terraform init`, and keeps Terraform's plugins in `/tmp`, because the CloudShell home folder holds only 1 GB.
+- It finds the repository from the clone and asks GitHub whether it uses the **immutable OIDC subject** (owner and repository ids in GitHub's token). If it does, the deploy role trusts that subject. Without it, the first deploy fails with "Not authorized to perform sts:AssumeRoleWithWebIdentity".
+- It uses GitHub's OIDC provider if the AWS account already has one from another project.
+- It shows the plan and changes nothing until you type **yes**. If the plan would change or remove something that exists, it says so first.
 
-Keep the `terraform.tfstate` file this creates somewhere safe (it isn't secret, but you'll need it to change or remove these pieces later). It's ignored by git.
+It remembers its settings in `infra/bootstrap/settings.auto.tfvars.json`, next to the `terraform.tfstate` file Terraform writes there, so a later step passes only what it adds. Git ignores both files. Keep a copy of `terraform.tfstate` somewhere safe too (in CloudShell, **Actions** → **Download file**, `hunters-run/infra/bootstrap/terraform.tfstate`): it isn't secret, but it's needed to change or remove these pieces later, and CloudShell deletes a home folder that goes unused for 120 days. Each CloudShell region has its own home folder, so open CloudShell in the same region every time you run the script (any region works; the portal's region is one of the script's settings).
+
+- If the script says it couldn't read the OIDC subject from GitHub (for example, a private repository), run `gh api repos/OWNER/REPO/actions/oidc/customization/sub` where the GitHub CLI is signed in. If that shows `"use_immutable_subject": true`, add its `sub_claim_prefix`: `./scripts/bootstrap.sh apply github_subject_prefix='repo:octo-org@123/octo-repo@456'`.
+- For another region, add `region=your-region` the first time. Outside CloudShell, the script needs the AWS CLI signed in to the account and Python 3.
+- Set up AWS before this script existed? Run `./scripts/bootstrap.sh plan` once with the settings you used then (for example `email_domain=…` or `grafana_account_id=… grafana_external_id=…`). The plan should say there's nothing to change; if it would change or remove something, a setting is still missing.
 
 ### 2. Create the database on Neon
 
@@ -151,7 +153,13 @@ To change a value later, run the same command with the whole JSON again, then ru
 
 ### 5. Tell GitHub where to deploy
 
-`terraform output github_variables` (in `infra/bootstrap`) prints three values. Set them, plus the portal's settings, as repository **variables** (not secrets; none of these is sensitive):
+In CloudShell, this prints three values:
+
+```
+cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh output github_variables
+```
+
+Set them, plus the portal's settings, as repository **variables** (not secrets; none of these is sensitive):
 
 ```
 gh variable set AWS_REGION --body us-east-1
@@ -168,7 +176,12 @@ gh variable set MANAGEMENT_NOTIFY_EMAILS --body "office@yourmanagementcompany.co
 
 Skip this unless the HOA has a domain and outgrows Gmail's daily limit. SES costs $0.10 per 1,000 emails.
 
-1. Run step 1's `terraform apply` again with `-var email_domain=yourhoa.org` added. Then `terraform output ses_dkim_records` (in `infra/bootstrap`) prints three CNAME records. Add them at your DNS host. SES shows the domain as verified within a few hours.
+1. In CloudShell, add the domain (type **yes** when asked), then print the three CNAME records SES needs:
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply email_domain=yourhoa.org
+   ./scripts/bootstrap.sh output ses_dkim_records
+   ```
+   Add them at your DNS host. SES shows the domain as verified within a few hours.
 2. Add an SPF record if you don't have one (`v=spf1 include:amazonses.com ~all` on the domain) and a DMARC record (`_dmarc.yourhoa.org`, `v=DMARC1; p=none;`).
 3. New SES accounts are in a **sandbox** that only sends to addresses you've verified. In the SES console, choose **Request production access**, and describe it as transactional email for an HOA portal (invitations, password resets, homeowners' questions to management and board announcements to members who signed up). Approval usually takes a day. Until then, you can verify your own address in SES to test.
 4. Switch the portal over and redeploy:
@@ -235,20 +248,18 @@ Then tell the board and management the address. Mail that reaches the inbox befo
 Grafana Cloud's free tier can read the portal's CloudWatch logs where they are, so you (or an assistant connected to your Grafana stack) can search them without opening the AWS console. Nothing is copied out of AWS and no AWS keys are stored in Grafana: Grafana assumes a role that can only read the portal's own log groups. Each search is a CloudWatch Logs Insights query, billed at $0.005 per GB scanned; the portal's logs are a few megabytes, so that rounds to nothing.
 
 1. In Grafana Cloud, open **Connections** → **Add new connection** → **Amazon CloudWatch** → **Add new data source**. Under **Authentication provider**, choose **Grafana Assume Role**, set **Default region** to the portal's region (`us-east-1`), and expand **How to create an IAM role for grafana to assume**. Leave the tab open; you need the **Grafana account ID** and **External ID** it shows.
-2. Back in `infra/bootstrap` (where step 1's `terraform.tfstate` is), get the latest code and look at the plan with the same `-var` flags as step 1, plus the two values:
+2. In AWS CloudShell, paste this with the two values from that tab in place of `GRAFANA_ACCOUNT_ID` and `EXTERNAL_ID`:
    ```
-   git pull
-   terraform plan -var github_repo=OWNER/REPO -var region=us-east-1 \
-     -var grafana_account_id=GRAFANA_ACCOUNT_ID -var grafana_external_id=EXTERNAL_ID
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply grafana_account_id=GRAFANA_ACCOUNT_ID grafana_external_id=EXTERNAL_ID
    ```
-   It should say **2 to add, 0 to change, 0 to destroy** (the role and its policy). If it wants to change or destroy anything, a flag from step 1 is missing (for example `github_subject_prefix`); stop and add it. Then run the same command with `apply` instead of `plan`.
-3. Copy the role it prints:
+   The plan should say **2 to add, 0 to change, 0 to destroy** (the role and its policy); type **yes**. If the script warns that it would change or remove something, type anything else and see step 1's last bullet.
+3. Print the role:
    ```
-   terraform output -raw grafana_logs_role_arn
+   cd ~/hunters-run && ./scripts/bootstrap.sh output grafana_logs_role_arn
    ```
    Paste it into **Assume Role ARN** on the Grafana tab, then **Save & test**.
 
-In Grafana, **Explore** → the CloudWatch data source → **CloudWatch Logs**, and pick `/aws/lambda/hoa-portal-web` or `/aws/lambda/hoa-portal-tasks`. To undo it, delete the data source in Grafana and run the step 2 command again without the two Grafana flags.
+In Grafana, **Explore** → the CloudWatch data source → **CloudWatch Logs**, and pick `/aws/lambda/hoa-portal-web` or `/aws/lambda/hoa-portal-tasks`. To undo it, delete the data source in Grafana and run step 2's command with the two settings left empty: `grafana_account_id= grafana_external_id=`.
 
 ### 12. Optional: search by meaning with Voyage
 
@@ -288,6 +299,6 @@ To turn it off, take `VOYAGE_API_KEY` out of the secret the same way and run the
 - **Background work.** Email goes out right after the action that caused it. Every hour the tasks function retries any email that failed and checks Dropbox. So a file moved in Dropbox shows its new place (and the chatbot its new text) within the hour, or straight away after **Check Dropbox now**. Change the schedule with `worker_schedule` in `infra/app/variables.tf`.
 - **Large downloads.** Lambda can return at most 6 MB, so files over 4 MB are handed to Dropbox as a temporary download link (valid for four hours) after the portal checks the person may see them, in the folder the file is in now.
 - **Rolling back.** Revert the change on `main`; the merge deploys the previous version. A rollback keeps the database as it is: if the reverted change added a migration, the older code finds the database at a revision it doesn't know, leaves the schema alone and says so in the deploy log. That's safe because of the rule above, which is why it matters: a migration the previous release can't run against has no way back. To bring a reverted change back, revert the revert, or build its new migration on top of the reverted one. A new migration built on the older revision would be skipped as "older than the database" (the deploy shows a warning), and the new code would run against the wrong schema.
-- **If creating a function fails on the image** ("Lambda does not have permission to access the ECR image") on the first deploy, Lambda wanted to add its own statement to the repository policy. Give the deploy role `ecr:SetRepositoryPolicy` on that one repository (add it to the `EcrPush` statement in `infra/bootstrap/main.tf` and apply bootstrap again), then re-run the deploy.
+- **If creating a function fails on the image** ("Lambda does not have permission to access the ECR image") on the first deploy, Lambda wanted to add its own statement to the repository policy. Give the deploy role `ecr:SetRepositoryPolicy` on that one repository (add it to the `EcrPush` statement in `infra/bootstrap/main.tf`, merge, and run step 1's command again), then re-run the deploy.
 - **Use a dedicated AWS account if you can.** The deploy role is limited to this app's functions, roles, logs, schedule and secret, but its API Gateway permissions cover every HTTP API and custom domain in the region. In an account shared with other projects, it could change theirs.
-- **Removing everything.** `terraform destroy` in `infra/app` (with the same `-backend-config` as the workflow), then in `infra/bootstrap`. Delete the Neon project and the Anthropic key separately.
+- **Removing everything.** `terraform destroy` in `infra/app` (with the same `-backend-config` as the workflow). Then empty the `hoa-portal-tfstate-…` bucket in the S3 console (it keeps every version of the state, and AWS won't delete a bucket with anything in it) and run `cd ~/hunters-run && ./scripts/bootstrap.sh destroy` in CloudShell. Delete the Neon project and the Anthropic key separately.

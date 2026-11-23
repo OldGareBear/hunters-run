@@ -223,7 +223,7 @@ CI runs both test configurations, checks the migrations and runs the linter on e
 
 ## Deploying
 
-**[DEPLOY.md](DEPLOY.md)** sets the portal up on AWS Lambda with a free Neon Postgres database, for about $0.50 a month plus chatbot usage (capped). After a one-time setup, every merge to `main` deploys automatically through GitHub Actions, which signs in to AWS with GitHub's OIDC token instead of stored keys. The infrastructure is Terraform, in `infra/bootstrap` (run once by hand) and `infra/app` (applied by the deploy workflow).
+**[DEPLOY.md](DEPLOY.md)** sets the portal up on AWS Lambda with a free Neon Postgres database, for about $0.50 a month plus chatbot usage (capped). After a one-time setup, every merge to `main` deploys automatically through GitHub Actions, which signs in to AWS with GitHub's OIDC token instead of stored keys. The infrastructure is Terraform, in `infra/bootstrap` (run by hand in AWS CloudShell with `scripts/bootstrap.sh`) and `infra/app` (applied by the deploy workflow).
 
 The app refuses to start with `APP_ENV=production` unless the settings are production-safe. That means a real `SECRET_KEY`, secure cookies, Postgres, the Dropbox credentials (or upload storage with its encryption key), a real email provider, and the API key for the chatbot. The Dropbox setup is below; DEPLOY.md covers the rest.
 

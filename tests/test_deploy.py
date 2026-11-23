@@ -529,6 +529,21 @@ def test_deploy_warns_when_no_migration_ran():
     assert "newer than this code" in wf and "::warning::" in wf
 
 
+def test_bootstrap_script_settings_match_terraform():
+    """scripts/bootstrap.sh (DEPLOY.md, step 1) passes only settings infra/bootstrap
+    declares, and keeps them in a file git ignores, next to the state."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    script = root / "scripts" / "bootstrap.sh"
+    settable = re.search(r'^SETTABLE="([^"]+)"', script.read_text(), re.M).group(1).split()
+    declared = re.findall(r'^variable "(\w+)"', (root / "infra/bootstrap/variables.tf").read_text(),
+                          re.M)  # fmt: skip
+    assert set(settable) == set(declared) - {"name"}
+    assert "infra/bootstrap/settings.auto.tfvars.json" in (root / ".gitignore").read_text().split()
+
+
 def test_a_cold_tasks_function_can_send_email_for_a_community(tmp_path):
     """The tasks function's first import of the models can happen inside a community (the
     "outbox" task right after an invitation). It used to fail with a circular import:
