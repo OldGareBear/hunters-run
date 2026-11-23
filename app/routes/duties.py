@@ -48,6 +48,7 @@ def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
         suggestions=[x for x in waiting if x.source != action_items.SOURCE],
         action_items=[x for x in waiting if x.source == action_items.SOURCE],
         names=names,
+        owner_label=duty_service.owner_label,
         repeat_label=duty_service.repeat_label,
         **ctx,
     )
@@ -112,6 +113,7 @@ def template(user: User = Depends(manager)):
 
 def _form(
     request: Request,
+    db: Session,
     duty: Duty | None,
     status: int = 200,
     suggestion: DutySuggestion | None = None,
@@ -134,6 +136,8 @@ def _form(
         suggestion=suggestion,
         repeats=list(duty_service.REPEATS),
         repeat_label=duty_service.repeat_label,
+        assignees=duty_service.assignee_choices(db),
+        owner_label=duty_service.owner_label,
         v=values,
         error=values.pop("error", None),
     )
@@ -159,8 +163,8 @@ def new(
 ):
     row = _suggestion(db, user, suggestion)
     if row is not None:
-        return _form(request, None, suggestion=row, **suggestions.form_values(row))
-    return _form(request, None)
+        return _form(request, db, None, suggestion=row, **suggestions.form_values(row))
+    return _form(request, db, None)
 
 
 @router.post("/suggestions/look")
@@ -220,7 +224,7 @@ def dismiss(
 def edit(
     request: Request, duty_id: int, user: User = Depends(manager), db: Session = Depends(get_db)
 ):
-    return _form(request, _get(db, duty_id))
+    return _form(request, db, _get(db, duty_id))
 
 
 def _save(
@@ -237,7 +241,7 @@ def _save(
     except (ValueError, duty_service.DutyError) as exc:
         msg = str(exc)
         return _form(
-            request, duty, 400, suggestion=suggestion, error=msg[:1].upper() + msg[1:], **values
+            request, db, duty, 400, suggestion=suggestion, error=msg[:1].upper() + msg[1:], **values
         )
     db.flush()
     if suggestion is not None:

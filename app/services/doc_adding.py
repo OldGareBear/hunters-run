@@ -88,6 +88,24 @@ def targets(
     return sorted(out, key=lambda t: [n.lower() for n in t.path])
 
 
+def outline(found: list[Target]) -> list[tuple[Target, int, str]]:
+    """The targets as a tree, for a folder menu: each with its depth under the nearest
+    folder also on the menu, and its name relative to that folder."""
+    out: list[tuple[Target, int, str]] = []
+    depth: dict[tuple[str, ...], int] = {}
+    for t in found:  # parents sort before their subfolders
+        parent = next(
+            (t.path[:k] for k in range(len(t.path) - 1, 0, -1) if t.path[:k] in depth), None
+        )
+        if parent is None:
+            depth[t.path] = 0
+            out.append((t, 0, t.label))
+        else:
+            depth[t.path] = depth[parent] + 1
+            out.append((t, depth[t.path], " / ".join(t.path[len(parent) :])))
+    return out
+
+
 def _is_year(name: str) -> bool:
     return len(name) == 4 and name.isdigit()
 

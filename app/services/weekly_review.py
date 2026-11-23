@@ -64,7 +64,7 @@ from app.models import (
 )
 from app.permissions import Perm, Role, can_view_document, has_perm
 from app.services import chat_limits, inbound_email
-from app.services.duties import occurrences
+from app.services.duties import OUTSIDE_ROLES, occurrences
 from app.services.reservations import tz
 
 log = logging.getLogger(__name__)
@@ -321,6 +321,9 @@ def usual_owners(duty: Duty, aud: Audience) -> list[str]:
         elif owner in (Role.BOARD.value, Role.ADMIN.value) and aud.name == "board":
             wanted = [p.key for p in aud.people if p.role == owner]
             keys += wanted or [p.key for p in aud.people]
+        elif owner in OUTSIDE_ROLES and aud.name == "board":
+            # The lawyer or accountant isn't on the portal; the board is who calls them.
+            keys += [p.key for p in aud.people]
     return list(dict.fromkeys(keys))
 
 

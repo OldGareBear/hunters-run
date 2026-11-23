@@ -10,7 +10,7 @@
     <label>Folder
       <select name="folder" required>
         <option value=""{% if not chosen %} selected{% endif %} disabled>Choose a folder</option>
-        {% for t in targets %}<option value="{{ t.path | join('/') }}"{% if t.path | join('/') == chosen %} selected{% endif %}>{{ t.label }} ({% for r in t.roles %}{{ role_label(r) }}{% if not loop.last %}, {% endif %}{% endfor %}){% if t.by_year %}, by year{% endif %}</option>
+        {% for t, depth, name in outline %}<option value="{{ t.path | join('/') }}"{% if t.path | join('/') == chosen %} selected{% endif %}>{{ " " * (4 * depth) }}{% if depth %}↳ {% endif %}{{ name }} ({% for r in t.roles %}{{ role_label(r) }}{% if not loop.last %}, {% endif %}{% endfor %}){% if t.by_year %}, by year{% endif %}</option>
         {% endfor %}
       </select>
     </label>

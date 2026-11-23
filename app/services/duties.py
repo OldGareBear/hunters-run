@@ -65,6 +65,19 @@ OWNER_ROLES = {
     "board": Role.BOARD,
     "management": Role.MANAGEMENT,
 }
+# People outside the association who can be assigned a duty. The board acts on these
+# in the weekly review (it's the board that calls the lawyer), with the role as a hint.
+OUTSIDE_ROLES = {
+    "lawyer": "Lawyer",
+    "accountant": "Accountant",
+    "insurance_agent": "Insurance agent",
+}
+GROUP_LABELS = {
+    Role.BOARD.value: "The board",
+    Role.MANAGEMENT.value: "Management",
+    Role.ADMIN.value: "Administrators",
+}
+_OUTSIDE_ALIASES = {"attorney": "lawyer", "cpa": "accountant", "insurance": "insurance_agent"}
 MAX_ROWS = 500
 MAX_CSV_BYTES = 200_000
 MAX_XLSX_BYTES = 2_000_000
@@ -101,19 +114,71 @@ class DutyFields:
 
 def parse_owners(value: str) -> list[str]:
     owners: list[str] = []
+    value = re.sub(r"(?i)\binsurance[\s_-]+agent\b", "insurance_agent", value)
     for token in re.split(r"[;,\s]+", value.strip()):
         t = token.strip().lower()
         if not t:
             continue
         if t in ("homeowner", "homeowners"):
             raise ValueError("homeowners can't own a duty (that would email every homeowner)")
+        t = _OUTSIDE_ALIASES.get(t, t)
         if t in OWNER_ROLES:
             t = OWNER_ROLES[t].value
-        elif not _EMAIL.match(t):
-            raise ValueError(f'"{token}" isn\'t an email address or one of: board, management')
+        elif t not in OUTSIDE_ROLES and not _EMAIL.match(t):
+            raise ValueError(
+                f'"{token}" isn\'t an email address or one of: board, management, lawyer, '
+                "accountant, insurance agent"
+            )
         if t not in owners:
             owners.append(t)
     return owners
+
+
+def owner_label(owner: str, names: dict[str, str] | None = None) -> str:
+    """How an owner reads on the page: a person's name, a group or an outside role."""
+    if "@" in owner:
+        return (names or {}).get(owner) or owner
+    return GROUP_LABELS.get(owner) or OUTSIDE_ROLES.get(owner) or owner
+
+
+@dataclass
+class AssigneeChoices:
+    groups: list[tuple[str, str]]
+    board: list[tuple[str, str]]
+    management: list[tuple[str, str]]
+    outside: list[tuple[str, str]]
+
+    def values(self) -> set[str]:
+        return {
+            v for opts in (self.groups, self.board, self.management, self.outside) for v, _ in opts
+        }
+
+    def names(self) -> dict[str, str]:
+        return dict(self.board + self.management)
+
+
+def assignee_choices(db: Session) -> AssigneeChoices:
+    """What "Assigned to" offers: the board or management as a group, each active board
+    member or manager by name, and the outside roles. Values are what a duty stores."""
+    users = db.scalars(
+        select(User)
+        .where(
+            User.is_active.is_(True),
+            User.role.in_([Role.BOARD.value, Role.ADMIN.value, Role.MANAGEMENT.value]),
+        )
+        .order_by(User.full_name, User.email)
+    )
+    board: list[tuple[str, str]] = []
+    management: list[tuple[str, str]] = []
+    for u in users:
+        entry = (u.email.lower(), u.full_name or u.email)
+        (management if u.role == Role.MANAGEMENT.value else board).append(entry)
+    return AssigneeChoices(
+        groups=[(r, GROUP_LABELS[r]) for r in (Role.BOARD.value, Role.MANAGEMENT.value)],
+        board=board,
+        management=management,
+        outside=list(OUTSIDE_ROLES.items()),
+    )
 
 
 def parse_date(value: str) -> date:
