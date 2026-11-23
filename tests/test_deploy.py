@@ -311,11 +311,12 @@ def test_lambda_environment_passes_production_checks(monkeypatch):
         SMTP_PASSWORD="app-password",
         INBOX_ADDRESS="yourhoa@gmail.com",  # the same account reads the inbox people cc
     )
-    assert env["RETRIEVAL"] == "keyword" and env["APP_ENV"] == "production"
+    assert env["RETRIEVAL"] == "hybrid" and env["APP_ENV"] == "production"
+    assert env["EMBEDDING_PROVIDER"] == "voyage"  # no VOYAGE_API_KEY yet: keyword search
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     s = Settings()
-    assert s.is_production and s.retrieval == "keyword" and s.database_null_pool
+    assert s.is_production and s.retrieval == "hybrid" and s.database_null_pool
     assert (s.chat_price_input_per_mtok, s.chat_price_output_per_mtok) == (0.10, 0.50)
     assert (s.email_provider, s.smtp_port, s.smtp_starttls) == ("smtp", 587, True)
 

@@ -88,13 +88,14 @@ def ask(db: Session, user: User, conv: Conversation, question: str) -> ChatMessa
         conv.title = title_from(question)
     conv.updated_at = utcnow()
 
-    sources = retrieve(db, user, question)
+    # The search rewrite reads the history, so "and guests?" is searched as a whole question.
+    sources = retrieve(db, user, question, history=history)
     if not sources and history:
-        # Short follow-ups ("and guests?") rarely match on their own; search again with
-        # the previous question for context. Still filtered by the user's role.
+        # Without the rewrite, short follow-ups rarely match on their own; search again
+        # with the previous question for context. Still filtered by the user's role.
         previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
         if previous:
-            sources = retrieve(db, user, f"{previous}\n{question}")
+            sources = retrieve(db, user, f"{previous}\n{question}", rewrite=False)
     if not sources:
         reply = ChatMessage(
             conversation_id=conv.id,

@@ -6,6 +6,7 @@ user can't read are never loaded, scored, or sent to the model.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from collections import Counter
@@ -16,8 +17,10 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.embeddings import get_embedder
-from app.models import Document, DocumentAccess, DocumentChunk, User
+from app.models import Document, DocumentAccess, DocumentCategory, DocumentChunk, User
 from app.permissions import visible_roles_for
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -136,6 +139,102 @@ def _keyword(db: Session, base, query: str, k: int) -> list[tuple]:
     return scored[:k]
 
 
+# --- Vector search -----------------------------------------------------------
+def _vector(db: Session, base, qvec: list[float], name: str, k: int) -> list[tuple]:
+    """Nearest passages by cosine similarity, among those embedded by the same model."""
+    base = base.where(DocumentChunk.embedding_model == name)
+    if db.get_bind().dialect.name == "postgresql":
+        distance = DocumentChunk.embedding.cosine_distance(qvec)
+        db.execute(text("SET LOCAL hnsw.ef_search = 200"))
+        rows = db.execute(base.add_columns(distance.label("distance")).order_by(distance).limit(k))
+        return [(chunk, doc, 1.0 - float(dist)) for chunk, doc, dist in rows]
+    # SQLite (dev/tests): exact scan in Python over permitted chunks only
+    scored = [(c, d, _cosine(qvec, c.embedding)) for c, d in db.execute(base) if c.embedding]
+    scored.sort(key=lambda r: r[2], reverse=True)
+    return scored[:k]
+
+
+def _query_vector(text_: str):
+    """(vector, embedder name), or (None, "") when there's no embedder or it failed."""
+    embedder = get_embedder()
+    if embedder is None:
+        return None, ""
+    try:
+        return embedder.embed_query(text_), embedder.name
+    except Exception as exc:  # Voyage down or slow: keyword search carries on alone
+        log.warning("query embedding failed, keyword search only: %s", exc)
+        return None, ""
+
+
+# --- Hybrid: keyword and vector results fused by rank ---------------------------
+RRF_K = 60  # reciprocal rank fusion's usual constant: rank 1 scores 1/61, rank 10 1/70
+
+
+def _fuse(lists: list[list[tuple]]) -> dict[int, list]:
+    """Reciprocal rank fusion: a passage's score is the sum of 1/(RRF_K + rank) over the
+    lists it's in, so one found by several searches beats one found by a single search.
+    Ranks, not scores, are compared, since keyword and cosine scores aren't on one scale."""
+    fused: dict[int, list] = {}
+    for results in lists:
+        for rank, (chunk, doc, _score) in enumerate(results, start=1):
+            entry = fused.setdefault(chunk.id, [chunk, doc, 0.0])
+            entry[2] += 1.0 / (RRF_K + rank)
+    return fused
+
+
+# Where the rules live. The offering plan and board guidance mention nearly everything
+# without being what a resident has to follow, so they rank like any other document.
+GOVERNING = (
+    "governance.declaration",
+    "governance.bylaws",
+    "governance.rules",
+    "governance.decisions",
+)
+
+
+def _governing_docs(db: Session, doc_ids: set[int]) -> set[int]:
+    """Of these documents, those whose main category (the taxonomy) is a governing one."""
+    if not doc_ids:
+        return set()
+    return set(
+        db.scalars(
+            select(DocumentCategory.document_id).where(
+                DocumentCategory.document_id.in_(doc_ids),
+                DocumentCategory.primary.is_(True),
+                DocumentCategory.category_key.in_(GOVERNING),
+            )
+        )
+    )
+
+
+def _hybrid(
+    db: Session, base, query: str, k: int, min_score: float, history, rewrite: bool
+) -> list[tuple]:
+    from app.rag.rewrite import rewrite_question
+
+    s = get_settings()
+    n = max(s.search_candidates, k)
+    found = rewrite_question(db, query, history) if rewrite else None
+    lists = [_keyword(db, base, query, n)]
+    if found and found.keywords:
+        lists.append(_keyword(db, base, found.keywords, n))
+    qvec, name = _query_vector(found.question if found else query)
+    if qvec is not None:
+        lists.append([r for r in _vector(db, base, qvec, name, n) if r[2] >= min_score])
+    fused = _fuse([x for x in lists if x])
+    if not fused:
+        return []
+    boost = s.search_governing_boost
+    if boost > 1:
+        governing = _governing_docs(db, {d.id for _, d, _ in fused.values()})
+        for entry in fused.values():
+            if entry[1].id in governing:
+                entry[2] *= boost
+    ranked = sorted(fused.values(), key=lambda e: e[2], reverse=True)[:k]
+    top = ranked[0][2]
+    return [(c, d, score / top) for c, d, score in ranked]  # 1.0 for the best
+
+
 def retrieve(
     db: Session,
     user: User,
@@ -144,32 +243,24 @@ def retrieve(
     k: int | None = None,
     min_score: float | None = None,
     also_visible_to: str | None = None,
+    history: list[dict] | None = None,
+    rewrite: bool = True,
 ) -> list[Source]:
+    """The passages to answer `query` from, best first, among documents the user may read.
+
+    history (earlier turns) helps the rewrite make sense of a follow-up question; rewrite
+    False searches the words as given."""
     s = get_settings()
     k = k or s.rag_top_k
     base = permitted_chunks_query(user, also_visible_to)
-    if s.retrieval == "keyword":
+    min_score = s.rag_min_score if min_score is None else min_score
+    if s.retrieval == "hybrid":
+        scored = _hybrid(db, base, query, k, min_score, history, rewrite)
+    elif s.retrieval == "keyword":
         # Any matching passage counts; the ranking decides which k go to the model.
         scored = _keyword(db, base, query, k)
-        return [
-            Source(c.id, d.id, d.title, c.page, c.text, round(score, 4)) for c, d, score in scored
-        ]
-
-    min_score = s.rag_min_score if min_score is None else min_score
-    qvec = get_embedder().embed_query(query)
-
-    if db.get_bind().dialect.name == "postgresql":
-        distance = DocumentChunk.embedding.cosine_distance(qvec)
-        db.execute(text("SET LOCAL hnsw.ef_search = 200"))
-        rows = db.execute(base.add_columns(distance.label("distance")).order_by(distance).limit(k))
-        scored = [(chunk, doc, 1.0 - float(dist)) for chunk, doc, dist in rows]
-    else:  # SQLite (dev/tests): exact scan in Python over permitted chunks only
-        scored = [(c, d, _cosine(qvec, c.embedding)) for c, d in db.execute(base)]
-        scored.sort(key=lambda r: r[2], reverse=True)
-        scored = scored[:k]
-
-    return [
-        Source(c.id, d.id, d.title, c.page, c.text, round(score, 4))
-        for c, d, score in scored
-        if score >= min_score
-    ]
+    else:
+        qvec, name = _query_vector(query)
+        scored = [] if qvec is None else _vector(db, base, qvec, name, k)
+        scored = [r for r in scored if r[2] >= min_score]
+    return [Source(c.id, d.id, d.title, c.page, c.text, round(score, 4)) for c, d, score in scored]
