@@ -116,3 +116,43 @@ def test_commands_run_in_the_community_named(db, oak, capsys, monkeypatch):
     assert seen == ["Oak Hill HOA", base_settings().hoa_name]
     with pytest.raises(SystemExit, match="No community called"):
         _cli("--community", "nope", "communities")
+
+
+@pytest.fixture
+def web_domain(monkeypatch):
+    """The deployment serves every name under example.org (WEB_DOMAIN)."""
+    s = base_settings().model_copy(update={"web_domain": "example.org"})
+    monkeypatch.setattr(communities, "base_settings", lambda: s)
+    communities.clear_cache()
+    yield s
+    communities.clear_cache()
+
+
+def test_an_unused_name_under_the_web_domain_is_not_found(oak, web_domain):
+    assert "Oak Hill HOA" in _app_at(OAK).get("/login").text
+    gone = _app_at("https://typo.example.org").get("/login")
+    assert gone.status_code == 404 and "No community uses this address" in gone.text
+    assert _app_at("https://example.org").get("/healthz").status_code == 404
+    # Addresses outside the domain (the execute-api one) are still the first community's.
+    assert communities.community_for_host("abc.execute-api.us-east-1.amazonaws.com") == 1
+
+
+def test_the_first_community_can_have_its_own_name(db, web_domain, capsys):
+    _cli("add-community", "pine", "Pine", "BASE_URL=https://pine.example.org")
+    _cli("set-community", "default", "BASE_URL=https://first.example.org")
+    communities.clear_cache()
+    pine = db.scalar(select(Community).where(Community.slug == "pine"))
+    assert communities.community_for_host("first.example.org") == 1
+    assert communities.community_for_host("pine.example.org") == pine.id
+    with pytest.raises(SystemExit, match="already uses first.example.org"):
+        _cli("add-community", "pine-two", "Pine Two", "BASE_URL=https://first.example.org")
+    with pytest.raises(SystemExit, match="already uses pine.example.org"):
+        _cli("set-community", "default", "BASE_URL=https://pine.example.org")
+
+
+@pytest.mark.parametrize(
+    "url", ["https://a.b.example.org", "http://pine.example.org", "https://example.org"]
+)
+def test_a_name_under_the_web_domain_is_one_level_deep_and_https(db, web_domain, url):
+    with pytest.raises(SystemExit, match="one name deep"):
+        _cli("add-community", "pine", "Pine", f"BASE_URL={url}")

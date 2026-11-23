@@ -605,18 +605,27 @@ def test_deploy_guide_script_steps_start_from_a_fresh_shell():
 
 
 def test_a_web_address_on_route53_needs_no_certificate_arn():
-    """DEPLOY.md, step 9: with infra/bootstrap's web_domain, setting CUSTOM_DOMAIN alone
-    gives the portal its address: the app finds the zone and certificate and adds the
-    record, and the deploy checks the site without failing while DNS catches up."""
+    """DEPLOY.md, step 9: with infra/bootstrap's web_domain, setting WEB_DOMAIN alone
+    serves every community's name: the deploy finds the ISSUED certificate by listing (the
+    deploy role can't read certificates themselves), the app adds one wildcard address
+    and record, and the deploy checks the site without failing while DNS catches up."""
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
     app = (root / "infra/app/main.tf").read_text()
-    assert 'data "aws_acm_certificate" "web"' in app
+    assert 'data "aws_acm_certificate"' not in app  # it needs acm:GetCertificate
+    assert 'domain_name = "*.${var.web_domain}"' in app
+    assert 'name    = "*.${var.web_domain}"' in app
     assert 'resource "aws_route53_record" "custom"' in app
+    assert "WEB_DOMAIN                    = var.web_domain" in app
     boot = (root / "infra/bootstrap/main.tf").read_text()
     assert 'resource "aws_route53_zone" "web"' in boot
     assert 'resource "aws_acm_certificate" "web"' in boot
     assert "web_nameservers" in (root / "infra/bootstrap/outputs.tf").read_text()
     wf = (root / ".github/workflows/deploy.yml").read_text()
     assert "api_endpoint" in wf and "::warning::The portal answers at" in wf
+    assert "TF_VAR_web_domain: ${{ vars.WEB_DOMAIN }}" in wf
+    assert "aws acm list-certificates --certificate-statuses ISSUED" in wf
+    assert "TF_VAR_web_certificate_arn=" in wf
+    # The deploy role may list certificates, which is all the lookup needs.
+    assert '"acm:ListCertificates"' in boot

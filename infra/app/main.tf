@@ -37,6 +37,7 @@ locals {
     SECRET_VERSION                = var.secret_version # not read by the app; see variables.tf
     HOA_NAME                      = var.hoa_name
     BASE_URL                      = local.base_url
+    WEB_DOMAIN                    = var.web_domain
     SESSION_COOKIE_SECURE         = "true"
     HOA_TIMEZONE                  = var.hoa_timezone
     DATABASE_NULL_POOL            = "true"
@@ -194,37 +195,79 @@ resource "aws_lambda_permission" "api" {
   source_arn    = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
 }
 
-# --- Optional: the portal's own web address (DEPLOY.md, step 9) ---------------------
-# With custom_domain alone, the domain's zone and certificate come from infra/bootstrap
-# (web_domain), and the portal's DNS record is added here. With a certificate ARN too,
-# DNS is elsewhere: add the CNAME from the custom_domain_target output by hand.
+# --- Optional: the communities' web addresses (DEPLOY.md, step 9) ------------------
+# With web_domain (infra/bootstrap's domain, e.g. zencommons.com), every name under it
+# reaches the portal through one wildcard address, *.zencommons.com, and each community
+# picks its own name with its BASE_URL (huntersrun.zencommons.com): adding a community
+# needs no change here. The certificate (the domain and *.domain) is infra/bootstrap's,
+# found by the Deploy workflow once it's ISSUED (web_certificate_arn). custom_domain is the older single-address way; with it alone the
+# zone is the name after its first dot. With a certificate ARN too, DNS is elsewhere: add
+# the CNAME from the custom_domain_target output by hand.
 locals {
-  custom_labels = split(".", var.custom_domain)
-  route53       = var.custom_domain != "" && var.custom_domain_certificate_arn == ""
-  web_domain    = join(".", slice(local.custom_labels, 1, length(local.custom_labels)))
+  custom_labels  = split(".", var.custom_domain)
+  custom_route53 = var.custom_domain != "" && var.custom_domain_certificate_arn == ""
+  custom_parent  = join(".", slice(local.custom_labels, 1, length(local.custom_labels)))
+  zone_name      = var.web_domain != "" ? var.web_domain : (local.custom_route53 ? local.custom_parent : "")
 }
 
 data "aws_route53_zone" "web" {
-  count        = local.route53 ? 1 : 0
-  name         = local.web_domain
+  count        = local.zone_name != "" ? 1 : 0
+  name         = local.zone_name
   private_zone = false
 }
 
-# Issued once the domain's nameservers point at Route 53 (DEPLOY.md, step 9).
-data "aws_acm_certificate" "web" {
-  count       = local.route53 ? 1 : 0
-  domain      = local.web_domain
-  statuses    = ["ISSUED"]
-  most_recent = true
+resource "aws_apigatewayv2_domain_name" "communities" {
+  count       = var.web_domain == "" ? 0 : 1
+  domain_name = "*.${var.web_domain}"
+  domain_name_configuration {
+    certificate_arn = var.web_certificate_arn
+    endpoint_type   = "REGIONAL"
+    security_policy = "TLS_1_2"
+  }
+  lifecycle {
+    precondition {
+      condition     = var.web_certificate_arn != ""
+      error_message = "No certificate for web_domain: the Deploy workflow finds it once it's ISSUED."
+    }
+  }
+}
+
+resource "aws_apigatewayv2_api_mapping" "communities" {
+  count       = var.web_domain == "" ? 0 : 1
+  api_id      = aws_apigatewayv2_api.http.id
+  domain_name = aws_apigatewayv2_domain_name.communities[0].id
+  stage       = aws_apigatewayv2_stage.default.id
+}
+
+resource "aws_route53_record" "communities" {
+  count   = var.web_domain == "" ? 0 : 1
+  zone_id = data.aws_route53_zone.web[0].zone_id
+  name    = "*.${var.web_domain}"
+  type    = "A"
+  alias {
+    name                   = aws_apigatewayv2_domain_name.communities[0].domain_name_configuration[0].target_domain_name
+    zone_id                = aws_apigatewayv2_domain_name.communities[0].domain_name_configuration[0].hosted_zone_id
+    evaluate_target_health = false
+  }
 }
 
 resource "aws_apigatewayv2_domain_name" "custom" {
   count       = var.custom_domain == "" ? 0 : 1
   domain_name = var.custom_domain
   domain_name_configuration {
-    certificate_arn = local.route53 ? data.aws_acm_certificate.web[0].arn : var.custom_domain_certificate_arn
+    certificate_arn = local.custom_route53 ? var.web_certificate_arn : var.custom_domain_certificate_arn
     endpoint_type   = "REGIONAL"
     security_policy = "TLS_1_2"
+  }
+  lifecycle {
+    precondition {
+      condition     = !local.custom_route53 || var.web_domain == "" || local.custom_parent == var.web_domain
+      error_message = "custom_domain must be a name under web_domain, or leave custom_domain unset."
+    }
+    precondition {
+      condition     = !local.custom_route53 || var.web_certificate_arn != ""
+      error_message = "No certificate for custom_domain's zone: the Deploy workflow finds it once it's ISSUED."
+    }
   }
 }
 
@@ -236,7 +279,7 @@ resource "aws_apigatewayv2_api_mapping" "custom" {
 }
 
 resource "aws_route53_record" "custom" {
-  count   = local.route53 ? 1 : 0
+  count   = local.custom_route53 ? 1 : 0
   zone_id = data.aws_route53_zone.web[0].zone_id
   name    = var.custom_domain
   type    = "A"

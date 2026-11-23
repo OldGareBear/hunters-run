@@ -129,6 +129,10 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "production"] = "development"
     hoa_name: str = "HOA Portal"
     base_url: str = "http://localhost:8000"
+    # The domain each community's address is a name under, e.g. "zencommons.com" for
+    # huntersrun.zencommons.com (DEPLOY.md, step 9). An address under it that is no
+    # community's BASE_URL gets "not found" rather than the first community.
+    web_domain: str = ""
     secret_key: str = Field(default=DEV_SECRET, repr=False)
     database_url: str = Field(default="sqlite:///./dev.db", repr=False)
     # Open a fresh database connection per request instead of keeping a pool. Use it

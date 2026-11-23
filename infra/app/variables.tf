@@ -70,6 +70,25 @@ variable "hoa_timezone" {
   default = "America/New_York"
 }
 
+variable "web_domain" {
+  description = <<-EOT
+    Optional, e.g. zencommons.com: infra/bootstrap's web_domain (DEPLOY.md, step 9). Every
+    name under it reaches the portal, and each community's BASE_URL picks its own.
+  EOT
+  type        = string
+  default     = ""
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.web_domain)) || var.web_domain == ""
+    error_message = "web_domain is a domain in lower case, e.g. zencommons.com."
+  }
+}
+
+variable "web_certificate_arn" {
+  description = "Set by the Deploy workflow: the ISSUED certificate infra/bootstrap made for the domain."
+  type        = string
+  default     = ""
+}
+
 variable "custom_domain" {
   description = <<-EOT
     Optional, e.g. huntersrun.zencommons.com (DEPLOY.md, step 9). The name after the first

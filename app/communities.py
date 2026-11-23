@@ -6,7 +6,8 @@ passwords, sealed in communities.secrets (COMMUNITY_SECRETS). Any community but 
 never inherits who it is, its address, its contacts or its mail credentials
 (NOT_INHERITED): an unset one is off, never the first community's. Its name, if set, is
 its HOA_NAME, and its BASE_URL is its web address: a request whose host matches it is for
-that community. Any other host is for the first community, so the deployment's own
+that community. A host under the deployment's WEB_DOMAIN that matches no community is
+found nowhere (None). Any other host is for the first community, so the deployment's own
 address keeps working.
 
 Both are read from the database at most once a minute per process; changes made here
@@ -112,16 +113,24 @@ def _host(url: str) -> str:
     return (urlparse(url).hostname or "").lower()
 
 
-def community_for_host(host: str) -> int:
+def _under_web_domain(host: str) -> bool:
+    domain = base_settings().web_domain.strip().strip(".").lower()
+    return bool(domain) and (host == domain or host.endswith("." + domain))
+
+
+def community_for_host(host: str) -> int | None:
+    """The community this host is its address of. None: under WEB_DOMAIN but no one's."""
     host = host.split(":")[0].strip().lower()
     if host:
         for cid in sorted(_rows()):
-            if cid != DEFAULT_COMMUNITY_ID and _host(settings_for(cid).base_url) == host:
+            if _host(settings_for(cid).base_url) == host:
                 return cid
+        if _under_web_domain(host):
+            return None
     return DEFAULT_COMMUNITY_ID
 
 
-def community_for_scope(scope) -> int:
+def community_for_scope(scope) -> int | None:
     for name, value in scope.get("headers") or ():
         if name == b"host":
             return community_for_host(value.decode("latin-1"))
@@ -153,10 +162,14 @@ def check(db, community, overrides: dict[str, Any]) -> Settings:
             raise ValueError("BASE_URL is required: the community's own web address")
         if host == _host(base_settings().base_url):
             raise ValueError("BASE_URL must differ from the deployment's own address")
+    domain = base_settings().web_domain.strip().strip(".").lower()
+    if overrides.get("base_url") and _under_web_domain(host):
+        # The certificate covers one name under the domain, and only https is served.
+        name = host[: -len(domain) - 1] if host != domain else ""
+        if not name or "." in name or not settings.base_url.lower().startswith("https://"):
+            raise ValueError(f"BASE_URL must look like https://NAME.{domain}, one name deep")
     for other in db.scalars(select(Community).where(Community.id != community.id)):
-        theirs = with_overrides(
-            base_settings(), _overrides(_Row(other.id, "", other.name, other.settings))
-        )
-        if other.id != DEFAULT_COMMUNITY_ID and _host(theirs.base_url) == host:
+        theirs = _settings(_Row(other.id, other.slug, other.name, dict(other.settings or {})))
+        if _host(theirs.base_url) == host:
             raise ValueError(f"community {other.slug!r} already uses {host}")
     return settings

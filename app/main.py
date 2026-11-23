@@ -53,11 +53,37 @@ class CommunityMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
-        with for_community(community_for(scope)):
+        cid = community_for(scope)
+        if cid is None:
+            return await _no_community(scope, send)
+        with for_community(cid):
             await self.app(scope, receive, send)
 
 
-def community_for(scope) -> int:
+async def _no_community(scope, send) -> None:
+    """An address under the web domain that no community uses."""
+    if scope["type"] != "http":
+        await send({"type": "websocket.close", "code": 1008})
+        return
+    body = (
+        b"<!doctype html><title>Not found</title>"
+        b"<p>No community uses this address. Check the link you were sent.</p>"
+    )
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 404,
+            "headers": [
+                (b"content-type", b"text/html; charset=utf-8"),
+                (b"content-length", str(len(body)).encode()),
+                (b"cache-control", b"no-store"),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+def community_for(scope) -> int | None:
     """The community a request is for, by its web address (app/communities.py)."""
     return community_for_scope(scope)
 
