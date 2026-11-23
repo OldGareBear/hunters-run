@@ -216,7 +216,7 @@ Outside CloudShell the script needs the AWS CLI signed in to the same account an
 
 ### 9. Optional: your own web address
 
-To serve the portal at, say, `portal.your-domain.com`, with a domain bought from any registrar. Route 53 then answers for the domain's DNS (about $0.50 a month); the certificate is free and covers every name under the domain, so other communities can get their own later. Each step below works in a fresh CloudShell session (us-east-1). Do steps 1 and 2 on the same day: the certificate waits at most 72 hours for step 2.
+To serve each HOA at its own name under a domain you own, say `oakhill.your-domain.com`, with a domain bought from any registrar. Route 53 then answers for the domain's DNS (about $0.50 a month); the certificate is free and covers every name one level under the domain, so a new HOA needs only its own setting, never a new record or certificate. Each step below works in a fresh CloudShell session (us-east-1). Do steps 1 and 2 on the same day: the certificate waits at most 72 hours for step 2.
 
 1. Make the domain's zone and certificate, with your domain in place of `your-domain.com`:
    ```
@@ -236,11 +236,24 @@ To serve the portal at, say, `portal.your-domain.com`, with a domain bought from
    ```
    aws acm delete-certificate --region us-east-1 --certificate-arn "$(aws acm list-certificates --region us-east-1 --output text --query "CertificateSummaryList[?DomainName=='your-domain.com'].CertificateArn")"
    ```
-4. Once it's `ISSUED`, set the address and deploy. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, add `CUSTOM_DOMAIN` with the value `portal.your-domain.com`, then run the **Deploy** workflow from the Actions tab. (With the GitHub CLI: `gh variable set CUSTOM_DOMAIN --repo OWNER/REPO --body portal.your-domain.com`.) The deploy adds the DNS record, and from then on invitations, password resets and every other email link use the new address. The old `execute-api` address keeps working, but people signed in there sign in again at the new one. If the deploy warns that the new address doesn't answer yet, give DNS a few minutes and open it.
+4. Once it's `ISSUED`, point the domain at the portal. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, add `WEB_DOMAIN` with the value `your-domain.com`, then run the **Deploy** workflow from the Actions tab. (With the GitHub CLI: `gh variable set WEB_DOMAIN --repo OWNER/REPO --body your-domain.com`.) The deploy adds one wildcard record, `*.your-domain.com`. Every name under the domain then reaches the portal, and each answers "not found" until an HOA uses it (step 5). If the deploy says there's no ISSUED certificate, step 3 says why.
+5. Give an HOA its name, with yours in place of `oakhill`. For the first HOA, the one the portal was set up with, its short name is `default`:
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/portal.sh set-community default BASE_URL=https://oakhill.your-domain.com
+   ```
+   Within a minute the portal answers there, and from then on that HOA's invitations, password resets and every other email link use it. People signed in at the old address sign in again at the new one. The name is one word of letters, digits and hyphens: `oak-hill.your-domain.com` works, `portal.oakhill.your-domain.com` doesn't. `./scripts/portal.sh communities` lists every HOA with its address. A second HOA gets its name when it's added, and then its first administrator:
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/portal.sh add-community pine-ridge "Pine Ridge HOA" BASE_URL=https://pineridge.your-domain.com
+   ```
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/portal.sh --community pine-ridge create-admin you@example.com
+   ```
+
+If you set `CUSTOM_DOMAIN` before `WEB_DOMAIN` existed, move over in this order so the address never stops answering: run step 5 for `default` with the same address, add `WEB_DOMAIN`, delete the `CUSTOM_DOMAIN` variable, then run the **Deploy** workflow once.
 
 Email still goes out from Gmail, so nothing about email changes. To send from the domain itself later (step 6), its DKIM, SPF and DMARC records go in the Route 53 zone instead of at the registrar.
 
-If the domain's DNS has to stay at another host, skip the steps above. Request a certificate for the name in AWS Certificate Manager (us-east-1) and add the CNAME it shows at that host; once it's issued, set `CUSTOM_DOMAIN` and `CUSTOM_DOMAIN_CERTIFICATE_ARN` (the certificate's ARN), run the Deploy workflow, then add a CNAME from the name to the `custom_domain_target` output.
+If the domain's DNS has to stay at another host, skip the steps above; this serves one address only. Request a certificate for the name in AWS Certificate Manager (us-east-1) and add the CNAME it shows at that host; once it's issued, set `CUSTOM_DOMAIN` and `CUSTOM_DOMAIN_CERTIFICATE_ARN` (the certificate's ARN), run the Deploy workflow, then add a CNAME from the name to the `custom_domain_target` output.
 
 ### 10. Optional: an address to cc, so the weekly review reads email chains
 

@@ -34,6 +34,7 @@ jobs:
       TF_VAR_email_domain: ${{ vars.EMAIL_DOMAIN }}
       TF_VAR_management_notify_emails: ${{ vars.MANAGEMENT_NOTIFY_EMAILS }}
       TF_VAR_inbox_address: ${{ vars.INBOX_ADDRESS }}
+      TF_VAR_web_domain: ${{ vars.WEB_DOMAIN }}
       TF_VAR_custom_domain: ${{ vars.CUSTOM_DOMAIN }}
       TF_VAR_custom_domain_certificate_arn: ${{ vars.CUSTOM_DOMAIN_CERTIFICATE_ARN }}
     steps:
@@ -71,6 +72,24 @@ jobs:
             | jq -r '(.VersionIdsToStages // {}) | to_entries[]
                      | select(.value | index("AWSCURRENT")) | .key')
           echo "TF_VAR_secret_version=$version" >> "$GITHUB_ENV"
+
+      - name: Find the web address's certificate
+        run: |
+          # The ISSUED certificate infra/bootstrap made for the domain (DEPLOY.md, step 9),
+          # for WEB_DOMAIN or for CUSTOM_DOMAIN's zone. Only its ARN, from the listing.
+          zone="$TF_VAR_web_domain"
+          if [ -z "$zone" ] && [ -n "$TF_VAR_custom_domain" ] && [ -z "$TF_VAR_custom_domain_certificate_arn" ]; then
+            zone="${TF_VAR_custom_domain#*.}"
+          fi
+          [ -n "$zone" ] || exit 0
+          [[ "$zone" =~ ^[a-z0-9.-]+$ ]] || { echo "::error::$zone isn't a domain in lower case."; exit 1; }
+          arn=$(aws acm list-certificates --certificate-statuses ISSUED \
+            --query "CertificateSummaryList[?DomainName=='$zone'].CertificateArn | [0]" --output text)
+          if [ -z "$arn" ] || [ "$arn" = "None" ]; then
+            echo "::error::No ISSUED certificate for $zone in $AWS_REGION yet. DEPLOY.md, step 9, says how to check it."
+            exit 1
+          fi
+          echo "TF_VAR_web_certificate_arn=$arn" >> "$GITHUB_ENV"
 
       - uses: hashicorp/setup-terraform@v3
         with:
