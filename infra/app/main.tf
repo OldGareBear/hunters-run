@@ -194,11 +194,35 @@ resource "aws_lambda_permission" "api" {
   source_arn    = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
 }
 
+# --- Optional: the portal's own web address (DEPLOY.md, step 9) ---------------------
+# With custom_domain alone, the domain's zone and certificate come from infra/bootstrap
+# (web_domain), and the portal's DNS record is added here. With a certificate ARN too,
+# DNS is elsewhere: add the CNAME from the custom_domain_target output by hand.
+locals {
+  custom_labels = split(".", var.custom_domain)
+  route53       = var.custom_domain != "" && var.custom_domain_certificate_arn == ""
+  web_domain    = join(".", slice(local.custom_labels, 1, length(local.custom_labels)))
+}
+
+data "aws_route53_zone" "web" {
+  count        = local.route53 ? 1 : 0
+  name         = local.web_domain
+  private_zone = false
+}
+
+# Issued once the domain's nameservers point at Route 53 (DEPLOY.md, step 9).
+data "aws_acm_certificate" "web" {
+  count       = local.route53 ? 1 : 0
+  domain      = local.web_domain
+  statuses    = ["ISSUED"]
+  most_recent = true
+}
+
 resource "aws_apigatewayv2_domain_name" "custom" {
   count       = var.custom_domain == "" ? 0 : 1
   domain_name = var.custom_domain
   domain_name_configuration {
-    certificate_arn = var.custom_domain_certificate_arn
+    certificate_arn = local.route53 ? data.aws_acm_certificate.web[0].arn : var.custom_domain_certificate_arn
     endpoint_type   = "REGIONAL"
     security_policy = "TLS_1_2"
   }
@@ -209,6 +233,18 @@ resource "aws_apigatewayv2_api_mapping" "custom" {
   api_id      = aws_apigatewayv2_api.http.id
   domain_name = aws_apigatewayv2_domain_name.custom[0].id
   stage       = aws_apigatewayv2_stage.default.id
+}
+
+resource "aws_route53_record" "custom" {
+  count   = local.route53 ? 1 : 0
+  zone_id = data.aws_route53_zone.web[0].zone_id
+  name    = var.custom_domain
+  type    = "A"
+  alias {
+    name                   = aws_apigatewayv2_domain_name.custom[0].domain_name_configuration[0].target_domain_name
+    zone_id                = aws_apigatewayv2_domain_name.custom[0].domain_name_configuration[0].hosted_zone_id
+    evaluate_target_health = false
+  }
 }
 
 # --- Schedule: Dropbox sync, email retries, tidy-up ---------------------------------

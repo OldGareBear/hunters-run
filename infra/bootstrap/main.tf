@@ -312,11 +312,76 @@ resource "aws_iam_role_policy" "deploy" {
       {
         Sid      = "CustomDomainCertificate"
         Effect   = "Allow"
-        Action   = ["acm:DescribeCertificate", "acm:ListCertificates"]
+        Action   = ["acm:DescribeCertificate", "acm:ListCertificates", "acm:ListTagsForCertificate"]
         Resource = "*"
       },
     ]
   })
+}
+
+# --- Optional: the portal's own domain (DEPLOY.md, step 9) ----------------------------
+# A hosted zone for a domain bought elsewhere, and one free certificate for the domain
+# and every name under it (huntersrun.zencommons.com, and later other communities).
+# The certificate is checked through a DNS record in the zone, so it's issued only once
+# the registrar's nameservers point here; until then it waits (for up to 72 hours).
+# Deploys add the portal's own record (infra/app, custom_domain).
+resource "aws_route53_zone" "web" {
+  count = var.web_domain == "" ? 0 : 1
+  name  = var.web_domain
+}
+
+resource "aws_acm_certificate" "web" {
+  count                     = var.web_domain == "" ? 0 : 1
+  domain_name               = var.web_domain
+  subject_alternative_names = ["*.${var.web_domain}"]
+  validation_method         = "DNS"
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# Lets deploys add the portal's own record (infra/app), in this one zone and no other.
+resource "aws_iam_role_policy" "deploy_web_domain" {
+  count = var.web_domain == "" ? 0 : 1
+  name  = "deploy-web-domain"
+  role  = aws_iam_role.deploy.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "Records"
+        Effect = "Allow"
+        Action = [
+          "route53:GetHostedZone", "route53:ListResourceRecordSets",
+          "route53:ChangeResourceRecordSets", "route53:ListTagsForResource",
+        ]
+        Resource = aws_route53_zone.web[0].arn
+      },
+      {
+        Sid      = "Lookup"
+        Effect   = "Allow"
+        Action   = ["route53:ListHostedZones", "route53:ListHostedZonesByName", "route53:GetChange"]
+        Resource = "*"
+      },
+    ]
+  })
+}
+
+# The domain and its wildcard are checked with the same record.
+locals {
+  web_check = var.web_domain == "" ? null : one([
+    for o in aws_acm_certificate.web[0].domain_validation_options : o if o.domain_name == var.web_domain
+  ])
+}
+
+resource "aws_route53_record" "web_validation" {
+  count           = var.web_domain == "" ? 0 : 1
+  zone_id         = aws_route53_zone.web[0].zone_id
+  name            = local.web_check.resource_record_name
+  type            = local.web_check.resource_record_type
+  records         = [local.web_check.resource_record_value]
+  ttl             = 300
+  allow_overwrite = true
 }
 
 # --- Optional: Grafana Cloud reads the logs in place (DEPLOY.md, step 11) ----------

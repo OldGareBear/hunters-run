@@ -71,13 +71,20 @@ variable "hoa_timezone" {
 }
 
 variable "custom_domain" {
-  description = "Optional, e.g. portal.your-domain.org. Needs custom_domain_certificate_arn."
+  description = <<-EOT
+    Optional, e.g. huntersrun.zencommons.com (DEPLOY.md, step 9). The name after the first
+    dot is infra/bootstrap's web_domain, unless custom_domain_certificate_arn is set too.
+  EOT
   type        = string
   default     = ""
+  validation {
+    condition     = var.custom_domain == "" || length(split(".", var.custom_domain)) >= 3
+    error_message = "custom_domain is a name under your domain, e.g. huntersrun.zencommons.com."
+  }
 }
 
 variable "custom_domain_certificate_arn" {
-  description = "An ISSUED ACM certificate for custom_domain, in this region."
+  description = "Only when the domain's DNS isn't in Route 53: an ISSUED ACM certificate for custom_domain, in this region."
   type        = string
   default     = ""
 }
