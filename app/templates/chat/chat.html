@@ -39,7 +39,7 @@
         {% for m in conv.messages %}
         <li class="msg {{ m.role }}" {% if loop.last %}id="latest"{% endif %}>
           {% if m.role == "assistant" %}<div class="who">Hunter</div>{% endif %}
-          <div class="body">{{ m.content | nl2p }}</div>
+          <div class="body">{% if m.role == "assistant" %}{{ m.content | answer }}{% else %}{{ m.content | nl2p }}{% endif %}</div>
           {% if m.citations %}
           <ol class="sources">
             {% for c in m.citations %}

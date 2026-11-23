@@ -13,6 +13,7 @@ from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, URLSafeSerializer
 from markupsafe import Markup, escape
 
+from app import answer_format
 from app.config import get_settings
 from app.db import session_factory
 from app.permissions import ALL_ROLES, SHAREABLE_ROLES, Perm, Role, has_perm
@@ -91,6 +92,7 @@ templates.env.globals.update(
     settings=get_settings,
 )
 templates.env.filters["nl2p"] = nl2p
+templates.env.filters["answer"] = answer_format.render
 
 
 def _reservation_helpers() -> None:
