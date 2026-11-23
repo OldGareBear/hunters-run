@@ -3,7 +3,8 @@
 {% block content %}
 <div class="head-row">
   <h1>Documents</h1>
-  {% if has_perm(user, Perm.DOCS_UPLOAD) %}<a class="button primary" href="/documents/upload">{% if store_mode %}Add documents{% else %}Upload{% endif %}</a>{% endif %}
+  {% if can_add %}<span>{% if has_perm(user, Perm.DOCS_MANAGE) %}<a class="button" href="/documents/upload">Dropbox status</a> {% endif %}<a class="button primary" href="/documents/add{% if here %}?folder={{ here | join('/') | urlencode }}{% endif %}">Add documents</a></span>
+  {% elif has_perm(user, Perm.DOCS_UPLOAD) %}<a class="button primary" href="/documents/upload">{% if store_mode %}Add documents{% else %}Upload{% endif %}</a>{% endif %}
 </div>
 {% if has_perm(user, Perm.DOCS_MANAGE) %}{% for name, error in sync_errors %}
 <p class="flash error">The last check of {{ name }} had a problem: {{ error }} <a href="/documents/upload">Details</a></p>

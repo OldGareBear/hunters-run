@@ -174,6 +174,10 @@ class Settings(BaseSettings):
             "Management": ["management"],
         }
     )
+    # Let the Documents page add files to the Dropbox folder (Add documents). The Dropbox
+    # app then needs the files.content.write scope and a new refresh token: DEPLOY.md,
+    # step 13, which turns this on. The portal still never replaces, moves or deletes a file.
+    dropbox_can_add: bool = False
     dropbox_sync_minutes: int = 10
     dropbox_max_file_mb: int = 50
     # Send larger downloads straight from Dropbox (a link that works for 4 hours)

@@ -41,6 +41,8 @@ class FakeDropbox:
         self.missing_root = False
         self.unreadable: set[str] = set()  # ids whose download fails
         self.move_on_download: dict[str, str] = {}  # id -> where it is by the time it's read
+        self.can_write = False  # the app's token has files.content.write
+        self.uploads = 0
 
     # test helpers -------------------------------------------------------------
     def add(self, path: str, data: bytes) -> str:
@@ -127,7 +129,29 @@ class FakeDropbox:
                 return httpx.Response(409, json={"error_summary": "path/not_found/"})
             link = f"https://dl.dropboxusercontent.com/{fid}"
             return httpx.Response(200, json={"metadata": self._meta(fid), "link": link})
-        raise AssertionError(f"the portal must not call {url}")  # never writes to Dropbox
+        if url.endswith("/files/upload"):
+            arg = json.loads(request.headers["dropbox-api-arg"])
+            assert arg["mode"] == "add" and arg["autorename"] is True  # never replaces a file
+            if not self.can_write:
+                return httpx.Response(
+                    401,
+                    json={
+                        "error_summary": "missing_scope/",
+                        "error": {".tag": "missing_scope", "required_scope": "files.content.write"},
+                    },
+                )
+            path, n = arg["path"], 0
+            taken = {f["path"].lower() for f in self.files.values()}
+            while path.lower() in taken:
+                n += 1
+                stem, dot, ext = arg["path"].rpartition(".")
+                path = f"{stem} ({n}).{ext}"
+            self.uploads += 1
+            meta = self._meta(self.add(path, request.content))
+            meta.pop(".tag")
+            return httpx.Response(200, json=meta)
+        # Nothing else: the portal never moves, replaces or deletes anything in Dropbox.
+        raise AssertionError(f"the portal must not call {url}")
 
 
 @pytest.fixture
@@ -621,3 +645,97 @@ def test_the_client_uses_the_namespace_setting(monkeypatch):
         assert '"namespace_id": "777"' in dbx.get_dropbox()._path_root
     finally:
         dbx.get_dropbox.cache_clear()
+
+
+# --- adding documents from the portal ------------------------------------------------
+
+
+@pytest.fixture
+def adding(dropbox, monkeypatch, db):
+    monkeypatch.setattr(get_settings(), "dropbox_can_add", True)
+    dropbox.can_write = True
+    dropbox.add("/HOA Portal/Board/Minutes/2025/Minutes 2025-03-01.md", BOARD_TEXT)
+    dropbox.add("/HOA Portal/Board/Minutes/2026/Minutes 2026-01-10.md", BOARD_TEXT)
+    dropbox.add("/HOA Portal/Everyone/Rules.md", POOL_TEXT)
+    store_sync.sync(db)
+    return dropbox
+
+
+def _add(client, folder, *files):
+    return client.post_form(
+        "/documents/add",
+        {"folder": folder},
+        files=[("files", (name, data, "text/markdown")) for name, data in files],
+    )
+
+
+def test_board_adds_minutes_into_the_year_folder(adding, client_for, db):
+    board = client_for(Role.BOARD)
+    assert 'href="/documents/add?folder=Board/Minutes"' in board.get(
+        "/documents?folder=Board/Minutes"
+    ).text.replace("%2F", "/")
+    form = board.get("/documents/add?folder=Board/Minutes").text
+    assert "Board / Minutes (Board member), by year" in form and "Everyone (" in form
+
+    resp = _add(board, "Board/Minutes", ("Minutes 2026-11-12.md", b"# November\n\nApproved."))
+    assert resp.status_code == 303
+    assert "Board / Minutes / 2026" in board.get(resp.headers["location"]).text
+    doc = _docs(db)["/HOA Portal/Board/Minutes/2026/Minutes 2026-11-12.md"]  # read right away
+    assert doc.role_names == ["board"] and doc.status == "ready"
+    log = db.scalars(select(AuditLog).where(AuditLog.action == "document.added_to_dropbox")).one()
+    assert log.actor_id == board.user.id
+
+    # A taken name gets a numbered one; nothing is replaced.
+    _add(board, "Board/Minutes", ("Minutes 2026-11-12.md", b"# Again"))
+    assert "/HOA Portal/Board/Minutes/2026/Minutes 2026-11-12 (1).md" in _docs(db)
+    assert len(_docs(db)) == 5
+
+
+def test_a_new_year_gets_its_folder(adding, client_for, db):
+    board = client_for(Role.BOARD)
+    _add(board, "Board/Minutes", ("Minutes 2027-01-09.md", b"# January"))
+    assert "/HOA Portal/Board/Minutes/2027/Minutes 2027-01-09.md" in _docs(db)
+
+
+def test_only_folders_the_person_can_see(adding, client_for, db):
+    manager = client_for(Role.MANAGEMENT)
+    form = manager.get("/documents/add").text
+    assert "Board / Minutes" not in form and "Everyone" in form
+    resp = _add(manager, "Board/Minutes", ("Minutes 2026-11-12.md", b"x"))
+    assert resp.status_code == 400 and adding.uploads == 0
+    assert client_for(Role.HOMEOWNER).get("/documents/add").status_code == 403
+
+
+def test_files_the_portal_cant_read_are_refused(adding, client_for):
+    board = client_for(Role.BOARD)
+    resp = _add(board, "Everyone", ("budget.xlsx", b"x"))
+    assert resp.status_code == 400 and "can only read" in resp.text and adding.uploads == 0
+
+
+def test_adding_is_off_until_turned_on(dropbox, client_for, db):
+    dropbox.add("/HOA Portal/Everyone/Rules.md", POOL_TEXT)
+    store_sync.sync(db)
+    board = client_for(Role.BOARD)
+    assert "/documents/add" not in board.get("/documents").text
+    assert board.get("/documents/add").status_code == 404
+
+
+def test_a_read_only_dropbox_token_says_what_to_do(adding, client_for):
+    adding.can_write = False
+    resp = _add(client_for(Role.BOARD), "Everyone", ("Notice.md", b"x"))
+    assert resp.status_code == 400 and "step 13" in resp.text
+
+
+def test_names_and_years():
+    from datetime import date
+
+    from app.services import doc_adding
+
+    assert doc_adding.clean_name("../../Board/notes.pdf") == "notes.pdf"
+    assert doc_adding.clean_name("C:\\Users\\x\\Minutes.docx") == "Minutes.docx"
+    with pytest.raises(doc_adding.AddError):
+        doc_adding.clean_name(".hidden.md")
+    today = date(2026, 11, 23)
+    assert doc_adding.year_for("Minutes 2025-12-01.pdf", today) == "2025"
+    assert doc_adding.year_for("Minutes Nov 12.pdf", today) == "2026"
+    assert doc_adding.year_for("Budget 120250.pdf", today) == "2026"  # not a year on its own
