@@ -21,20 +21,35 @@
 {% endif %}{% endfor %}
 {% endif %}
 {% if waiting and has_perm(user, Perm.DOCS_MANAGE) %}<p class="muted small">{{ waiting }} document{{ "s" if waiting != 1 }} not sorted yet. New documents are sorted within the hour.</p>{% endif %}
+{% if not chosen and here %}
+<nav class="crumbs" aria-label="Folder">
+  <a href="/documents">All folders</a>{% for name, path in crumbs %} <span class="muted">/</span> {% if loop.last %}<strong>{{ name }}</strong>{% else %}<a href="/documents?folder={{ path | urlencode }}">{{ name }}</a>{% endif %}{% endfor %}
+</nav>
+{% endif %}
+{% if folders %}
+<ul class="folders">
+  {% for f in folders %}<li><a href="/documents?folder={{ f.path | urlencode }}"><span class="folder-icon" aria-hidden="true"></span>{{ f.name }}</a> <span class="muted small">{{ f.count }} document{{ "s" if f.count != 1 }}</span></li>{% endfor %}
+</ul>
+{% endif %}
+{% if years or not folders %}
 <table class="table">
   <thead><tr><th>Title</th><th>Kind</th><th>Date</th><th>Who can see it</th><th>Status</th></tr></thead>
+  {% for year, docs in years %}
   <tbody>
-  {% for d in documents %}
+  {% if years | length > 1 %}<tr class="year-row"><th colspan="5" scope="rowgroup">{{ year }}</th></tr>{% endif %}
+  {% for d in docs %}
   <tr>
-    <td><a href="/documents/{{ d.id }}">{{ d.title }}</a><div class="muted small">{{ d.filename }}</div></td>
+    <td><a href="/documents/{{ d.id }}">{{ d.title }}</a><div class="muted small">{% if chosen and where[d.id] %}In {{ where[d.id] }}{% else %}{{ d.filename }}{% endif %}</div></td>
     <td>{% for c in d.categories %}<a class="pill{% if not c.primary %} muted{% endif %}" href="/documents?category={{ c.category_key }}">{{ category_label(c.category_key) }}</a> {% endfor %}</td>
     <td class="nowrap">{% if d.doc_date %}{{ d.doc_date.strftime("%b %-d, %Y") }}{% else %}<span class="muted">Added {{ d.created_at.strftime("%b %-d, %Y") }}</span>{% endif %}</td>
     <td>{% for r in d.role_names %}<span class="pill">{{ role_label(r) }}</span> {% endfor %}</td>
     <td>{% if d.status == "ready" %}Indexed{% elif d.status == "failed" %}<span class="bad">Not indexed</span>{% else %}Processing{% endif %}</td>
   </tr>
-  {% else %}
-  <tr><td colspan="5" class="muted">{% if chosen %}No documents of this kind.{% else %}No documents yet.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
+  {% else %}
+  <tbody><tr><td colspan="5" class="muted">{% if chosen %}No documents of this kind.{% else %}No documents yet.{% endif %}</td></tr></tbody>
+  {% endfor %}
 </table>
+{% endif %}
 {% endblock %}

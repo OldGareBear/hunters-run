@@ -31,7 +31,7 @@ from app.permissions import (
     has_perm,
 )
 from app.security.auth import require_perm, require_user
-from app.services import doc_tagging, store_sync
+from app.services import doc_folders, doc_tagging, store_sync
 from app.services import documents as doc_service
 from app.stores import DocumentStore, StoreError, store_for, stores
 from app.web import redirect, render
@@ -154,26 +154,40 @@ def _taxonomy_menu(found) -> list[dict]:
 def list_documents(
     request: Request,
     category: str = "",
+    folder: str = "",
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
     documents = doc_service.list_visible(db, user)
     menu = _taxonomy_menu(doc_tagging.counts(documents))
     waiting = sum(1 for d in documents if not d.categories)
+    found_stores = stores(db)
+    where = doc_folders.paths(documents, found_stores)
     chosen = taxonomy.BY_KEY.get(category)
+    here = doc_folders.parse(folder)
     if chosen:
-        documents = doc_tagging.in_category(documents, chosen.key)
+        # A kind is looked at across every folder, newest year first.
+        folders, shown, here = [], doc_tagging.in_category(documents, chosen.key), ()
+    elif doc_folders.exists(where, here):
+        folders, shown = doc_folders.browse(documents, where, here)
+    else:  # a folder they can't see, or one that's gone
+        return redirect("/documents")
     return render(
         request,
         "documents/list.html",
         documents=documents,
+        years=doc_folders.by_year(shown),
+        folders=folders,
+        here=here,
+        crumbs=doc_folders.crumbs(here),
+        where={d.id: "/".join(where[d.id]) for d in shown},
         menu=menu,
         chosen=chosen,
         waiting=waiting,
         store_mode=_store_mode(db),
         sync_errors=[
             (st.name, state.last_error)
-            for st in stores(db)
+            for st in found_stores
             if (state := store_sync.last_state(db, st.key)) and state.last_error
         ],
     )
