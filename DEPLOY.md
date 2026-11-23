@@ -216,15 +216,31 @@ Outside CloudShell the script needs the AWS CLI signed in to the same account an
 
 ### 9. Optional: your own web address
 
-To serve the portal at, say, `portal.yourhoa.org`:
+To serve the portal at, say, `portal.your-domain.com`, with a domain bought from any registrar. Route 53 then answers for the domain's DNS (about $0.50 a month); the certificate is free and covers every name under the domain, so other communities can get their own later. Each step below works in a fresh CloudShell session (us-east-1). Do steps 1 and 2 on the same day: the certificate waits at most 72 hours for step 2.
 
-1. In AWS Certificate Manager (same region), request a certificate for that name and add the CNAME it shows to your DNS.
-2. Once it's issued, set two more variables:
+1. Make the domain's zone and certificate, with your domain in place of `your-domain.com`:
    ```
-   gh variable set CUSTOM_DOMAIN --body portal.yourhoa.org
-   gh variable set CUSTOM_DOMAIN_CERTIFICATE_ARN --body arn:aws:acm:us-east-1:…
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply web_domain=your-domain.com
    ```
-3. Re-run the Deploy workflow, then add a CNAME from `portal.yourhoa.org` to the `custom_domain_target` value in its output. Email links switch to the new address automatically.
+   The plan should say **4 to add, 1 to change, 0 to destroy**: the zone, the certificate, the record that proves the domain is yours, and the deploy role's permission for that zone; the change lets the deploy role read the certificate's tags. The script warns about that one change; it's expected, so type **yes**.
+2. Print the zone's nameservers:
+   ```
+   cd ~/hunters-run && ./scripts/bootstrap.sh output web_nameservers
+   ```
+   At the registrar, replace the domain's nameservers with these four (some registrars add their own by default; remove those) and save. The registrar's own DNS records stop being used.
+3. Check the certificate:
+   ```
+   aws acm list-certificates --region us-east-1 --output text --query "CertificateSummaryList[?DomainName=='your-domain.com'].Status"
+   ```
+   It says `PENDING_VALIDATION` until the registrar's change reaches DNS (usually within an hour), then `ISSUED`. If it says `FAILED` because more than 72 hours passed, delete it and run step 1's command again:
+   ```
+   aws acm delete-certificate --region us-east-1 --certificate-arn "$(aws acm list-certificates --region us-east-1 --output text --query "CertificateSummaryList[?DomainName=='your-domain.com'].CertificateArn")"
+   ```
+4. Once it's `ISSUED`, set the address and deploy. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, add `CUSTOM_DOMAIN` with the value `portal.your-domain.com`, then run the **Deploy** workflow from the Actions tab. (With the GitHub CLI: `gh variable set CUSTOM_DOMAIN --repo OWNER/REPO --body portal.your-domain.com`.) The deploy adds the DNS record, and from then on invitations, password resets and every other email link use the new address. The old `execute-api` address keeps working, but people signed in there sign in again at the new one. If the deploy warns that the new address doesn't answer yet, give DNS a few minutes and open it.
+
+Email still goes out from Gmail, so nothing about email changes. To send from the domain itself later (step 6), its DKIM, SPF and DMARC records go in the Route 53 zone instead of at the registrar.
+
+If the domain's DNS has to stay at another host, skip the steps above. Request a certificate for the name in AWS Certificate Manager (us-east-1) and add the CNAME it shows at that host; once it's issued, set `CUSTOM_DOMAIN` and `CUSTOM_DOMAIN_CERTIFICATE_ARN` (the certificate's ARN), run the Deploy workflow, then add a CNAME from the name to the `custom_domain_target` output.
 
 ### 10. Optional: an address to cc, so the weekly review reads email chains
 

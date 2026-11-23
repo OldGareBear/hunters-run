@@ -122,9 +122,13 @@ jobs:
       - name: Check the site answers
         working-directory: infra/app
         run: |
+          api=$(terraform output -raw api_endpoint)
           url=$(terraform output -raw url)
-          for i in 1 2 3 4 5; do curl -fsS "$url/healthz" && exit 0; sleep 5; done
-          exit 1
+          ok() { for i in $(seq "$2"); do curl -fsS "$1/healthz" && return 0; sleep 10; done; return 1; }
+          ok "$api" 5
+          [ "$url" = "$api" ] && exit 0
+          # A new web address (DEPLOY.md, step 9) can take a few minutes to reach DNS.
+          ok "$url" 18 || echo "::warning::The portal answers at $api but not yet at $url. Check again in a few minutes; DEPLOY.md, step 9, says what to look at."
 
       - name: Summary
         working-directory: infra/app

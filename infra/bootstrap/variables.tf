@@ -61,3 +61,19 @@ variable "grafana_external_id" {
   type        = string
   default     = ""
 }
+
+variable "web_domain" {
+  description = <<-EOT
+    Optional: a domain you bought for the portal, e.g. zencommons.com (DEPLOY.md, step 9).
+    Makes a Route 53 hosted zone for it (about $0.50 a month) and a free certificate for
+    the domain and every name under it, and lets deploys add the portal's DNS record.
+    Point the domain's nameservers at the zone's (output web_nameservers). Leave empty
+    to skip.
+  EOT
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.web_domain == "" || can(regex("^([a-z0-9-]+\\.)+[a-z]{2,}$", var.web_domain))
+    error_message = "web_domain is a bare domain in lower case, e.g. zencommons.com."
+  }
+}

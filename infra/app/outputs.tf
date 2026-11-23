@@ -12,6 +12,6 @@ output "tasks_function" {
 }
 
 output "custom_domain_target" {
-  description = "Point a CNAME for custom_domain here."
-  value       = var.custom_domain == "" ? "" : aws_apigatewayv2_domain_name.custom[0].domain_name_configuration[0].target_domain_name
+  description = "Only with custom_domain_certificate_arn: point a CNAME for custom_domain here."
+  value       = var.custom_domain == "" || local.route53 ? "" : aws_apigatewayv2_domain_name.custom[0].domain_name_configuration[0].target_domain_name
 }

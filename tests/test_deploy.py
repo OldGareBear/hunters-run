@@ -589,3 +589,34 @@ def test_migrating_leaves_the_functions_logging_alone(monkeypatch):
         assert root.level == level and not app_log.disabled
     finally:
         root.removeHandler(handler)
+
+
+def test_deploy_guide_script_steps_start_from_a_fresh_shell():
+    """Each command block in DEPLOY.md that runs one of the scripts first goes to the
+    clone itself, so it works in a new CloudShell session without an earlier step."""
+    import re
+    from pathlib import Path
+
+    guide = (Path(__file__).resolve().parent.parent / "DEPLOY.md").read_text()
+    blocks = [b for b in re.findall(r"```\n(.*?)```", guide, re.S) if "./scripts/" in b]
+    assert blocks
+    for block in blocks:
+        assert block.lstrip().startswith("cd ~/hunters-run"), block
+
+
+def test_a_web_address_on_route53_needs_no_certificate_arn():
+    """DEPLOY.md, step 9: with infra/bootstrap's web_domain, setting CUSTOM_DOMAIN alone
+    gives the portal its address: the app finds the zone and certificate and adds the
+    record, and the deploy checks the site without failing while DNS catches up."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    app = (root / "infra/app/main.tf").read_text()
+    assert 'data "aws_acm_certificate" "web"' in app
+    assert 'resource "aws_route53_record" "custom"' in app
+    boot = (root / "infra/bootstrap/main.tf").read_text()
+    assert 'resource "aws_route53_zone" "web"' in boot
+    assert 'resource "aws_acm_certificate" "web"' in boot
+    assert "web_nameservers" in (root / "infra/bootstrap/outputs.tf").read_text()
+    wf = (root / ".github/workflows/deploy.yml").read_text()
+    assert "api_endpoint" in wf and "::warning::The portal answers at" in wf

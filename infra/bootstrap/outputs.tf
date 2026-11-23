@@ -23,3 +23,8 @@ output "grafana_logs_role_arn" {
   description = "Paste into the CloudWatch data source's Assume Role ARN field (DEPLOY.md, step 11)."
   value       = local.grafana ? aws_iam_role.grafana_logs[0].arn : ""
 }
+
+output "web_nameservers" {
+  description = "Set these as the domain's nameservers at the registrar (DEPLOY.md, step 9)."
+  value       = var.web_domain == "" ? "" : join("\n", sort(aws_route53_zone.web[0].name_servers))
+}
