@@ -236,7 +236,11 @@ To serve each HOA at its own name under a domain you own, say `oakhill.your-doma
    ```
    aws acm delete-certificate --region us-east-1 --certificate-arn "$(aws acm list-certificates --region us-east-1 --output text --query "CertificateSummaryList[?DomainName=='your-domain.com'].CertificateArn")"
    ```
-4. Once it's `ISSUED`, point the domain at the portal. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, add `WEB_DOMAIN` with the value `your-domain.com`, then run the **Deploy** workflow from the Actions tab. (With the GitHub CLI: `gh variable set WEB_DOMAIN --repo OWNER/REPO --body your-domain.com`.) The deploy adds one wildcard record, `*.your-domain.com`. Every name under the domain then reaches the portal, and each answers "not found" until an HOA uses it (step 5). If the deploy says there's no ISSUED certificate, step 3 says why.
+4. Once it's `ISSUED`, point the domain at the portal. First let API Gateway serve custom addresses in this AWS account (once per account; the deploy role isn't allowed to). If it says the role name "has been taken", it's already done:
+   ```
+   aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.com
+   ```
+   Then, in GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, add `WEB_DOMAIN` with the value `your-domain.com`, then run the **Deploy** workflow from the Actions tab. (With the GitHub CLI: `gh variable set WEB_DOMAIN --repo OWNER/REPO --body your-domain.com`.) The deploy adds one wildcard record, `*.your-domain.com`. Every name under the domain then reaches the portal, and each answers "not found" until an HOA uses it (step 5). If the deploy says there's no ISSUED certificate, step 3 says why.
 5. Give an HOA its name, with yours in place of `oakhill`. For the first HOA, the one the portal was set up with, its short name is `default`:
    ```
    cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/portal.sh set-community default BASE_URL=https://oakhill.your-domain.com
