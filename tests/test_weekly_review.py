@@ -139,6 +139,15 @@ def test_minutes_are_recognised_by_title_or_folder():
 # --- the plain version (no assistant) -------------------------------------------------
 
 
+def test_a_duty_for_the_lawyer_goes_to_the_board(db, make_user):
+    make_user(Role.BOARD, "b1@example.com")
+    make_user(Role.MANAGEMENT, "m@example.com")
+    duty = _duty(db, "Review the collections letter", TODAY, owners=["lawyer"])
+    board, management = wr.audiences(db, MONDAY)
+    assert wr.usual_owners(duty, board) == [p.key for p in board.people]
+    assert wr.usual_owners(duty, management) == []
+
+
 def test_plain_version_sends_required_duties_to_their_usual_owners(db, make_user):
     b1 = make_user(Role.BOARD, "b1@example.com", name="Pat")
     make_user(Role.BOARD, "b2@example.com")

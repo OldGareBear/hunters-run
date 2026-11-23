@@ -74,6 +74,14 @@ def test_parse_fields_rejects(field, value, message):
         duties.parse_fields(**values)
 
 
+def test_outside_roles_can_own_a_duty():
+    owners = duties.parse_owners("Lawyer; insurance agent, CPA; Insurance_Agent")
+    assert owners == ["lawyer", "insurance_agent", "accountant"]
+    assert [duties.owner_label(o) for o in owners] == ["Lawyer", "Insurance agent", "Accountant"]
+    assert duties.owner_label("board") == "The board"
+    assert duties.owner_label("a@example.org", {"a@example.org": "Pat"}) == "Pat"
+
+
 def test_parse_csv_reports_every_bad_row_and_saves_nothing():
     data = (
         b"Title,Owners,First Due,Repeat\n"
@@ -209,6 +217,47 @@ def test_add_edit_and_delete(client_for, db):
     assert mgr.post_form(f"/duties/{duty_id}/delete").status_code == 303
     db.expire_all()
     assert db.get(Duty, duty_id) is None
+
+
+def test_assigned_to_offers_people_groups_and_outside_roles(client_for, db, make_user):
+    make_user(Role.BOARD, "pat@example.com", name="Pat Board")
+    make_user(Role.MANAGEMENT, "sam@example.com", name="Sam Manager")
+    make_user(Role.HOMEOWNER, "hal@example.com", name="Hal Homeowner")
+    make_user(Role.BOARD, "gone@example.com", name="Gone Member", active=False)
+    mgr = client_for(Role.MANAGEMENT, "manager@example.com")
+    page = mgr.get("/duties/new").text
+    assert "Assigned to" in page and "Usually done by" not in page
+    for value, label in [
+        ("board", "The board"),
+        ("management", "Management"),
+        ("pat@example.com", "Pat Board"),
+        ("sam@example.com", "Sam Manager"),
+        ("lawyer", "Lawyer"),
+        ("accountant", "Accountant"),
+        ("insurance_agent", "Insurance agent"),
+    ]:
+        assert f'<option value="{value}" >{label}</option>' in page
+    assert "Hal Homeowner" not in page and "Gone Member" not in page
+
+    form = {
+        "title": "Renew insurance",
+        "details": "",
+        "owners": "insurance_agent",
+        "first_due": "2027-05-01",
+        "repeat": "yearly",
+        "hard_deadline": "",
+    }
+    assert mgr.post_form("/duties", form).status_code == 303
+    duty = db.scalar(select(Duty))
+    assert duty.owners == ["insurance_agent"]
+    assert 'value="insurance_agent" selected' in mgr.get(f"/duties/{duty.id}").text
+    assert '<td class="small">Insurance agent' in mgr.get("/duties").text
+
+    # A duty with several owners from a spreadsheet keeps them until someone picks one.
+    duty.owners = ["board", "pat@example.com"]
+    db.commit()
+    edit = mgr.get(f"/duties/{duty.id}").text
+    assert '<option value="board; pat@example.com" selected>The board, Pat Board</option>' in edit
 
 
 def test_list_shows_whats_coming(client_for, db):

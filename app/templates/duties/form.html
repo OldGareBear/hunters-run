@@ -10,8 +10,17 @@
     <p class="muted small">{% if suggestion.source == "minutes" %}{{ suggestion.why }} Change who, when or the wording if you need to, then save.{% else %}Suggested because: {{ suggestion.why }} Check the date and details before you save.{% endif %}</p>{% endif %}
     <label>Title <input name="title" maxlength="200" value="{{ v.title or '' }}" required></label>
     <label>Details <textarea name="details" rows="3" maxlength="5000">{{ v.details or '' }}</textarea></label>
-    <label>Usually done by (optional) <input name="owners" value="{{ v.owners or '' }}" placeholder="board; treasurer@example.org">
-      <span class="muted small">Email addresses of board or management members, board or management, separated by semicolons. The weekly review uses this as a hint when it works out who should act; leave it blank and it decides.</span></label>
+    {% set cur = (v.owners or '')|trim %}
+    {% macro options(choices) %}{% for value, label in choices %}<option value="{{ value }}" {% if cur == value %}selected{% endif %}>{{ label }}</option>{% endfor %}{% endmacro %}
+    <label>Assigned to <select name="owners">
+      <option value="">Not assigned</option>
+      {% if cur and cur not in assignees.values() %}<option value="{{ cur }}" selected>{% for o in cur.split(';') if o.strip() %}{{ owner_label(o.strip(), assignees.names()) }}{% if not loop.last %}, {% endif %}{% endfor %}</option>{% endif %}
+      <optgroup label="Groups">{{ options(assignees.groups) }}</optgroup>
+      {% if assignees.board %}<optgroup label="Board members">{{ options(assignees.board) }}</optgroup>{% endif %}
+      {% if assignees.management %}<optgroup label="Management">{{ options(assignees.management) }}</optgroup>{% endif %}
+      <optgroup label="Outside the association">{{ options(assignees.outside) }}</optgroup>
+    </select>
+      <span class="muted small">The weekly review uses this as a hint when it works out who should act; leave it unassigned and it decides. For a lawyer, accountant or insurance agent, the board is reminded to contact them.</span></label>
     <div class="row">
       <label>First due date <input type="date" name="first_due" value="{{ v.first_due or '' }}" required></label>
       <label>Repeats <select name="repeat">{% for r in repeats %}<option value="{{ r }}" {% if (v.repeat or 'none') == r %}selected{% endif %}>{{ repeat_label(r) }}</option>{% endfor %}</select></label>

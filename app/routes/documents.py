@@ -215,6 +215,7 @@ def _add_page(request, targets, chosen: str, status_code: int = 200, **ctx):
         "documents/add.html",
         status_code,
         targets=targets,
+        outline=doc_adding.outline(targets),
         chosen=chosen,
         max_mb=ADD_LIMIT_MB,
         **ctx,

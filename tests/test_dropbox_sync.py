@@ -675,7 +675,12 @@ def test_board_adds_minutes_into_the_year_folder(adding, client_for, db):
         "/documents?folder=Board/Minutes"
     ).text.replace("%2F", "/")
     form = board.get("/documents/add?folder=Board/Minutes").text
-    assert "Board / Minutes (Board member), by year" in form and "Everyone (" in form
+    assert "Everyone (" in form
+    # Subfolders sit indented under their folder, by their own name.
+    menu = [o.split(">", 1)[1].split(" (")[0] for o in form.split("<option")[2:]]
+    nb = "\u00a0"
+    assert menu[:4] == ["Board", f"{nb * 4}↳ Minutes", f"{nb * 8}↳ 2025", f"{nb * 8}↳ 2026"]
+    assert "↳ Minutes (Board member), by year" in form
 
     resp = _add(board, "Board/Minutes", ("Minutes 2026-11-12.md", b"# November\n\nApproved."))
     assert resp.status_code == 303
