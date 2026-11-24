@@ -1,7 +1,7 @@
 """Spreadsheets (.xlsx, .xls, .csv) as text Hunter can search and cite.
 
 Plain cell text loses which number belongs to which column, so each row is written
-with its column names: "Insurance (6702-0000): Jan 2023 9,150.66; Budget 2024 71,000".
+with its column names: "Assessments (4100-0000) | Jan 2030: 1,000.50; Budget 2031: 12,500".
 Every passage starts with the sheet's name, its title lines and its columns, so a
 passage found on its own still says what it is.
 """
@@ -95,7 +95,7 @@ def _value(v, fmt: str = "") -> Cell | None:
     if isinstance(v, (datetime, date, time)):
         return Cell(_date(v, fmt), DATE)
     cell = _text(str(v))
-    # Text that only looks like a number ("2023", "6702-0000") stays a label here;
+    # Text that only looks like a number ("2030", "4100-0000") stays a label here;
     # only a real number cell counts as a value in an Excel file.
     return Cell(cell.text, TEXT) if cell else None
 
