@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit event" if event else "Add an event" }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>{{ "Edit event" if event else "Add an event" }}</h1>
+  {% include "_errors.html" %}
+  <form method="post" action="{{ '/calendar/%d' % event.id if event else '/calendar' }}">
+    {{ csrf_input(request) }}
+    <label>Name <input name="title" maxlength="200" value="{{ v.title or '' }}" placeholder="e.g. Pool opening party" required></label>
+    <label>Kind <select name="kind">{% for k, label in kinds.items() %}<option value="{{ k }}" {% if (v.kind or 'special_event') == k %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <div class="row">
+      <label>{{ "First date" if (v.repeat or 'none') != 'none' else "Date" }} <input type="date" name="starts_on" value="{{ v.starts_on or '' }}" required></label>
+      <label>Starts <input type="time" name="start_time" value="{{ v.start_time or '' }}" required></label>
+      <label>Ends <span class="muted small">(optional)</span> <input type="time" name="end_time" value="{{ v.end_time or '' }}"></label>
+    </div>
+    <div class="row">
+      <label>Repeats <select name="repeat">{% for r, label in repeats.items() %}<option value="{{ r }}" {% if (v.repeat or 'none') == r %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Until <span class="muted small">(optional)</span> <input type="date" name="repeat_until" value="{{ v.repeat_until or '' }}"></label>
+    </div>
+    <p class="muted small">For a meeting on the first Monday of every month, pick a first Monday as the date and "Every month on the same weekday". A fifth weekday means the last one of each month.{% if event and event.repeat != "none" %} Now: {{ repeat_label(event) }}.{% endif %}</p>
+    <label>Where <span class="muted small">(optional)</span> <input name="location" maxlength="200" value="{{ v.location or '' }}" placeholder="e.g. The clubhouse"></label>
+    <label>Online meeting link <span class="muted small">(optional)</span> <input type="url" name="online_link" maxlength="500" value="{{ v.online_link or '' }}" placeholder="https://">
+      <span class="muted small">Shown as "Join online". Leave it blank if there isn't one yet, and add it here when there is.</span></label>
+    <label>Details <span class="muted small">(optional)</span> <textarea name="details" rows="3" maxlength="5000">{{ v.details or '' }}</textarea></label>
+    <button class="primary">Save</button> <a href="/calendar">Cancel</a>
+  </form>
+  {% if event and event.skipped %}
+  <h2>Called-off dates</h2>
+  <ul>{% for d in event.skipped %}<li>{{ d }} <form method="post" action="/calendar/{{ event.id }}/unskip" class="inline">{{ csrf_input(request) }}<input type="hidden" name="day" value="{{ d }}"><button class="link">Put back on</button></form></li>{% endfor %}</ul>
+  {% endif %}
+  {% if event %}<form method="post" action="/calendar/{{ event.id }}/remove" class="inline" data-confirm="Remove {{ event.title }} and all its dates from the calendar?">{{ csrf_input(request) }}<button class="link danger">Remove this event</button></form>{% endif %}
+</section>
+{% endblock %}

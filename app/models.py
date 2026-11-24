@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
@@ -17,6 +17,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    Time,
     UniqueConstraint,
     false,
     text,
@@ -545,6 +546,32 @@ class Duty(CommunityOwned, Base):
     # No longer used (the weekly review replaced fixed reminders); kept for the
     # previous release, which reads it.
     remind_days: Mapped[list[int]] = mapped_column(JSON, default=list)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
+
+
+class Event(CommunityOwned, Base):
+    """Something on the community calendar: an open board meeting, the annual meeting or
+    a special event. Everyone signed in sees it. Times are the HOA's local wall-clock
+    time; a repeating event is one row (see app.services.events.occurrences)."""
+
+    __tablename__ = "events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(30), default="special_event")
+    details: Mapped[str] = mapped_column(Text, default="", server_default="")
+    location: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    # A video-call link, if the event has one (https only).
+    online_link: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    starts_on: Mapped[date] = mapped_column(Date)
+    start_time: Mapped[time] = mapped_column(Time)
+    end_time: Mapped[time | None] = mapped_column(Time)
+    repeat: Mapped[str] = mapped_column(String(30), default="none", server_default="none")
+    repeat_until: Mapped[date | None] = mapped_column(Date)
+    # Dates of a repeating event that are called off, as YYYY-MM-DD.
+    skipped: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _ts(default=utcnow)
     updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)

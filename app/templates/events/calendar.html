@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Calendar{% endblock %}
+{% block content %}
+<div class="head-row"><h1>Calendar</h1>{% if may_manage %}<a class="button primary" href="/calendar/new">Add an event</a>{% endif %}</div>
+<p class="muted">Open board meetings, the annual meeting and community events for the next six months. Use "Add to my calendar" to put one in your own calendar app; a repeating meeting comes with all its dates.</p>
+{% set ns = namespace(month="") %}
+{% for u in upcoming %}
+  {% set month = u.day.strftime("%B %Y") %}
+  {% if month != ns.month %}{% if not loop.first %}</section>{% endif %}<section class="card"><h2>{{ month }}</h2>{% set ns.month = month %}{% endif %}
+  <div class="event">
+    <div class="event-when"><strong>{{ u.day.strftime("%a %b") }} {{ u.day.day }}</strong>{% if u.day == today %} <span class="pill">Today</span>{% endif %}<div class="muted small">{{ time_label(u.event) }}</div></div>
+    <div class="event-what">
+      <strong>{{ u.event.title }}</strong> <span class="pill">{{ kinds.get(u.event.kind, "Event") }}</span>
+      {% if u.event.location %}<div class="small">{{ u.event.location }}</div>{% endif %}
+      {% if u.event.online_link %}<div class="small"><a href="{{ u.event.online_link }}" rel="noopener noreferrer" target="_blank">Join online</a></div>{% endif %}
+      {% if u.event.details %}<div class="muted small pre">{{ u.event.details }}</div>{% endif %}
+      <div class="small"><a href="/calendar/{{ u.event.id }}.ics">Add to my calendar</a>
+      {% if may_manage %} · <a href="/calendar/{{ u.event.id }}">Edit</a>{% if u.event.repeat != "none" %}
+        <form method="post" action="/calendar/{{ u.event.id }}/skip" class="inline" data-confirm="Call off {{ u.event.title }} on {{ u.day.strftime('%b') }} {{ u.day.day }}? The other dates stay.">{{ csrf_input(request) }}<input type="hidden" name="day" value="{{ u.day.isoformat() }}"> · <button class="link">Call off this date</button></form>{% endif %}{% endif %}</div>
+    </div>
+  </div>
+  {% if loop.last %}</section>{% endif %}
+{% else %}
+<section class="card"><p class="muted">Nothing on the calendar yet.{% if may_manage %} Start with one of the buttons below.{% endif %}</p></section>
+{% endfor %}
+
+{% if may_manage %}
+<section class="card">
+  <h2>Set up the calendar</h2>
+  <p class="muted small">Each button starts a form with the usual settings filled in. A repeating meeting is set up once, like the first Monday of every month at 7 PM, and keeps going until you change it. You can call off a single date from the list above.</p>
+  <p><a class="button" href="/calendar/new?preset=board_meeting">Add the monthly board meeting</a>
+     <a class="button" href="/calendar/new?preset=annual_meeting">Add the annual meeting</a>
+     <a class="button" href="/calendar/new?preset=special_event">Add a special event</a></p>
+  {% if events %}
+  <table class="table">
+    <thead><tr><th>Event</th><th>When</th><th></th></tr></thead>
+    <tbody>{% for e in events %}
+      <tr><td>{{ e.title }} <span class="pill">{{ kinds.get(e.kind, "Event") }}</span></td>
+      <td class="small">{{ repeat_label(e) or (e.starts_on.strftime("%b") ~ " " ~ e.starts_on.day ~ ", " ~ e.starts_on.year) }}, {{ time_label(e) }}{% if e.skipped %}<div class="muted">{{ e.skipped|length }} date{{ "s" if e.skipped|length != 1 }} called off</div>{% endif %}</td>
+      <td><a href="/calendar/{{ e.id }}">Edit</a></td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
