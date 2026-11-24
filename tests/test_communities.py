@@ -204,6 +204,7 @@ SECURED_BY = (
     "0015_document_taxonomy",
     "0018_board_offices",
     "0020_events",
+    "0022_hunter_notes",
 )
 
 

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit note" if note else "Add a note for Hunter" }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>{{ "Edit note" if note else "Add a note for Hunter" }}</h1>
+  {% include "_errors.html" %}
+  <form method="post" action="{{ '/hunter-notes/%d' % note.id if note else '/hunter-notes' }}">
+    {{ csrf_input(request) }}
+    <label>Name <input name="title" maxlength="120" value="{{ v.title or '' }}" placeholder="e.g. Who's covering for the managing agent" required></label>
+    <label>What Hunter should know <textarea name="body" rows="6" maxlength="{{ max_body }}" required placeholder="e.g. Our managing agent is away until March. Until then, questions for management go to the person covering, by email or by phone.">{{ v.body or '' }}</textarea>
+      <span class="muted small">Write it as facts, in plain sentences. Hunter may repeat it word for word, so include only what it may pass on.</span></label>
+    <label>Who Hunter may tell <select name="audience">{% for a, label in audiences.items() %}<option value="{{ a }}" {% if (v.audience or 'everyone') == a %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Stop using it after <span class="muted small">(optional)</span> <input type="date" name="ends_on" value="{{ v.ends_on or '' }}">
+      <span class="muted small">Leave it blank to keep the note on until you remove it.</span></label>
+    <button class="primary">Save</button> <a href="/hunter-notes">Cancel</a>
+  </form>
+  {% if note %}<form method="post" action="/hunter-notes/{{ note.id }}/remove" class="inline" data-confirm="Remove {{ note.title }}? Hunter stops using it at once.">{{ csrf_input(request) }}<button class="link danger">Remove this note</button></form>{% endif %}
+</section>
+{% endblock %}

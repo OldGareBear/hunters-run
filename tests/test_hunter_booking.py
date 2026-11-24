@@ -143,7 +143,7 @@ def test_anthropic_tool_loop(db, make_user):
 class BookingLLM:
     """Gets tennis tomorrow at 10 ready, as the model would."""
 
-    def answer(self, *, question, history, sources, tools=None):
+    def answer(self, *, question, history, sources, tools=None, notes=""):
         start = (svc.local(datetime.now(svc.tz())) + timedelta(days=1)).replace(
             hour=10, minute=0, second=0, microsecond=0
         )
