@@ -15,7 +15,7 @@
       </select>
     </label>
     <p class="muted small">In a folder filed by year, each file goes into the folder for the year in its name (a file named "Minutes 2026-11-12" goes into 2026), or this year's.</p>
-    <label>Files (PDF, Word, .txt or .md, up to {{ max_mb }} MB in all) <input type="file" name="files" accept=".pdf,.docx,.txt,.md" multiple required></label>
+    <label>Files (PDF, Word, Excel, .csv, .txt or .md, up to {{ max_mb }} MB in all) <input type="file" name="files" accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.md" multiple required></label>
     <button class="primary">Add to {{ targets[0].store.name }}</button>
   </form>
 </section>
