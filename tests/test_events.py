@@ -106,6 +106,8 @@ def test_board_sets_up_monthly_meeting_and_owners_see_it(client_for, db, monkeyp
     assert "Add an event" not in page and f"/calendar/{event.id}/skip" not in page
     assert owner.get(f"/calendar/{event.id}").status_code == 403
     assert owner.post_form("/calendar", BOARD_MEETING).status_code == 403
+    refused = board.post_form("/calendar", {**BOARD_MEETING, "title": ""})
+    assert refused.status_code == 400 and "flash error" in refused.text
 
 
 def test_link_added_later_and_a_date_called_off(client_for, db, monkeypatch):

@@ -12,7 +12,7 @@ from app.db import utcnow
 from app.models import ChatMessage, Conversation, User
 from app.rag.llm import NO_SOURCES_ANSWER, AnswerTookTooLong, get_llm
 from app.rag.retrieval import Source, retrieve
-from app.services import chat_limits
+from app.services import chat_limits, hunter_notes
 from app.services.booking_tools import BookingTools
 
 log = logging.getLogger(__name__)
@@ -103,7 +103,9 @@ def ask(db: Session, user: User, conv: Conversation, question: str) -> ChatMessa
         recent = " ".join(m["content"] for m in history[-2:] if m["role"] == "user")
         if not tools.about_bookings(f"{recent} {question}"):
             tools = None
-    if not sources and tools is None:
+    # The board's notes can answer what no document does yet (who's filling in).
+    notes = hunter_notes.prompt(hunter_notes.for_user(db, user))
+    if not sources and tools is None and not notes:
         reply = ChatMessage(
             conversation_id=conv.id,
             role="assistant",
@@ -116,7 +118,9 @@ def ask(db: Session, user: User, conv: Conversation, question: str) -> ChatMessa
         return reply
 
     try:
-        result = get_llm().answer(question=question, history=history, sources=sources, tools=tools)
+        result = get_llm().answer(
+            question=question, history=history, sources=sources, tools=tools, notes=notes
+        )
     except AnswerTookTooLong as slow:
         # Billed even though nobody saw it, so it counts like an answer: otherwise slow
         # answers could be repeated without limit past the budget.

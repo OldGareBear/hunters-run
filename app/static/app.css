@@ -150,3 +150,5 @@ a.pill { text-decoration: none; }
 .event-when { min-width: 8.5rem; } .event-what { flex: 1; }
 .pre { white-space: pre-line; }
 @media (max-width: 560px) { .event { flex-direction: column; gap: .25rem; } }
+.note { padding: .6rem 0; border-bottom: 1px solid var(--border, #e5e7eb); }
+.note:last-child { border-bottom: 0; }

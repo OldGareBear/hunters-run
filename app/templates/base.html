@@ -19,6 +19,7 @@
     {% if has_perm(user, Perm.FORMS_FILL) or has_perm(user, Perm.FORMS_MANAGE) %}<a href="/forms">Forms</a>{% endif %}
     {% if has_perm(user, Perm.ASK_MANAGEMENT) %}<a href="/ask-management">Ask management</a>{% endif %}
     {% if has_perm(user, Perm.DUTIES_MANAGE) %}<a href="/duties">Duties</a>{% endif %}
+    {% if has_perm(user, Perm.HUNTER_NOTES_MANAGE) %}<a href="/hunter-notes">Notes for Hunter</a>{% endif %}
     {% if has_perm(user, Perm.INBOX_VIEW) %}<a href="/inbox">Inbox</a>{% endif %}
     {% if has_perm(user, Perm.BLASTS_SEND) %}<a href="/blasts">Announcements</a>{% endif %}
     {% if has_perm(user, Perm.USERS_VIEW) %}<a href="/admin/users">People</a>{% endif %}

@@ -556,6 +556,28 @@ class Duty(CommunityOwned, Base):
     updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
 
 
+class HunterNote(CommunityOwned, Base):
+    """Something the board wants Hunter to know with every question, ahead of the
+    documents: who's filling in while the managing agent is away, a rule change not yet in
+    the handbook. See app/services/hunter_notes.py."""
+
+    __tablename__ = "hunter_notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(120))
+    body: Mapped[str] = mapped_column(Text)
+    # "everyone": Hunter may tell anyone. "board": only the board and management.
+    audience: Mapped[str] = mapped_column(String(20), default="everyone")
+    # Hunter stops using it after this day (the end of a leave, say); null keeps it on.
+    ends_on: Mapped[date | None] = mapped_column(Date)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
+
+    updated_by: Mapped[User | None] = relationship(foreign_keys=[updated_by_id])
+
+
 class Event(CommunityOwned, Base):
     """Something on the community calendar: an open board meeting, the annual meeting or
     a special event. Everyone signed in sees it. Times are the HOA's local wall-clock

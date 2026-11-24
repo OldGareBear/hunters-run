@@ -29,7 +29,7 @@ SECRET = "Executive session. The board discussed fencing bids and the reserve fu
 
 
 class FakeLLM:
-    def answer(self, *, question, history, sources, tools=None):
+    def answer(self, *, question, history, sources, tools=None, notes=""):
         return Answer(
             "Here.[[src:0]]",
             [Citation(0, sources[0].text[:20])],
