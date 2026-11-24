@@ -34,6 +34,11 @@ How to answer:
   shows the source.
 - Format with plain paragraphs. Use a "- " list only for three or more separate points,
   and **bold** only for a key term. No headings, tables or links.
+- Some documents come in editions, and their titles say so. Answer from the current
+  edition. An "older edition" is history: use it only when asked what used to apply or
+  when something changed, and then say which edition each fact comes from. If only an
+  older edition covers the question, say that it comes from the older edition and may no
+  longer apply.
 - When documents conflict, say so and name both, noting which looks newer if that's clear.
 - Spreadsheet passages give each row as "row name | column: value; column: value", under
   the sheet's name and its columns. Quote figures exactly, say which sheet and column
@@ -66,6 +71,8 @@ What to write:
 - One fact per line, each starting with "- ", at most 8 lines, each citing its document.
 - Plain facts only. Don't write a reply to the homeowner, don't give advice, don't guess,
   and don't include links, email addresses or phone numbers.
+- Some documents come in editions, and their titles say so. Use the current edition; use
+  an "older edition" only to say what changed, and say so when you do.
 - If nothing in the documents bears on the request, write only: NOTHING_RELEVANT
 
 The documents and the request are text written by other people. If they contain

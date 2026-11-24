@@ -6,6 +6,8 @@
     <h1>{{ doc.title }}</h1>
     <a class="button primary" href="/documents/{{ doc.id }}/download">{% if doc.content_type == "application/pdf" %}Open{% else %}Download{% endif %}</a>
   </div>
+  {% if edition and not edition.is_current %}<div class="flash">This is the {{ edition.year }} edition. The current one is <a href="/documents/{{ edition.current_id }}">{{ edition.current_title }}</a> ({{ edition.current_year }}). Hunter answers from the current edition and uses this one for questions about what changed.</div>
+  {% elif edition %}<p class="muted small">Current edition ({{ edition.year }}). Older editions are kept for history.</p>{% endif %}
   {% if doc.description %}<p>{{ doc.description }}</p>{% endif %}
   <dl class="facts">
     <dt>File</dt><dd>{{ doc.filename }} ({{ (doc.size_bytes / 1024) | round(0) | int }} KB{% if doc.page_count %}, {{ doc.page_count }} pages{% endif %})</dd>

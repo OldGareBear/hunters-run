@@ -225,6 +225,10 @@ class Settings(BaseSettings):
     # Rules and governing documents rank a little higher than minutes or newsletters
     # that mention the same thing. 1 turns it off.
     search_governing_boost: float = Field(default=1.25, ge=1, le=3)
+    # A passage from an older edition of a document (the 2020 handbook beside the 2026
+    # one) counts for this much of its score, unless the question asks about history
+    # ("when did ...", "used to", a year). 1 turns it off. See app/services/editions.py.
+    search_older_edition_weight: float = Field(default=0.3, gt=0, le=1)
 
     # --- Embeddings ---------------------------------------------------------
     embedding_provider: Literal["hashing", "voyage"] = "hashing"
