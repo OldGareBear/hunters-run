@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from app.models import Document
 from app.permissions import Role
+from app.rag import retrieval
 from app.rag.retrieval import retrieve
 from app.services import doc_tagging
 from app.services import documents as doc_service
@@ -63,6 +64,8 @@ def test_newest_edition_wins_and_old_is_labelled(db, make_user):
 
     sources = retrieve(db, owner, "Who is the management contact?", min_score=-1)
     assert sources[0].document_id == new.id
+    assert old.id not in {s.document_id for s in sources}  # replaced, and new is here
+    sources = retrieve(db, owner, "Who was the management contact before?", min_score=-1)
     old_source = next(s for s in sources if s.document_id == old.id)
     assert "older 2020 edition, replaced by the 2026 edition" in old_source.label
     assert old_source.title == "Community Handbook, 2020"  # citations keep the plain title
@@ -147,9 +150,8 @@ def test_editions_found_by_their_text_whatever_they_are_called(db, make_user):
     assert found[old.id].current_id == new.id and not found[old.id].is_current
     assert other.id not in found
 
-    sources = retrieve(db, owner, "Who is the management contact?", min_score=-1)
+    sources = retrieve(db, owner, "Who was the management contact before?", min_score=-1)
     labels = {s.document_id: s.label for s in sources}
-    assert sources[0].document_id == new.id
     assert "older 2022 edition, replaced by the 2026 edition" in labels[old.id]
     if other.id in labels:
         assert labels[other.id].endswith("[dated 2024]")
@@ -177,3 +179,41 @@ def test_documents_indexed_before_fingerprints_are_read_by_the_worker(db, make_u
     doc = db.get(Document, doc.id)
     assert doc.fingerprint and doc.text_year == 2022
     assert ed.fill_missing(db) == 0
+
+
+DEFINED = (
+    'Managing agent. References to "the Managing Agent" throughout this \nhandbook mean: '
+    "Birch Community Management, extension 200. " + "Filler about other things. " * 60
+)
+USES = "Deck colors. Decks are stained grey. Check with the Managing Agent before you paint."
+
+
+def test_older_edition_dropped_when_the_current_one_is_found(db, make_user):
+    admin = make_user(Role.ADMIN, "admin@example.com")
+    owner = make_user(Role.HOMEOWNER, "owner@example.com")
+    old = _doc(db, admin, "Community Handbook, 2020", OLD)
+    new = _doc(db, admin, "Community_Handbook_2026", NEW)
+    sources = retrieve(db, owner, "Who is the management contact?", min_score=-1)
+    assert {s.document_id for s in sources} == {new.id}
+    # When the current edition isn't among the results, the older one still answers.
+    found = ed.editions(db, owner)
+    rows = [(object(), old, 1.0)]
+    assert retrieval._without_replaced(rows, found) == rows
+    assert retrieval._without_replaced(rows + [(object(), new, 0.5)], found)[0][1] is new
+
+
+def test_defined_terms_found():
+    assert retrieval.defined_terms(DEFINED) == ["Managing Agent"]
+    assert retrieval.defined_terms("“Common Areas” shall mean the parts...") == ["Common Areas"]
+    assert retrieval.defined_terms('"Home" shall mean a unit.') == []  # one word: too common
+
+
+def test_a_passage_brings_its_documents_definition(db, make_user):
+    admin = make_user(Role.ADMIN, "admin@example.com")
+    owner = make_user(Role.HOMEOWNER, "owner@example.com")
+    doc = _doc(db, admin, "Community Handbook", DEFINED + "\n\n" + USES * 3)
+    _doc(db, admin, "Old notes", "Acme Property Services is the managing agent for decks.")
+    sources = retrieve(db, owner, "What color can I stain my deck?", min_score=-1, rewrite=False)
+    texts = [s.text for s in sources if s.document_id == doc.id]
+    assert any("Birch Community Management" in t for t in texts)
+    assert any("Deck colors" in t for t in texts)

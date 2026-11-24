@@ -225,6 +225,79 @@ def _prefer_current(entries, found_editions: dict[int, Edition], query: str) -> 
             entry[2] *= weight
 
 
+def _without_replaced(scored, found_editions: dict[int, Edition]) -> list:
+    """Passages of an older edition, when its current edition is among the results too.
+    Kept, an old passage can carry a detail the new one leaves to elsewhere (a name, a
+    phone number), and Hunter would pass on what's no longer true."""
+    present = {d.id for _, d, _ in scored}
+    keep = []
+    for c, d, score in scored:
+        edition = found_editions.get(d.id)
+        if edition is not None and not edition.is_current and edition.current_id in present:
+            continue
+        keep.append((c, d, score))
+    return keep
+
+
+# A document that defines a term once ('References to "the Managing Agent" throughout this
+# handbook mean: ...', '"Common Areas" shall mean ...') and then uses it everywhere else.
+_DEFINES = re.compile(
+    r"references?\s+to\s+[\"\u201c](?P<a>[^\"\u201d\n]{3,60})[\"\u201d][^.]{0,80}?\bmeans?\b"
+    r"|[\"\u201c](?P<b>[^\"\u201d\n]{3,60})[\"\u201d]\s+(?:shall\s+)?"
+    r"(?:means?|refers?\s+to|is\s+defined\s+as)\b",
+    re.I,
+)
+MAX_DEFINITIONS = 2
+
+
+def _term(raw: str) -> str | None:
+    """The defined term as it's used in a sentence, or None for one too common to follow
+    (a single word like "Home" turns up everywhere, defined or not)."""
+    term = re.sub(r"^the\s+", "", " ".join(raw.split()), flags=re.I)
+    return term if len(term.split()) >= 2 else None
+
+
+def defined_terms(text_: str) -> list[str]:
+    found = []
+    for m in _DEFINES.finditer(text_):
+        term = _term(m.group("a") or m.group("b"))
+        if term and term not in found:
+            found.append(term)
+    return found
+
+
+def _definitions_for(db: Session, scored) -> list[tuple]:
+    """For passages that use a term their document defines in another passage, that
+    passage too, so Hunter reads who "the Managing Agent" is in this document instead of
+    taking a name from another one. The documents are already ones the user may read."""
+    if not scored:
+        return []
+    have = {c.id for c, _, _ in scored}
+    docs = {d.id: d for _, d, _ in scored}
+    candidates = db.scalars(
+        select(DocumentChunk)
+        .where(
+            DocumentChunk.document_id.in_(docs),
+            DocumentChunk.id.not_in(have),
+            DocumentChunk.text.ilike("%mean%") | DocumentChunk.text.ilike("%refer%"),
+        )
+        .order_by(DocumentChunk.document_id, DocumentChunk.ordinal)
+    )
+    by_doc: dict[int, list[tuple[str, DocumentChunk]]] = {}
+    for chunk in candidates:
+        for term in defined_terms(chunk.text):
+            by_doc.setdefault(chunk.document_id, []).append((term, chunk))
+    extra: list[tuple] = []
+    for c, d, score in scored:
+        for term, chunk in by_doc.get(d.id, []):
+            if chunk.id in have or len(extra) >= MAX_DEFINITIONS:
+                continue
+            if re.search(rf"\b{re.escape(term)}\b", c.text, re.I):
+                have.add(chunk.id)
+                extra.append((chunk, d, score))
+    return extra
+
+
 def _hybrid(
     db: Session,
     base,
@@ -294,6 +367,9 @@ def retrieve(
         entries = [list(r) for r in scored]
         _prefer_current(entries, found_editions, query)
         scored = sorted(entries, key=lambda e: e[2], reverse=True)
+    if not about_history(query):
+        scored = _without_replaced(scored, found_editions)
+    scored = list(scored) + _definitions_for(db, scored)
 
     def note(doc: Document) -> str:
         edition = found_editions.get(doc.id)
