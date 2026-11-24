@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Board offices{% endblock %}
+{% block content %}
+<h1>Board offices</h1>
+<p class="muted">Set the offices your bylaws have and who holds each. An office can have more than one holder, like several ARB members. A duty assigned to an office goes to whoever holds it at the time, so it moves with the office each year.</p>
+{% for o in offices %}
+<section class="card">
+  <form method="post" action="/admin/offices/{{ o.id }}">
+    {{ csrf_input(request) }}
+    <label>Office <input name="name" maxlength="100" value="{{ o.name }}" required></label>
+    <fieldset><legend>Held by</legend>
+      {% for p in people %}<label class="check"><input type="checkbox" name="holders" value="{{ p.id }}" {% if o.key in (p.offices or []) %}checked{% endif %}> {{ p.display_name }}</label>
+      {% else %}<p class="muted small">No active board members yet. Give someone the Board role on the People page first.</p>{% endfor %}
+    </fieldset>
+    <button class="primary">Save</button>
+  </form>
+  {% if offices|length > 1 %}<form method="post" action="/admin/offices/{{ o.id }}/remove" class="inline" data-confirm="Remove the {{ o.name }} office? Duties assigned to it go to the whole board.">{{ csrf_input(request) }}<button class="link danger">Remove this office</button></form>{% endif %}
+</section>
+{% endfor %}
+<section class="card">
+  <h2>Add an office</h2>
+  <form method="post" action="/admin/offices" class="row">
+    {{ csrf_input(request) }}
+    <label class="grow">Name <input name="name" maxlength="100" placeholder="e.g. Member at large" required></label>
+    <button class="primary">Add</button>
+  </form>
+</section>
+<p><a href="/admin/users">Back to People</a></p>
+{% endblock %}

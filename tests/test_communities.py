@@ -202,6 +202,7 @@ SECURED_BY = (
     "0013_online_forms",
     "0014_duty_suggestions",
     "0015_document_taxonomy",
+    "0018_board_offices",
 )
 
 

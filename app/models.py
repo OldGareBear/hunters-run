@@ -73,6 +73,8 @@ class User(CommunityOwned, Base):
     # Home address or unit number. People with the same unit share one household's
     # booking limits; leave blank and the person counts as their own household.
     unit: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    # The board offices this person holds (BoardOffice keys). Board members and admins only.
+    offices: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     created_at: Mapped[datetime] = _ts(default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -84,6 +86,22 @@ class User(CommunityOwned, Base):
     def household(self) -> str:
         unit = " ".join(self.unit.split()).lower()
         return f"unit:{unit}" if unit else f"user:{self.id}"
+
+
+class BoardOffice(CommunityOwned, Base):
+    """An office the community's bylaws set up, like Treasurer or ARB member. Each
+    community keeps its own list (admins edit it at /admin/offices); an office can have
+    several holders. A duty assigned to an office goes to whoever holds it now."""
+
+    __tablename__ = "board_offices"
+    __table_args__ = (UniqueConstraint("community_id", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Stored on users and duties, so it never changes once set; the name can.
+    key: Mapped[str] = mapped_column(String(60))
+    name: Mapped[str] = mapped_column(String(100))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _ts(default=utcnow)
 
 
 class Invite(CommunityOwned, Base):

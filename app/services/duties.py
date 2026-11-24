@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Duty, User
 from app.permissions import Role
+from app.services import offices as office_service
 from app.services.reservations import tz
 
 log = logging.getLogger(__name__)
@@ -90,6 +91,10 @@ NO = {"", "no", "n", "false", "0"}
 _EMAIL = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\"]+$")
 
 
+OFFICE_PREFIX = office_service.PREFIX
+OFFICE_KEY = office_service.KEY_RE
+
+
 class DutyError(Exception):
     def __init__(self, message: str, errors: list[str] | None = None) -> None:
         super().__init__(message)
@@ -124,10 +129,12 @@ def parse_owners(value: str) -> list[str]:
         t = _OUTSIDE_ALIASES.get(t, t)
         if t in OWNER_ROLES:
             t = OWNER_ROLES[t].value
+        elif t.startswith(OFFICE_PREFIX) and OFFICE_KEY.match(t[len(OFFICE_PREFIX) :]):
+            pass  # a board office, like office:treasurer
         elif t not in OUTSIDE_ROLES and not _EMAIL.match(t):
             raise ValueError(
-                f'"{token}" isn\'t an email address or one of: board, management, lawyer, '
-                "accountant, insurance agent"
+                f'"{token}" isn\'t an email address, an office (like office:treasurer) or '
+                "one of: board, management, lawyer, accountant, insurance agent"
             )
         if t not in owners:
             owners.append(t)
@@ -136,30 +143,37 @@ def parse_owners(value: str) -> list[str]:
 
 def owner_label(owner: str, names: dict[str, str] | None = None) -> str:
     """How an owner reads on the page: a person's name, a group or an outside role."""
-    if "@" in owner:
-        return (names or {}).get(owner) or owner
+    if "@" in owner or owner.startswith(OFFICE_PREFIX):
+        fallback = owner
+        if owner.startswith(OFFICE_PREFIX):  # an office since removed or renamed elsewhere
+            fallback = owner[len(OFFICE_PREFIX) :].replace("-", " ").capitalize()
+        return (names or {}).get(owner) or fallback
     return GROUP_LABELS.get(owner) or OUTSIDE_ROLES.get(owner) or owner
 
 
 @dataclass
 class AssigneeChoices:
     groups: list[tuple[str, str]]
+    offices: list[tuple[str, str]]
     board: list[tuple[str, str]]
     management: list[tuple[str, str]]
     outside: list[tuple[str, str]]
 
     def values(self) -> set[str]:
         return {
-            v for opts in (self.groups, self.board, self.management, self.outside) for v, _ in opts
+            v
+            for opts in (self.groups, self.offices, self.board, self.management, self.outside)
+            for v, _ in opts
         }
 
     def names(self) -> dict[str, str]:
-        return dict(self.board + self.management)
+        return dict(self.offices + self.board + self.management)
 
 
 def assignee_choices(db: Session) -> AssigneeChoices:
-    """What "Assigned to" offers: the board or management as a group, each active board
-    member or manager by name, and the outside roles. Values are what a duty stores."""
+    """What "Assigned to" offers: the board or management as a group, each board office,
+    each active board member or manager by name, and the outside roles. Values are what a
+    duty stores."""
     users = db.scalars(
         select(User)
         .where(
@@ -175,6 +189,7 @@ def assignee_choices(db: Session) -> AssigneeChoices:
         (management if u.role == Role.MANAGEMENT.value else board).append(entry)
     return AssigneeChoices(
         groups=[(r, GROUP_LABELS[r]) for r in (Role.BOARD.value, Role.MANAGEMENT.value)],
+        offices=list(office_service.labels(db).items()),
         board=board,
         management=management,
         outside=list(OUTSIDE_ROLES.items()),

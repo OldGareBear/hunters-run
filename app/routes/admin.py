@@ -9,7 +9,7 @@ from app.db import get_db, utcnow
 from app.models import AuditLog, Invite, User
 from app.permissions import Perm, Role, has_perm, roles_user_may_invite
 from app.security.auth import require_perm, revoke_user_sessions
-from app.services import accounts
+from app.services import accounts, offices
 from app.web import kick_outbox, redirect, render
 
 router = APIRouter(prefix="/admin")
@@ -29,6 +29,7 @@ def users(
         request,
         "admin/users.html",
         people=people,
+        office_names={o.key: o.name for o in offices.offices(db)},
         invites=invites,
         invite_roles=roles_user_may_invite(user),
     )
@@ -121,6 +122,8 @@ def change_role(
     if old == Role.ADMIN.value and new_role != Role.ADMIN and accounts.active_admin_count(db) <= 1:
         return redirect("/admin/users", "There must be at least one active administrator.", "error")
     target.role = new_role.value
+    if new_role.value not in offices.HOLDER_ROLES:
+        target.offices = []  # leaving the board leaves its offices too
     revoke_user_sessions(db, target.id)  # take effect immediately
     audit(
         db,

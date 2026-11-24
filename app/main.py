@@ -27,6 +27,7 @@ from app.routes import (
     form_admin,
     forms,
     inbox,
+    office_admin,
     reservations,
     weekly_review,
 )
@@ -119,6 +120,7 @@ def create_app() -> FastAPI:
         duties,
         inbox,
         weekly_review,
+        office_admin,
         admin,
         blasts,
         account,

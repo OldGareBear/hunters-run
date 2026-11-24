@@ -16,11 +16,12 @@
       <option value="">Not assigned</option>
       {% if cur and cur not in assignees.values() %}<option value="{{ cur }}" selected>{% for o in cur.split(';') if o.strip() %}{{ owner_label(o.strip(), assignees.names()) }}{% if not loop.last %}, {% endif %}{% endfor %}</option>{% endif %}
       <optgroup label="Groups">{{ options(assignees.groups) }}</optgroup>
+      {% if assignees.offices %}<optgroup label="Board offices">{{ options(assignees.offices) }}</optgroup>{% endif %}
       {% if assignees.board %}<optgroup label="Board members">{{ options(assignees.board) }}</optgroup>{% endif %}
       {% if assignees.management %}<optgroup label="Management">{{ options(assignees.management) }}</optgroup>{% endif %}
       <optgroup label="Outside the association">{{ options(assignees.outside) }}</optgroup>
     </select>
-      <span class="muted small">The weekly review uses this as a hint when it works out who should act; leave it unassigned and it decides. For a lawyer, accountant or insurance agent, the board is reminded to contact them.</span></label>
+      <span class="muted small">The weekly review uses this as a hint when it works out who should act; leave it unassigned and it decides. A duty assigned to an office goes to whoever holds it at the time. For a lawyer, accountant or insurance agent, the board is reminded to contact them.</span></label>
     <div class="row">
       <label>First due date <input type="date" name="first_due" value="{{ v.first_due or '' }}" required></label>
       <label>Repeats <select name="repeat">{% for r in repeats %}<option value="{{ r }}" {% if (v.repeat or 'none') == r %}selected{% endif %}>{{ repeat_label(r) }}</option>{% endfor %}</select></label>
