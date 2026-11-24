@@ -31,7 +31,7 @@ from app.permissions import (
     has_perm,
 )
 from app.security.auth import require_perm, require_user
-from app.services import doc_adding, doc_folders, doc_tagging, store_sync
+from app.services import doc_adding, doc_folders, doc_tagging, editions, store_sync
 from app.services import documents as doc_service
 from app.services.duties import local_today
 from app.stores import DocumentStore, StoreError, store_for, stores
@@ -409,6 +409,7 @@ def show(
         request,
         "documents/show.html",
         doc=doc,
+        edition=editions.editions(db, user).get(doc.id),
         can_manage=can_manage_document(user, doc),
         can_sort=has_perm(user, Perm.DOCS_MANAGE),
         groups=[(g, taxonomy.leaves_of(g.key)) for g in taxonomy.GROUPS],

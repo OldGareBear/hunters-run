@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.embeddings import get_embedder
 from app.models import Document, DocumentAccess, DocumentCategory, DocumentChunk, User
 from app.permissions import visible_roles_for
+from app.services.editions import Edition, about_history, editions
 
 log = logging.getLogger(__name__)
 
@@ -31,10 +32,14 @@ class Source:
     page: int | None
     text: str
     score: float
+    # Which edition the document is, when it has others ("older 2020 edition, replaced
+    # by ..."). Hunter sees it in the title; citations keep the plain title.
+    edition: str = ""
 
     @property
     def label(self) -> str:
-        return f"{self.title} (page {self.page})" if self.page else self.title
+        label = f"{self.title} (page {self.page})" if self.page else self.title
+        return f"{label} [{self.edition}]" if self.edition else label
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -207,8 +212,26 @@ def _governing_docs(db: Session, doc_ids: set[int]) -> set[int]:
     )
 
 
+def _prefer_current(entries, found_editions: dict[int, Edition], query: str) -> None:
+    """Older editions rank lower, unless the question is about history."""
+    weight = get_settings().search_older_edition_weight
+    if weight >= 1 or not found_editions or about_history(query):
+        return
+    for entry in entries:
+        edition = found_editions.get(entry[1].id)
+        if edition is not None and not edition.is_current:
+            entry[2] *= weight
+
+
 def _hybrid(
-    db: Session, base, query: str, k: int, min_score: float, history, rewrite: bool
+    db: Session,
+    base,
+    query: str,
+    k: int,
+    min_score: float,
+    history,
+    rewrite: bool,
+    found_editions: dict[int, Edition],
 ) -> list[tuple]:
     from app.rag.rewrite import rewrite_question
 
@@ -230,6 +253,7 @@ def _hybrid(
         for entry in fused.values():
             if entry[1].id in governing:
                 entry[2] *= boost
+    _prefer_current(fused.values(), found_editions, query)
     ranked = sorted(fused.values(), key=lambda e: e[2], reverse=True)[:k]
     top = ranked[0][2]
     return [(c, d, score / top) for c, d, score in ranked]  # 1.0 for the best
@@ -254,8 +278,9 @@ def retrieve(
     k = k or s.rag_top_k
     base = permitted_chunks_query(user, also_visible_to)
     min_score = s.rag_min_score if min_score is None else min_score
+    found_editions = editions(db, user)
     if s.retrieval == "hybrid":
-        scored = _hybrid(db, base, query, k, min_score, history, rewrite)
+        scored = _hybrid(db, base, query, k, min_score, history, rewrite, found_editions)
     elif s.retrieval == "keyword":
         # Any matching passage counts; the ranking decides which k go to the model.
         scored = _keyword(db, base, query, k)
@@ -263,4 +288,16 @@ def retrieve(
         qvec, name = _query_vector(query)
         scored = [] if qvec is None else _vector(db, base, qvec, name, k)
         scored = [r for r in scored if r[2] >= min_score]
-    return [Source(c.id, d.id, d.title, c.page, c.text, round(score, 4)) for c, d, score in scored]
+    if s.retrieval != "hybrid":
+        entries = [list(r) for r in scored]
+        _prefer_current(entries, found_editions, query)
+        scored = sorted(entries, key=lambda e: e[2], reverse=True)
+
+    def note(doc_id: int) -> str:
+        edition = found_editions.get(doc_id)
+        return edition.note() if edition else ""
+
+    return [
+        Source(c.id, d.id, d.title, c.page, c.text, round(score, 4), note(d.id))
+        for c, d, score in scored
+    ]
