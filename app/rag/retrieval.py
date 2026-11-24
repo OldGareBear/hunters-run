@@ -19,7 +19,7 @@ from app.config import get_settings
 from app.embeddings import get_embedder
 from app.models import Document, DocumentAccess, DocumentCategory, DocumentChunk, User
 from app.permissions import visible_roles_for
-from app.services.editions import Edition, about_history, editions
+from app.services.editions import Edition, about_history, edition_year, editions
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +33,9 @@ class Source:
     text: str
     score: float
     # Which edition the document is, when it has others ("older 2020 edition, replaced
-    # by ..."). Hunter sees it in the title; citations keep the plain title.
+    # by ..."), else its year when known ("dated 2022"). Hunter sees it in the title, so it
+    # can tell which of two documents that disagree is newer; citations keep the plain
+    # title.
     edition: str = ""
 
     @property
@@ -293,11 +295,14 @@ def retrieve(
         _prefer_current(entries, found_editions, query)
         scored = sorted(entries, key=lambda e: e[2], reverse=True)
 
-    def note(doc_id: int) -> str:
-        edition = found_editions.get(doc_id)
-        return edition.note() if edition else ""
+    def note(doc: Document) -> str:
+        edition = found_editions.get(doc.id)
+        if edition:
+            return edition.note()
+        year = edition_year(doc)
+        return f"dated {year}" if year else ""
 
     return [
-        Source(c.id, d.id, d.title, c.page, c.text, round(score, 4), note(d.id))
+        Source(c.id, d.id, d.title, c.page, c.text, round(score, 4), note(d))
         for c, d, score in scored
     ]

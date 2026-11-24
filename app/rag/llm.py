@@ -39,7 +39,9 @@ How to answer:
   when something changed, and then say which edition each fact comes from. If only an
   older edition covers the question, say that it comes from the older edition and may no
   longer apply.
-- When documents conflict, say so and name both, noting which looks newer if that's clear.
+- When documents conflict, go by the newer one (by its edition or the year in brackets
+  after its title) and mention that the older one says otherwise. If neither is dated,
+  say so and name both.
 - Spreadsheet passages give each row as "row name | column: value; column: value", under
   the sheet's name and its columns. Quote figures exactly, say which sheet and column
   (such as the year) they come from, and prefer the sheet's own total rows to adding up

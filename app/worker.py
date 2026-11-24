@@ -157,6 +157,21 @@ def maybe_embed(db) -> None:
         log.info("community %s, search: %s", require_community(), run.summary())
 
 
+def maybe_fingerprint(db) -> None:
+    """Read documents indexed before editions were told apart by their text."""
+    from app.services import editions
+
+    try:
+        done = editions.fill_missing(db)
+        db.commit()
+    except Exception:
+        db.rollback()
+        log.exception("fingerprinting documents failed")
+        return
+    if done:
+        log.info("community %s, documents fingerprinted: %d", require_community(), done)
+
+
 def community_ids() -> list[int]:
     with get_engine().connect() as conn:  # communities has no row-level security
         return list(conn.scalars(select(Community.id).order_by(Community.id)))
@@ -189,6 +204,7 @@ def _run_once(*, force_sync: bool) -> int:
         maybe_sort_documents(db)
         maybe_read_minutes(db)
         maybe_embed(db)
+        maybe_fingerprint(db)
         prune(db)
         return sent
     finally:
