@@ -713,7 +713,7 @@ def test_only_folders_the_person_can_see(adding, client_for, db):
 
 def test_files_the_portal_cant_read_are_refused(adding, client_for):
     board = client_for(Role.BOARD)
-    resp = _add(board, "Everyone", ("budget.xlsx", b"x"))
+    resp = _add(board, "Everyone", ("budget.numbers", b"x"))
     assert resp.status_code == 400 and "can only read" in resp.text and adding.uploads == 0
 
 
@@ -744,3 +744,16 @@ def test_names_and_years():
     assert doc_adding.year_for("Minutes 2025-12-01.pdf", today) == "2025"
     assert doc_adding.year_for("Minutes Nov 12.pdf", today) == "2026"
     assert doc_adding.year_for("Budget 120250.pdf", today) == "2026"  # not a year on its own
+
+
+def test_sync_reads_spreadsheets(dropbox, db):
+    from tests.test_spreadsheets import budget_xlsx
+
+    dropbox.add("/HOA Portal/Everyone/Budget/Budget workbook.xlsx", budget_xlsx())
+    dropbox.add("/HOA Portal/Everyone/Pool/Schedule.csv", b"Week,Guard\nJune 1,Alex\n")
+    result = store_sync.sync(db)
+    assert result.error == "" and not result.skipped
+    docs = _docs(db)
+    budget = docs["/HOA Portal/Everyone/Budget/Budget workbook.xlsx"]
+    assert budget.status == "ready" and budget.title == "Budget workbook"
+    assert docs["/HOA Portal/Everyone/Pool/Schedule.csv"].status == "ready"

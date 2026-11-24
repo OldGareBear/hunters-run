@@ -10,9 +10,18 @@ ALLOWED_TYPES = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
     "text/plain": ".txt",
     "text/markdown": ".md",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.ms-excel": ".xls",
+    "text/csv": ".csv",
 }
 EXTENSIONS = {v: k for k, v in ALLOWED_TYPES.items()}
 DOCX_TYPE = EXTENSIONS[".docx"]
+XLSX_TYPE = EXTENSIONS[".xlsx"]
+XLS_TYPE = EXTENSIONS[".xls"]
+CSV_TYPE = EXTENSIONS[".csv"]
+SHEET_KINDS = {XLSX_TYPE: "xlsx", XLS_TYPE: "xls", CSV_TYPE: "csv"}
+OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+KINDS_LABEL = "a PDF, Word (.docx), Excel (.xlsx or .xls), .csv, .txt or .md file"
 
 
 class ExtractionError(Exception):
@@ -32,6 +41,18 @@ def sniff_content_type(filename: str, data: bytes, declared: str | None) -> str:
         return "application/pdf"
     if data.startswith(b"PK\x03\x04") and lower.endswith(".docx"):
         return DOCX_TYPE
+    if data.startswith(b"PK\x03\x04") and lower.endswith(".xlsx"):
+        return XLSX_TYPE
+    if data.startswith(OLE_MAGIC) and lower.endswith(".xls"):
+        return XLS_TYPE
+    if lower.endswith(".csv"):
+        from app.ingest.sheets import SheetError, decode_csv
+
+        try:
+            decode_csv(data)
+        except SheetError as exc:
+            raise ExtractionError(str(exc)) from exc
+        return CSV_TYPE
     for ext in (".txt", ".md"):
         if lower.endswith(ext):
             try:
@@ -39,7 +60,7 @@ def sniff_content_type(filename: str, data: bytes, declared: str | None) -> str:
             except UnicodeDecodeError as exc:
                 raise ExtractionError("Text files must be UTF-8.") from exc
             return EXTENSIONS[ext]
-    raise ExtractionError("Unsupported file type. Upload a PDF, Word (.docx), .txt or .md file.")
+    raise ExtractionError(f"Unsupported file type. Upload {KINDS_LABEL}.")
 
 
 def extract_pages(data: bytes, content_type: str) -> list[Page]:
@@ -49,6 +70,8 @@ def extract_pages(data: bytes, content_type: str) -> list[Page]:
         return _docx(data)
     if content_type in ("text/plain", "text/markdown"):
         return [Page(None, data.decode("utf-8"))]
+    if content_type in SHEET_KINDS:
+        return _sheets(data, SHEET_KINDS[content_type])
     raise ExtractionError(f"Unsupported content type {content_type}")
 
 
@@ -83,3 +106,17 @@ def _docx(data: bytes) -> list[Page]:
         for row in table.rows:
             parts.append(" | ".join(cell.text for cell in row.cells))
     return [Page(None, "\n".join(parts))]
+
+
+def _sheets(data: bytes, kind: str) -> list[Page]:
+    """One Page per passage, with no page number: a citation names the sheet in its
+    text instead."""
+    from app.ingest.sheets import SheetError, sheet_texts
+
+    try:
+        texts = sheet_texts(data, kind)
+    except SheetError as exc:
+        raise ExtractionError(str(exc)) from exc
+    if not texts:
+        raise ExtractionError("No text found in this spreadsheet.")
+    return [Page(None, t) for t in texts]
