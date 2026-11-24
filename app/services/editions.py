@@ -2,11 +2,18 @@
 
 Associations keep old copies on purpose ("Handbook, 2020" beside "Handbook 2026"), and the
 history is worth having: "when did this rule start?" But day to day, Hunter should answer
-from the newest one. Nothing has to be marked by hand: two documents are editions of one
-another when their titles match once years and words like "revised" or "copy" are taken
-out, and they're in the same kind of document (the taxonomy). The one with the latest
-year is the current edition. Without a year in the title, the folder path or the
-document's own date, a document isn't treated as an edition of anything.
+from the newest one. Nothing has to be marked by hand, and volunteer boards name and file
+things however they like, so two documents are editions of one another when either
+
+- their titles match once years and words like "revised" or "copy" are taken out, and
+  they're in the same kind of document (the taxonomy), or
+- most of their text is the same (a "Homeowners Manual" filed with the bylaws and a
+  "Handbook 2026" in another folder), whatever they're called or wherever they sit.
+
+The one with the latest year is the current edition. The year comes from the title or
+file name, else from the document's own words ("Revised March 2022" on its cover), else
+its date, else its folder path. A date the board set by hand comes first. Without any of
+these, a document isn't treated as an edition of anything; setting its date fixes that.
 
 Series that are meant to pile up (minutes, statements, letters, applications) are never
 editions of each other, even when their titles match.
@@ -14,13 +21,16 @@ editions of each other, even when their titles match.
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Document, DocumentAccess, User, as_utc
+from app.config import get_settings
+from app.models import Document, DocumentAccess, DocumentChunk, User, as_utc
 from app.permissions import visible_roles_for
 
 # Kinds of documents where each one stands alone, however alike the titles.
@@ -61,13 +71,121 @@ def family_key(title: str) -> str:
 
 
 def edition_year(doc: Document) -> int | None:
-    """The year of this edition: the latest year in its title or file name, else in its
-    folder path, else its own date."""
-    for text in (f"{doc.title} {doc.filename}", doc.source_path or ""):
-        years = [int(y) for y in _YEAR.findall(text)]
-        if years:
-            return max(years)
-    return doc.doc_date.year if doc.doc_date else None
+    """The year of this edition: a date the board set by hand, else the latest year in its
+    title or file name, else one its own text gives (text_year), else its date, else the
+    latest in its folder path (a year folder may only say when it was filed)."""
+    if doc.sorted_by == "manual" and doc.doc_date:
+        return doc.doc_date.year
+    years = [int(y) for y in _YEAR.findall(f"{doc.title} {doc.filename}")]
+    if years:
+        return max(years)
+    if doc.text_year:
+        return doc.text_year
+    if doc.doc_date:
+        return doc.doc_date.year
+    years = [int(y) for y in _YEAR.findall(doc.source_path or "")]
+    return max(years) if years else None
+
+
+# --- What the document says about itself, and what it says ---------------------------
+# A year next to words like these, on the first pages, is the edition's own date.
+_DATED = re.compile(
+    r"\b(?:revised|revision|rev\.|updated|update|effective|adopted|amended|approved|"
+    r"published|edition|issued|copyright|\(c\)|©)\W{0,3}(?:[a-z]+\.?\W{1,3}){0,3}?"
+    r"(?:\d{1,2}\W{1,3})?(19[5-9]\d|20\d\d)(?!\d)",
+    re.IGNORECASE,
+)
+_YEAR_EDITION = re.compile(r"(?<!\d)(19[5-9]\d|20\d\d)\s+(?:edition|revision|update)\b", re.I)
+FIRST_PASSAGES = 3
+
+
+def year_in_text(passages: list[str], *, latest: int) -> int | None:
+    """The edition's year as its own first pages give it ("Revised March 2022", "2022
+    Edition"), else the latest year on its first page. Years after `latest` (a rule that
+    runs "through 2030") don't count."""
+    opening = passages[:FIRST_PASSAGES]
+    found = [
+        int(y)
+        for text in opening
+        for pattern in (_DATED, _YEAR_EDITION)
+        for y in pattern.findall(text)
+    ]
+    if not found and opening:
+        found = [int(y) for y in _YEAR.findall(opening[0])]
+    found = [y for y in found if y <= latest]
+    return max(found) if found else None
+
+
+# Fingerprints: the smallest hashes of the document's runs of SHINGLE words. Two editions
+# that keep most of their wording share most of them; documents that only cover the same
+# subject share almost none. KEEP of them estimate how much text two documents share.
+SHINGLE = 5
+KEEP = 200
+_MIN_WORDS = 150  # shorter than this, there's too little text to tell copies apart
+_WORD = re.compile(r"[a-z0-9]+")
+
+
+def _hash(text: str) -> int:
+    return int.from_bytes(hashlib.blake2b(text.encode(), digest_size=8).digest()) >> 1
+
+
+def fingerprint(passages: Iterable[str]) -> list[int]:
+    """A short summary of the text that two editions share most of (empty for a document
+    too short to compare). Passages overlap a little; repeated runs count once."""
+    words = _WORD.findall(" ".join(passages).lower())
+    if len(words) < _MIN_WORDS:
+        return []
+    runs = {_hash(" ".join(words[i : i + SHINGLE])) for i in range(len(words) - SHINGLE + 1)}
+    return sorted(runs)[:KEEP]
+
+
+def shared(a: list[int], b: list[int]) -> float:
+    """About what share of their combined text two documents have in common (0 to 1)."""
+    if not a or not b:
+        return 0.0
+    sa, sb = set(a), set(b)
+    if len(sa & sb) < 4:
+        return 0.0
+    union = sorted(sa | sb)[: min(KEEP, len(sa), len(sb))]
+    return sum(1 for h in union if h in sa and h in sb) / len(union)
+
+
+def read_text(db: Session, doc: Document) -> None:
+    """Note the document's fingerprint and own year from its passages: when it's indexed,
+    and for documents indexed before there were fingerprints (fill_missing)."""
+    passages = list(
+        db.scalars(
+            select(DocumentChunk.text)
+            .where(DocumentChunk.document_id == doc.id)
+            .order_by(DocumentChunk.ordinal)
+        )
+    )
+    note_text(doc, passages)
+
+
+def note_text(doc: Document, passages: list[str]) -> None:
+    from app.services.events import local_today
+
+    doc.fingerprint = fingerprint(passages)
+    doc.text_year = year_in_text(passages, latest=local_today().year + 1)
+
+
+def fill_missing(db: Session, *, limit: int = 100) -> int:
+    """Fingerprint documents indexed before there were fingerprints, `limit` a pass."""
+    docs = list(
+        db.scalars(
+            select(Document)
+            .where(
+                Document.status == "ready",
+                Document.deleted_at.is_(None),
+                Document.fingerprint.is_(None),
+            )
+            .limit(limit)
+        )
+    )
+    for doc in docs:
+        read_text(db, doc)
+    return len(docs)
 
 
 @dataclass(frozen=True)
@@ -99,16 +217,40 @@ def editions(db: Session, user: User | None = None) -> dict[int, Edition]:
             .where(DocumentAccess.document_id == Document.id, DocumentAccess.role.in_(roles))
             .exists()
         )
-    families: dict[tuple[str, str], list[tuple[int, Document]]] = {}
+    dated: list[tuple[int, Document]] = []
     for doc in db.scalars(q):
-        category = doc.primary_category
-        if _is_series(category, doc.title):
+        if _is_series(doc.primary_category, doc.title):
             continue
-        key = family_key(doc.title)
         year = edition_year(doc)
-        if not key or year is None:
+        if year is not None:
+            dated.append((year, doc))
+
+    # Join documents into families: by title within a kind of document, and by text.
+    parent = list(range(len(dated)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    by_title: dict[tuple[str, str], int] = {}
+    for i, (_, doc) in enumerate(dated):
+        key = family_key(doc.title)
+        if key:
+            group = (doc.primary_category.split(".", 1)[0], key)
+            parent[root(i)] = root(by_title.setdefault(group, i))
+    threshold = get_settings().edition_shared_text
+    prints = [doc.fingerprint or [] for _, doc in dated]
+    for i in range(len(dated)):
+        if not prints[i]:
             continue
-        families.setdefault((category.split(".", 1)[0], key), []).append((year, doc))
+        for j in range(i + 1, len(dated)):
+            if prints[j] and root(i) != root(j) and shared(prints[i], prints[j]) >= threshold:
+                parent[root(j)] = root(i)
+    families: dict[int, list[tuple[int, Document]]] = {}
+    for i, member in enumerate(dated):
+        families.setdefault(root(i), []).append(member)
 
     out: dict[int, Edition] = {}
     for members in families.values():

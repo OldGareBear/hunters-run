@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from sqlalchemy import select
 
 from app.models import Document
@@ -102,3 +104,76 @@ def test_document_page_points_to_the_current_edition(client_for, db, make_user):
     assert "This is the 2020 edition" in page and f'href="/documents/{new.id}"' in page
     assert "Current edition (2026)" in owner.get(f"/documents/{new.id}").text
     assert db.scalar(select(Document).where(Document.id == new.id)) is not None
+
+
+# Long enough to compare: the same rules in two editions, worded alike.
+BODY = " ".join(
+    f"Rule {i}: residents keep the {w} area tidy and report any {w} problem to the office."
+    for i, w in enumerate(["pool", "lawn", "trash", "parking", "fence", "porch", "dock"] * 4)
+)
+OTHER = " ".join(
+    f"Section {i}: the board meets in {m} to review the {m} budget and reserve study."
+    for i, m in enumerate(["January", "April", "July", "October"] * 6)
+)
+
+
+def test_year_from_the_documents_own_words():
+    assert ed.year_in_text(["Homeowners Manual\nRevised March 2022\nWelcome"], latest=2027) == 2022
+    assert ed.year_in_text(["The 2019 Edition of the manual"], latest=2027) == 2019
+    # Adopted long ago, revised since: the latest such year.
+    assert ed.year_in_text(["Adopted 1998. Amended June 4, 2021."], latest=2027) == 2021
+    # Nothing that says so: the latest year on the first page, but not one in the future.
+    assert ed.year_in_text(["Fees for 2023, rising in 2035"], latest=2027) == 2023
+    assert ed.year_in_text(["No dates here"], latest=2027) is None
+
+
+def test_fingerprints_tell_editions_from_documents_on_the_same_subject():
+    a = ed.fingerprint([BODY + " Questions go to Acme."])
+    b = ed.fingerprint(["New layout. " + BODY + " Questions go to Birch."])
+    assert ed.shared(a, b) > 0.6
+    assert ed.shared(a, ed.fingerprint([OTHER])) == 0
+    assert ed.fingerprint(["Too short to compare."]) == []
+
+
+def test_editions_found_by_their_text_whatever_they_are_called(db, make_user):
+    admin = make_user(Role.ADMIN, "admin@example.com")
+    owner = make_user(Role.HOMEOWNER, "owner@example.com")
+    old = _doc(db, admin, "Community Homeowners Manual", "Revised 2022. " + BODY + " " + OLD)
+    new = _doc(db, admin, "Community_Handbook_2026", BODY + " " + NEW)
+    other = _doc(db, admin, "Board Procedures", "Effective 2024. " + OTHER)
+    assert old.text_year == 2022 and old.fingerprint
+
+    found = ed.editions(db, owner)
+    assert found[old.id].current_id == new.id and not found[old.id].is_current
+    assert other.id not in found
+
+    sources = retrieve(db, owner, "Who is the management contact?", min_score=-1)
+    labels = {s.document_id: s.label for s in sources}
+    assert sources[0].document_id == new.id
+    assert "older 2022 edition, replaced by the 2026 edition" in labels[old.id]
+    if other.id in labels:
+        assert labels[other.id].endswith("[dated 2024]")
+
+
+def test_a_date_set_by_hand_wins(db, make_user):
+    admin = make_user(Role.ADMIN, "admin@example.com")
+    old = _doc(db, admin, "Community Homeowners Manual", BODY + " " + OLD)
+    new = _doc(db, admin, "Community_Handbook_2026", BODY + " " + NEW)
+    assert ed.editions(db) == {}  # the manual gives no year, so it's left alone
+    doc_tagging.set_by_hand(db, old, ["governance.rules"], admin, doc_date=date(2022, 5, 1))
+    db.commit()
+    found = ed.editions(db)
+    assert found[old.id].year == 2022 and found[new.id].is_current
+
+
+def test_documents_indexed_before_fingerprints_are_read_by_the_worker(db, make_user):
+    admin = make_user(Role.ADMIN, "admin@example.com")
+    doc = _doc(db, admin, "Community Homeowners Manual", "Revised 2022. " + BODY)
+    doc.fingerprint, doc.text_year = None, None
+    db.commit()
+    assert ed.fill_missing(db) == 1
+    db.commit()
+    db.expire_all()
+    doc = db.get(Document, doc.id)
+    assert doc.fingerprint and doc.text_year == 2022
+    assert ed.fill_missing(db) == 0

@@ -205,6 +205,11 @@ class Document(CommunityOwned, Base):
     # The file contents last read for action items, when it's minutes: see
     # app/services/action_items.py. Changed minutes are read again.
     actions_read_sha256: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    # What its text says about which document it is: see app/services/editions.py. A
+    # fingerprint of its wording (null until read; [] when too short to compare), and the
+    # year its own first pages give ("Revised March 2022").
+    fingerprint: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
+    text_year: Mapped[int | None] = mapped_column(Integer)
 
     uploaded_by: Mapped[User | None] = relationship()
     access: Mapped[list[DocumentAccess]] = relationship(

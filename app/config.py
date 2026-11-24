@@ -229,6 +229,9 @@ class Settings(BaseSettings):
     # one) counts for this much of its score, unless the question asks about history
     # ("when did ...", "used to", a year). 1 turns it off. See app/services/editions.py.
     search_older_edition_weight: float = Field(default=0.3, gt=0, le=1)
+    # Two documents whose wording is at least this much the same are editions of one
+    # another, whatever they're called or wherever they're filed. 1 turns it off.
+    edition_shared_text: float = Field(default=0.2, gt=0, le=1)
 
     # --- Embeddings ---------------------------------------------------------
     embedding_provider: Literal["hashing", "voyage"] = "hashing"

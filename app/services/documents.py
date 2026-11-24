@@ -17,6 +17,7 @@ from app.ingest.chunk import chunk_pages
 from app.ingest.extract import ExtractionError, extract_pages, sniff_content_type
 from app.models import Document, DocumentAccess, DocumentChunk, User
 from app.permissions import SHAREABLE_ROLES, Role
+from app.services import editions
 from app.storage import get_storage
 
 log = logging.getLogger(__name__)
@@ -146,6 +147,7 @@ def index_document(db: Session, doc: Document, data: bytes | None = None) -> Non
             )
         )
     doc.page_count = max((p.number or 0) for p in pages) or None
+    editions.note_text(doc, [c.text for c in chunks])
     doc.status, doc.error = "ready", ""
 
 
