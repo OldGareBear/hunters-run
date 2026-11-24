@@ -145,3 +145,8 @@ a.pill { text-decoration: none; }
 .msg .body ul, .msg .body ol { margin: 0 0 .5rem; padding-left: 1.3rem; }
 .msg .body li { margin: 0 0 .3rem; }
 .msg .body code { font-size: .9em; background: var(--pill); padding: 0 .25rem; border-radius: 4px; }
+.event { display: flex; gap: 1rem; padding: .6rem 0; border-top: 1px solid var(--line); }
+.event:first-of-type { border-top: 0; }
+.event-when { min-width: 8.5rem; } .event-what { flex: 1; }
+.pre { white-space: pre-line; }
+@media (max-width: 560px) { .event { flex-direction: column; gap: .25rem; } }

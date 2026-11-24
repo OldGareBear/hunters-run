@@ -68,6 +68,8 @@ class Perm(StrEnum):
     FORMS_FILL = "forms.fill"
     # Build forms, choose who gets submissions, and read every submission.
     FORMS_MANAGE = "forms.manage"
+    # Add, change and call off events on the community calendar (everyone sees it).
+    EVENTS_MANAGE = "events.manage"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {
@@ -88,6 +90,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.AMENITIES_CONFIGURE,
             Perm.FORMS_FILL,
             Perm.FORMS_MANAGE,
+            Perm.EVENTS_MANAGE,
         }
     ),
     Role.MANAGEMENT: frozenset(
@@ -100,6 +103,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.RESERVATIONS_MANAGE,
             Perm.DUTIES_MANAGE,
             Perm.INBOX_VIEW,
+            Perm.EVENTS_MANAGE,
         }
     ),
     Role.HOMEOWNER: frozenset(
