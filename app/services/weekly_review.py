@@ -64,7 +64,8 @@ from app.models import (
 )
 from app.permissions import Perm, Role, can_view_document, has_perm
 from app.services import chat_limits, inbound_email
-from app.services.duties import OUTSIDE_ROLES, occurrences
+from app.services import offices as office_service
+from app.services.duties import OUTSIDE_ROLES, occurrences, owner_label
 from app.services.reservations import tz
 
 log = logging.getLogger(__name__)
@@ -88,11 +89,17 @@ class Person:
     name: str
     role: str
     user: User | None = None
+    offices: tuple[str, ...] = ()  # office names, like "Treasurer"
+
+    @property
+    def office_keys(self) -> set[str]:
+        return set(self.user.offices or []) if self.user else set()
 
     @property
     def label(self) -> str:
         role = {"admin": "admin", "board": "board member", "management": "management"}
-        return f"{self.name} ({role.get(self.role, self.role)})"
+        parts = [role.get(self.role, self.role), *self.offices]
+        return f"{self.name} ({', '.join(parts)})"
 
 
 @dataclass
@@ -192,10 +199,12 @@ def _people(db: Session) -> tuple[list[Person], list[Person]]:
         )
         .order_by(User.id)
     )
+    names = {o.key: o.name for o in office_service.offices(db)}
     board: list[Person] = []
     management: list[Person] = []
     for u in users:
-        person = Person(f"u{u.id}", u.email.lower(), u.display_name, u.role, u)
+        held = tuple(names[k] for k in names if k in (u.offices or []))
+        person = Person(f"u{u.id}", u.email.lower(), u.display_name, u.role, u, held)
         (management if u.role == Role.MANAGEMENT.value else board).append(person)
     taken = {p.email for p in board + management}
     for i, email in enumerate(get_settings().management_notify_list):
@@ -321,6 +330,11 @@ def usual_owners(duty: Duty, aud: Audience) -> list[str]:
         elif owner in (Role.BOARD.value, Role.ADMIN.value) and aud.name == "board":
             wanted = [p.key for p in aud.people if p.role == owner]
             keys += wanted or [p.key for p in aud.people]
+        elif owner.startswith(office_service.PREFIX) and aud.name == "board":
+            # Whoever holds the office now; the whole board while no one does.
+            key = owner[len(office_service.PREFIX) :]
+            wanted = [p.key for p in aud.people if key in p.office_keys]
+            keys += wanted or [p.key for p in aud.people]
         elif owner in OUTSIDE_ROLES and aud.name == "board":
             # The lawyer or accountant isn't on the portal; the board is who calls them.
             keys += [p.key for p in aud.people]
@@ -418,7 +432,13 @@ def build_prompt(aud: Audience, items: list[CalendarItem], today: date) -> str:
     lines += [f"- {p.key}: {p.label}" for p in aud.people]
     lines += ["", "Calendar (ids, due dates, and who usually does it):"]
     for c in items:
-        hint = ", ".join(c.duty.owners) or "not set"
+        hint = (
+            ", ".join(
+                f"the {owner_label(o)} office" if o.startswith(office_service.PREFIX) else o
+                for o in c.duty.owners
+            )
+            or "not set"
+        )
         tags = [
             t for t, on in (("required", c.required), ("hard deadline", c.duty.hard_deadline)) if on
         ]

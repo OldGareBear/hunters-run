@@ -31,11 +31,12 @@
 {% endif %}
 <section class="card">
   <h2>Accounts</h2>
+  {% if has_perm(user, Perm.USERS_MANAGE) %}<p class="muted small"><a href="/admin/offices">Board offices</a>: set who is President, Treasurer, an ARB member and so on.</p>{% endif %}
   <table class="table">
     <thead><tr><th>Name</th><th>Role</th><th>Unit</th><th>Last sign-in</th><th>Status</th>{% if has_perm(user, Perm.USERS_MANAGE) %}<th></th>{% endif %}</tr></thead>
     <tbody>{% for p in people %}
       <tr class="{% if not p.is_active %}inactive{% endif %}">
-        <td>{{ p.display_name }}<div class="muted small">{{ p.email }}</div></td>
+        <td>{{ p.display_name }}<div class="muted small">{{ p.email }}</div>{% for k, name in office_names.items() if k in (p.offices or []) %}<span class="pill">{{ name }}</span> {% endfor %}</td>
         <td>
           {% if has_perm(user, Perm.USERS_MANAGE) and p.id != user.id %}
           <form method="post" action="/admin/users/{{ p.id }}/role" class="inline">

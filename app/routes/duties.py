@@ -15,6 +15,7 @@ from app.security.auth import require_perm
 from app.services import action_items
 from app.services import duties as duty_service
 from app.services import duty_suggestions as suggestions
+from app.services import offices as office_service
 from app.web import redirect, render
 
 router = APIRouter(prefix="/duties")
@@ -37,6 +38,7 @@ def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
     duties = _all(db)
     waiting = suggestions.open_for(db, user)
     names = {u.email: u.full_name for u in action_items.people(db).values() if u.full_name}
+    names.update(office_service.labels(db))
     return render(
         request,
         "duties/list.html",
