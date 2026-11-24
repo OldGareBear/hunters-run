@@ -380,6 +380,9 @@ class ChatMessage(CommunityOwned, Base):
     content: Mapped[str] = mapped_column(Text)
     # [{"n": 1, "document_id": 3, "title": "...", "page": 2, "quote": "..."}]
     citations: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    # Buttons under an answer, for the asker to press: [{"kind": "booking", "space": ...,
+    # "start": "2027-03-05T17:00", "minutes": 60, ...}] (app.services.booking_tools).
+    actions: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
     answered: Mapped[bool] = mapped_column(Boolean, default=True)
     model: Mapped[str] = mapped_column(String(80), default="")
     created_at: Mapped[datetime] = _ts(default=utcnow)

@@ -13,6 +13,7 @@ from app.models import ChatMessage, Conversation, User
 from app.rag.llm import NO_SOURCES_ANSWER, AnswerTookTooLong, get_llm
 from app.rag.retrieval import Source, retrieve
 from app.services import chat_limits
+from app.services.booking_tools import BookingTools
 
 log = logging.getLogger(__name__)
 
@@ -96,7 +97,13 @@ def ask(db: Session, user: User, conv: Conversation, question: str) -> ChatMessa
         previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
         if previous:
             sources = retrieve(db, user, f"{previous}\n{question}", rewrite=False)
-    if not sources:
+    # Someone who can book can also ask about open times, which no document answers.
+    tools = BookingTools.for_user(db, user)
+    if not sources and tools is not None:
+        recent = " ".join(m["content"] for m in history[-2:] if m["role"] == "user")
+        if not tools.about_bookings(f"{recent} {question}"):
+            tools = None
+    if not sources and tools is None:
         reply = ChatMessage(
             conversation_id=conv.id,
             role="assistant",
@@ -109,7 +116,7 @@ def ask(db: Session, user: User, conv: Conversation, question: str) -> ChatMessa
         return reply
 
     try:
-        result = get_llm().answer(question=question, history=history, sources=sources)
+        result = get_llm().answer(question=question, history=history, sources=sources, tools=tools)
     except AnswerTookTooLong as slow:
         # Billed even though nobody saw it, so it counts like an answer: otherwise slow
         # answers could be repeated without limit past the budget.
@@ -139,12 +146,14 @@ def ask(db: Session, user: User, conv: Conversation, question: str) -> ChatMessa
     for c in result.citations:
         quotes.setdefault(c.source_index, c.cited_text)
     text, citations = _render(result.text, sources, quotes)
+    actions = [] if result.refused or tools is None else list(tools.proposals)
     reply = ChatMessage(
         conversation_id=conv.id,
         role="assistant",
         content=text,
         citations=citations,
-        answered=bool(citations) and not result.refused,
+        actions=actions,
+        answered=bool(citations or actions) and not result.refused,
         model=result.model,
     )
     db.add(reply)

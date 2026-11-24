@@ -48,6 +48,16 @@
             {% endfor %}
           </ol>
           {% endif %}
+          {% for a in m.actions or [] if a.kind == "booking" %}
+          <form method="post" action="/reservations/{{ a.space }}" class="booking-offer">
+            {{ csrf_input(request) }}
+            <input type="hidden" name="start" value="{{ a.start }}">
+            <input type="hidden" name="minutes" value="{{ a.minutes }}">
+            <input type="hidden" name="purpose" value="{{ a.purpose }}">
+            <span>{{ a.space_name }}, {{ a.when }}</span>
+            <button class="primary">{{ "Send request" if a.approval else "Book it" }}</button>
+          </form>
+          {% endfor %}
           {% if m.role == "assistant" and not m.answered and has_perm(user, Perm.ASK_MANAGEMENT) %}
           <p class="escalate-hint">Not what you needed? <a href="/chat/{{ conv.id }}/escalate">Send this question to management</a>.</p>
           {% endif %}

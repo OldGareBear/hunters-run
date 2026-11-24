@@ -319,7 +319,16 @@ def check_household(
 # --- Actions ---------------------------------------------------------------------
 
 
-def book(
+@dataclass
+class Checked:
+    group: AmenityGroup
+    name: str
+    end: datetime
+    household: str
+    purpose: str
+
+
+def check_booking(
     db: Session,
     *,
     user: User,
@@ -329,7 +338,9 @@ def book(
     purpose: str = "",
     block: bool = False,
     now: datetime | None = None,
-) -> Reservation:
+    lock: bool = False,
+) -> Checked:
+    """Every rule a booking must pass, without making it. Raises ReservationError."""
     now = now or utcnow()
     found = find_space(space)
     if found is None:
@@ -348,7 +359,8 @@ def book(
         raise ReservationError("Add a reason, for example 'Court resurfacing'.")
 
     end = check_slot(group, start, minutes, now, block=block)
-    _lock(db, group.key)
+    if lock:
+        _lock(db, group.key)
     clash = _overlapping(db, space, start, end, None)
     if clash:
         if block:
@@ -361,7 +373,32 @@ def book(
     household = "block" if block else user.household
     if not block:
         check_household(db, group, household, start, end, now)
+    return Checked(group, name, end, household, purpose)
 
+
+def book(
+    db: Session,
+    *,
+    user: User,
+    space: str,
+    start: datetime,
+    minutes: int,
+    purpose: str = "",
+    block: bool = False,
+    now: datetime | None = None,
+) -> Reservation:
+    c = check_booking(
+        db,
+        user=user,
+        space=space,
+        start=start,
+        minutes=minutes,
+        purpose=purpose,
+        block=block,
+        now=now,
+        lock=True,
+    )
+    group, name, end, household, purpose = c.group, c.name, c.end, c.household, c.purpose
     pending = group.rules.requires_approval and not block
     r = Reservation(
         amenity_group=group.key,
