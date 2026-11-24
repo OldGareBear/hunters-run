@@ -23,7 +23,7 @@ class RecordingLLM:
     def __init__(self):
         self.calls = []
 
-    def answer(self, *, question, history, sources):
+    def answer(self, *, question, history, sources, tools=None):
         self.calls.append({"question": question, "history": history, "sources": sources})
         return Answer("Here you go.[[src:0]]", [Citation(0, sources[0].text[:40])], model="fake")
 

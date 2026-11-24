@@ -73,6 +73,7 @@ tr.inactive { opacity: .55; }
 .sources { margin: .5rem 0 0; padding-left: 0; list-style: none; font-size: .88rem; }
 .sources li { margin-bottom: .4rem; }
 .sources .n { color: var(--muted); }
+.booking-offer { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .6rem 0 0; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: 8px; }
 .sources blockquote { margin: .25rem 0 0 1.6rem; color: var(--muted); border-left: 3px solid var(--line); padding-left: .6rem; }
 .escalate-hint { font-size: .9rem; margin-top: .5rem; }
 .ask { display: flex; gap: .75rem; align-items: flex-end; }
