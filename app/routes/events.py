@@ -62,7 +62,14 @@ def ics(
     )
 
 
-def _form(request: Request, event: Event | None, status: int = 200, **values):
+def _form(
+    request: Request,
+    event: Event | None,
+    status: int = 200,
+    error: str = "",
+    errors: list[str] | None = None,
+    **values,
+):
     if event is not None and not values:
         values = {
             "title": event.title,
@@ -80,6 +87,8 @@ def _form(request: Request, event: Event | None, status: int = 200, **values):
         request,
         "events/form.html",
         status,
+        error=error,
+        errors=errors,
         event=event,
         v=values,
         kinds=svc.KINDS,
@@ -128,7 +137,7 @@ def create(
     try:
         fields = svc.parse_fields(**values)
     except svc.EventError as exc:
-        return _form(request, None, 400, error=str(exc), errors=exc.errors, **values)
+        return _form(request, None, 400, errors=exc.errors, **values)
     event = svc.save(db, fields, by=user)
     audit(db, "event.added", actor=user, target_type="event", target_id=event.id,
           request=request, title=event.title)  # fmt: skip
@@ -169,7 +178,7 @@ def update(
     try:
         fields = svc.parse_fields(**values)
     except svc.EventError as exc:
-        return _form(request, event, 400, error=str(exc), errors=exc.errors, **values)
+        return _form(request, event, 400, errors=exc.errors, **values)
     svc.save(db, fields, by=user, event=event)
     audit(db, "event.updated", actor=user, target_type="event", target_id=event.id,
           request=request, title=event.title)  # fmt: skip

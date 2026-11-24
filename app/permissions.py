@@ -70,6 +70,8 @@ class Perm(StrEnum):
     FORMS_MANAGE = "forms.manage"
     # Add, change and call off events on the community calendar (everyone sees it).
     EVENTS_MANAGE = "events.manage"
+    # Write the notes Hunter reads with every question (who's filling in, and so on).
+    HUNTER_NOTES_MANAGE = "hunter_notes.manage"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {
@@ -91,6 +93,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.FORMS_FILL,
             Perm.FORMS_MANAGE,
             Perm.EVENTS_MANAGE,
+            Perm.HUNTER_NOTES_MANAGE,
         }
     ),
     Role.MANAGEMENT: frozenset(
@@ -104,6 +107,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.DUTIES_MANAGE,
             Perm.INBOX_VIEW,
             Perm.EVENTS_MANAGE,
+            Perm.HUNTER_NOTES_MANAGE,
         }
     ),
     Role.HOMEOWNER: frozenset(

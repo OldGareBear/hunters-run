@@ -117,6 +117,7 @@ class LLM(Protocol):
         history: list[dict],
         sources: list[Source],
         tools: Tools | None = None,
+        notes: str = "",
     ) -> Answer: ...
 
     def context(self, *, request: str, sources: list[Source]) -> Answer: ...
@@ -188,7 +189,9 @@ class AnthropicLLM:
         history: list[dict],
         sources: list[Source],
         tools: Tools | None = None,
+        notes: str = "",
     ) -> Answer:
+        """notes: the board's notes for Hunter (app.services.hunter_notes.prompt)."""
         messages = [*history]
         messages.append(
             {
@@ -196,7 +199,7 @@ class AnthropicLLM:
                 "content": [*_document_blocks(sources), {"type": "text", "text": question}],
             }
         )
-        return self._complete(SYSTEM_PROMPT, messages, sources, tools)
+        return self._complete(SYSTEM_PROMPT, messages, sources, tools, notes)
 
     def context(self, *, request: str, sources: list[Source]) -> Answer:
         text = f"The homeowner's request to management:\n<request>\n{request}\n</request>"
@@ -214,12 +217,15 @@ class AnthropicLLM:
         messages: list[dict],
         sources: list[Source],
         tools: Tools | None = None,
+        notes: str = "",
     ) -> Answer:
         s = self.settings
         kwargs: dict = {
             "model": s.anthropic_model,
             "max_tokens": s.anthropic_max_tokens,
-            "system": system.format(hoa_name=s.hoa_name) + (tools.prompt() if tools else ""),
+            "system": system.format(hoa_name=s.hoa_name)
+            + (tools.prompt() if tools else "")
+            + notes,
             "output_config": {"effort": s.anthropic_effort},
         }
         if tools:
@@ -333,8 +339,11 @@ class OfflineLLM:
         history: list[dict],
         sources: list[Source],
         tools: Tools | None = None,
+        notes: str = "",
     ) -> Answer:
         if not sources:
+            if notes:
+                return Answer(f"From the board's notes:{notes}", model="offline")
             return Answer(NO_SOURCES_ANSWER, model="offline")
         q = set(_WORD.findall(question.lower()))
         best = sources[0]

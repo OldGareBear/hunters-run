@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Notes for Hunter{% endblock %}
+{% block content %}
+<div class="head-row"><h1>Notes for Hunter</h1><a class="button primary" href="/hunter-notes/new">Add a note</a></div>
+<p class="muted">Hunter reads these with every question and goes by them over the documents, so news can reach it before the documents catch up: who's filling in while the managing agent is away and how to reach them, a rule the board has just changed. Give a note an end date and Hunter stops using it after that day.</p>
+<section class="card">
+  <h2>On now</h2>
+  {% for n in on %}
+  <div class="note">
+    <strong>{{ n.title }}</strong> <span class="pill">{{ "Everyone" if n.audience == "everyone" else "Board and management" }}</span>
+    <div class="pre small">{{ n.body }}</div>
+    <div class="muted small">Updated {{ n.updated_at.strftime("%b") }} {{ n.updated_at.day }}, {{ n.updated_at.year }}{% if n.updated_by %} by {{ n.updated_by.display_name }}{% endif %}{% if n.ends_on %} · until {{ n.ends_on.strftime("%b") }} {{ n.ends_on.day }}, {{ n.ends_on.year }}{% endif %} · <a href="/hunter-notes/{{ n.id }}">Edit</a></div>
+  </div>
+  {% else %}
+  <p class="muted">No notes yet. Hunter answers from the documents alone.</p>
+  {% endfor %}
+</section>
+{% if ended %}
+<section class="card">
+  <h2>Ended</h2>
+  <p class="muted small">Hunter no longer uses these. Edit one to give it a new end date, or remove it.</p>
+  <ul>{% for n in ended %}<li>{{ n.title }} <span class="muted small">(ended {{ n.ends_on.strftime("%b") }} {{ n.ends_on.day }}, {{ n.ends_on.year }})</span> · <a href="/hunter-notes/{{ n.id }}">Edit</a></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}
