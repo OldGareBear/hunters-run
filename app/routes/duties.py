@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,15 @@ from app.web import redirect, render
 
 router = APIRouter(prefix="/duties")
 manager = require_perm(Perm.DUTIES_MANAGE)
+
+
+def _done(request: Request, url: str, message: str):
+    """Where a button on the Duties page lands. The page's script sends its buttons with
+    X-Requested-With: fetch and updates the row in place, so it gets the message alone;
+    without the script, the page reloads at the section it came from."""
+    if request.headers.get("x-requested-with") == "fetch":
+        return JSONResponse({"message": message})
+    return redirect(url, message)
 
 
 def _get(db: Session, duty_id: int) -> Duty:
@@ -215,7 +224,7 @@ def restore_suggestion(
           target_id=row.id, request=request, note=note[:300])  # fmt: skip
     db.commit()
     anchor = "action-items" if row.source == action_items.SOURCE else "suggestions"
-    return redirect(f"/duties#{anchor}", "Put back. Later checks will leave it alone.")
+    return _done(request, f"/duties#{anchor}", "Put back. Later checks will leave it alone.")
 
 
 @router.post("/suggestions/{suggestion_id}/add")
@@ -229,7 +238,8 @@ def add_as_is(
     row = _suggestion(db, user, suggestion_id)
     if row is None:
         raise HTTPException(404)
-    return _save(request, db, user, None, suggestions.form_values(row), row)
+    return _save(request, db, user, None, suggestions.form_values(row), row,
+                 done=("/duties#action-items", "Added to the calendar."))  # fmt: skip
 
 
 @router.post("/suggestions/{suggestion_id}/dismiss")
@@ -247,8 +257,8 @@ def dismiss(
           target_id=row.id, request=request)  # fmt: skip
     db.commit()
     if row.source == action_items.SOURCE:
-        return redirect("/duties#action-items", "Rejected. It won't be suggested again.")
-    return redirect("/duties#suggestions", "Dismissed. It won't be suggested again.")
+        return _done(request, "/duties#action-items", "Rejected. It won't be suggested again.")
+    return _done(request, "/duties#suggestions", "Dismissed. It won't be suggested again.")
 
 
 @router.get("/{duty_id}")
@@ -265,6 +275,7 @@ def _save(
     duty: Duty | None,
     values: dict,
     suggestion: DutySuggestion | None = None,
+    done: tuple[str, str] = ("/duties", "Saved."),
 ):
     try:
         fields = duty_service.parse_fields(**values)
@@ -286,7 +297,7 @@ def _save(
         request=request,
     )
     db.commit()
-    return redirect("/duties", "Saved.")
+    return _done(request, *done)
 
 
 @router.post("")
