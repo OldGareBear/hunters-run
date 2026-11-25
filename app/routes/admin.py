@@ -42,6 +42,7 @@ def invite(
     email: str = Form(...),
     role: str = Form(...),
     unit: str = Form(""),
+    full_name: str = Form(""),
     user: User = Depends(require_perm(Perm.USERS_VIEW)),
     db: Session = Depends(get_db),
 ):
@@ -52,7 +53,9 @@ def invite(
     if role_enum not in roles_user_may_invite(user):
         raise HTTPException(403)
     try:
-        inv = accounts.create_invite(db, email=email, role=role_enum, invited_by=user, unit=unit)
+        inv = accounts.create_invite(
+            db, email=email, role=role_enum, invited_by=user, unit=unit, full_name=full_name
+        )
     except accounts.AccountError as exc:
         return redirect("/admin/users", str(exc), "error")
     audit(
@@ -166,6 +169,35 @@ def set_unit(
     )
     db.commit()
     return redirect("/admin/users", f"Saved the unit for {target.display_name}.")
+
+
+@router.post("/users/{user_id}/name")
+def set_name(
+    request: Request,
+    user_id: int,
+    full_name: str = Form(""),
+    user: User = Depends(require_perm(Perm.USERS_VIEW)),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(404)
+    if not accounts.may_set_name(user, target):
+        raise HTTPException(403)
+    before = target.full_name
+    target.full_name = accounts.clean_name(full_name)
+    audit(
+        db,
+        "user.name_changed",
+        actor=user,
+        target_type="user",
+        target_id=target.id,
+        request=request,
+        before=before,
+        after=target.full_name,
+    )
+    db.commit()
+    return redirect("/admin/users", f"Saved the name for {target.display_name}.")
 
 
 @router.post("/users/{user_id}/active")

@@ -8,6 +8,7 @@
   <form method="post" action="/admin/invites" class="row">
     {{ csrf_input(request) }}
     <label class="grow">Email <input type="email" name="email" required></label>
+    <label>Name <span class="muted small">(optional)</span> <input type="text" name="full_name" maxlength="200" autocomplete="off"></label>
     <label>Unit <span class="muted small">(optional)</span> <input type="text" name="unit" maxlength="80" placeholder="e.g. 12B"></label>
     <label>Role
       <select name="role">{% for r in invite_roles %}<option value="{{ r.value }}" {% if r.value == "homeowner" %}selected{% endif %}>{{ r.label }}</option>{% endfor %}</select>
@@ -20,9 +21,9 @@
 <section class="card">
   <h2>Pending invites</h2>
   <table class="table">
-    <thead><tr><th>Email</th><th>Role</th><th>Expires</th><th></th></tr></thead>
+    <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Expires</th><th></th></tr></thead>
     <tbody>{% for i in invites %}
-      <tr><td>{{ i.email }}</td><td>{{ role_label(i.role) }}</td><td>{{ i.expires_at.strftime("%b %-d") }}</td>
+      <tr><td>{{ i.email }}</td><td>{{ i.full_name }}</td><td>{{ role_label(i.role) }}</td><td>{{ i.expires_at.strftime("%b %-d") }}</td>
       <td>{% if has_perm(user, Perm.USERS_MANAGE) or i.invited_by_id == user.id %}
         <form method="post" action="/admin/invites/{{ i.id }}/revoke" class="inline">{{ csrf_input(request) }}<button class="link danger">Revoke</button></form>{% endif %}</td></tr>
     {% endfor %}</tbody>
@@ -36,7 +37,10 @@
     <thead><tr><th>Name</th><th>Role</th><th>Unit</th><th>Last sign-in</th><th>Status</th>{% if has_perm(user, Perm.USERS_MANAGE) %}<th></th>{% endif %}</tr></thead>
     <tbody>{% for p in people %}
       <tr class="{% if not p.is_active %}inactive{% endif %}">
-        <td>{{ p.display_name }}<div class="muted small">{{ p.email }}</div>{% for k, name in office_names.items() if k in (p.offices or []) %}<span class="pill">{{ name }}</span> {% endfor %}</td>
+        <td>{% if may_set_name(user, p) %}
+          <form method="post" action="/admin/users/{{ p.id }}/name" class="inline unit-form">{{ csrf_input(request) }}
+            <input type="text" name="full_name" value="{{ p.full_name }}" maxlength="200" placeholder="Add a name" aria-label="Name for {{ p.email }}"><button class="link">Save</button></form>
+          {% else %}{{ p.display_name }}{% endif %}<div class="muted small">{{ p.email }}</div>{% for k, name in office_names.items() if k in (p.offices or []) %}<span class="pill">{{ name }}</span> {% endfor %}</td>
         <td>
           {% if has_perm(user, Perm.USERS_MANAGE) and p.id != user.id %}
           <form method="post" action="/admin/users/{{ p.id }}/role" class="inline">

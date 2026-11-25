@@ -50,8 +50,26 @@ def may_set_unit(actor: User, target: User) -> bool:
     )
 
 
+def clean_name(name: str) -> str:
+    return " ".join((name or "").split())[:200]
+
+
+def may_set_name(actor: User, target: User) -> bool:
+    """Anyone can set their own name. Admins can set anyone's; board and management can
+    set everyone's but an admin's, as they can when they invite someone."""
+    if target.id == actor.id or has_perm(actor, Perm.USERS_MANAGE):
+        return True
+    return has_perm(actor, Perm.USERS_INVITE_HOMEOWNER) and target.role != Role.ADMIN.value
+
+
 def create_invite(
-    db: Session, *, email: str, role: Role, invited_by: User | None, unit: str = ""
+    db: Session,
+    *,
+    email: str,
+    role: Role,
+    invited_by: User | None,
+    unit: str = "",
+    full_name: str = "",
 ) -> Invite:
     email = normalise_email(email)
     if get_user_by_email(db, email):
@@ -63,6 +81,7 @@ def create_invite(
     token = new_token()
     invite = Invite(
         email=email,
+        full_name=clean_name(full_name),
         role=role.value,
         unit=clean_unit(unit),
         token_hash=hash_token(token),
@@ -77,6 +96,7 @@ def create_invite(
         subject=f"You're invited to the {get_settings().hoa_name} portal",
         template="invite",
         kind="invite",
+        name=invite.full_name,
         link=f"{get_settings().base_url.rstrip('/')}/invite/{token}",
         role_label=role.label,
         inviter=invited_by.display_name if invited_by else "",
@@ -95,7 +115,7 @@ def accept_invite(db: Session, invite: Invite, *, full_name: str, password: str)
         raise AccountError("This invite has already been used.")
     user = User(
         email=invite.email,
-        full_name=full_name.strip()[:200],
+        full_name=clean_name(full_name),
         role=invite.role,
         unit=invite.unit,
         password_hash=hash_password(password),

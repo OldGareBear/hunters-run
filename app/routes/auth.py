@@ -65,7 +65,9 @@ def invite_form(request: Request, token: str, db: Session = Depends(get_db)):
     invite = accounts.find_invite(db, token)
     if invite is None:
         return render(request, "auth/invalid_link.html", 404, what="invite")
-    return render(request, "auth/accept_invite.html", invite=invite, token=token)
+    return render(
+        request, "auth/accept_invite.html", invite=invite, token=token, full_name=invite.full_name
+    )
 
 
 @router.post("/invite/{token}")
