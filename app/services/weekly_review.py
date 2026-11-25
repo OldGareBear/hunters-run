@@ -372,7 +372,10 @@ Signal: "high" means someone would be worse off for missing it in the next three
 "low" for anything else. Required calendar items are always included whatever you mark.
 
 Writing: "title" is a few words. "action" is one plain sentence saying what to do and by \
-when. "why_you" is one short reason this person got it, such as "The March minutes assign \
+when, with the date in words ("by Tuesday, December 1"). Take years, amounts and names only \
+from the calendar or the documents, never guess one: a budget sent out late in a year, for \
+example, is usually for the next year, so say which year only when a document says it. \
+"why_you" is one short reason this person got it, such as "The March minutes assign \
 this to you" or "Management usually books this". Put no links, email addresses or phone \
 numbers in what you write.
 
@@ -544,9 +547,29 @@ def get_reviewer() -> Reviewer | None:
 _LINK = re.compile(r"(https?://|www\.)\S+|\S+@\S+\.\S+|\+?\d[\d ().-]{7,}\d", re.I)
 
 
+_ISO_DATE = re.compile(r"(?<![\d-])(\d{4})-(\d{1,2})-(\d{1,2})(?![\d-])")
+_US_DATE = re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?![\d/])")
+
+
+def _in_words(m: re.Match, *, iso: bool) -> str:
+    try:
+        if iso:
+            d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        else:
+            year = int(m.group(3))
+            d = date(year + 2000 if year < 100 else year, int(m.group(1)), int(m.group(2)))
+    except ValueError:
+        return m.group(0)
+    return f"{d:%B} {d.day}, {d.year}"
+
+
 def clean(text: str, limit: int) -> str:
-    """The assistant's words as plain text, with links and contact details taken out."""
-    return " ".join(_LINK.sub("", str(text)).split())[:limit].strip()
+    """The assistant's words as plain text, with links and contact details taken out.
+    Dates in digits are written out first, or "by 2026-12-01" would lose its date to the
+    phone number filter."""
+    text = _ISO_DATE.sub(lambda m: _in_words(m, iso=True), str(text))
+    text = _US_DATE.sub(lambda m: _in_words(m, iso=False), text)
+    return " ".join(_LINK.sub("", text).split())[:limit].strip()
 
 
 def _date(value: str) -> date | None:
@@ -851,7 +874,8 @@ def send(db: Session, p: Plan, review: WeeklyReview) -> int:
             subject=f"This week: {n} thing{'s' if n != 1 else ''} for you to act on",
             template="weekly_review",
             kind="weekly",
-            name=person.name if person.user else "",
+            # Their own name, or no greeting: never "Hi pat@example.com".
+            name=(person.user.full_name or "").strip() if person.user else "",
             items=items,
             link=f"{base}/duties",
             weekday=s.weekly_review_day.capitalize(),
