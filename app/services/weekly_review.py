@@ -76,6 +76,7 @@ MAX_PER_AUDIENCE = 12
 MAX_PER_PERSON = 8
 MAX_DOC_CHARS = 15_000
 MAX_EMAIL_CHARS = 6_000
+MAX_EMAIL_ATTACHMENT_CHARS = 6_000  # all of one email's attachments together
 MINUTES = re.compile(r"\bminutes\b", re.I)
 
 
@@ -265,11 +266,27 @@ def _emails(db: Session, role: Role, now: datetime, budget: int) -> list[Doc]:
         return []
     since = now - timedelta(days=s.weekly_review_document_days)
     out: list[Doc] = []
-    for e in inbound_email.recent(db, role.value, since):
+    # The board reads all its email, replies from vendors and other outsiders and the
+    # text of attachments included, like any other document; management sees members'
+    # emails only (inbound_email.recent enforces that).
+    for e in inbound_email.recent(db, role.value, since, members_only=False):
         text = e.body[: min(MAX_EMAIL_CHARS, budget)]
+        room = min(MAX_EMAIL_ATTACHMENT_CHARS, budget - len(text))
+        for a in e.attachments:
+            if room < 200:
+                break
+            pages = "\n".join(str(p[1]) for p in a.pages or [] if len(p) > 1 and p[1])
+            if not pages.strip():
+                continue
+            part = f"\n\n[Attachment: {a.filename}]\n{pages}"[:room]
+            text += part
+            room -= len(part)
         if not text.strip():
             continue
-        role_label = ROLE_LABELS.get(e.sender.role, e.sender.role) if e.sender else "member"
+        if e.sender:
+            role_label = ROLE_LABELS.get(e.sender.role, e.sender.role)
+        else:
+            role_label = "member" if e.from_staff else "not a portal member"
         out.append(
             Doc(
                 f"e{e.id}",
@@ -358,9 +375,11 @@ to be scheduled or booked well ahead.
 decisions that need a follow-up soon. Minutes are the most important source after the \
 calendar; weigh the newest minutes most. If the minutes name who took an item, give it to \
 that person when they are in the people list.
-- From emails (chains a board or management member copied the review's inbox on): requests, \
-promises and deadlines that are still open. Each email says who sent it; a later email in \
-the same chain may show it's done.
+- From emails (chains a board or management member copied the review's inbox on, with the \
+text of their attachments): requests, promises and deadlines that are still open. Each \
+email says who sent it, and one from someone who isn't a portal member (a vendor, a \
+lawyer) says what that sender says. A later email in the same chain, or newer minutes, may \
+show it's done.
 - From other documents: deadlines, renewals, notices or obligations that need someone to act \
 in the next few weeks.
 - Leave out anything already done, anything informational, and anything that can wait.

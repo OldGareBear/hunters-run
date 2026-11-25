@@ -12,7 +12,7 @@ from app.db import get_db
 from app.models import Duty, DutySuggestion, User
 from app.permissions import Perm
 from app.security.auth import require_perm
-from app.services import action_items
+from app.services import action_items, suggestion_checks
 from app.services import duties as duty_service
 from app.services import duty_suggestions as suggestions
 from app.services import offices as office_service
@@ -49,6 +49,9 @@ def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
         next_due={d.id: duty_service.next_due(d, today) for d in duties},
         suggestions=[x for x in waiting if x.source != action_items.SOURCE],
         action_items=[x for x in waiting if x.source == action_items.SOURCE],
+        withdrawn=[
+            x for x in suggestion_checks.recently_withdrawn(db) if suggestions.may_see(user, x, db)
+        ],
         names=names,
         owner_label=duty_service.owner_label,
         repeat_label=duty_service.repeat_label,
@@ -186,7 +189,33 @@ def read_minutes(request: Request, user: User = Depends(manager), db: Session = 
     audit(db, "action_items.read", actor=user, request=request, read=found.read,
           added=len(found.added))  # fmt: skip
     db.commit()
-    return redirect("/duties#action-items", found.message)
+    message = found.message
+    if found.added:  # check the new ones against newer records before anyone sees them
+        checked = suggestion_checks.check(db, limit=len(found.added))
+        if checked.withdrawn:
+            n = len(checked.withdrawn)
+            message += f" {n} already look{'s' if n == 1 else ''} done, under Taken off the list."
+    return redirect("/duties#action-items", message)
+
+
+@router.post("/suggestions/{suggestion_id}/restore")
+def restore_suggestion(
+    request: Request,
+    suggestion_id: int,
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+):
+    """Put back a suggestion a check took off the list; checks leave it alone after."""
+    row = db.get(DutySuggestion, suggestion_id)
+    if row is None or row.status != "withdrawn" or not suggestions.may_see(user, row, db):
+        raise HTTPException(404)
+    note = row.review_note
+    suggestion_checks.put_back(row, user)
+    audit(db, "duty_suggestion.restored", actor=user, target_type="duty_suggestion",
+          target_id=row.id, request=request, note=note[:300])  # fmt: skip
+    db.commit()
+    anchor = "action-items" if row.source == action_items.SOURCE else "suggestions"
+    return redirect(f"/duties#{anchor}", "Put back. Later checks will leave it alone.")
 
 
 @router.post("/suggestions/{suggestion_id}/add")

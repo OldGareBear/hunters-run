@@ -327,6 +327,11 @@ class Settings(BaseSettings):
     action_items_days: int = Field(default=120, ge=1, le=3650)  # only minutes this recent
     action_items_per_pass: int = Field(default=3, ge=1, le=50)
     action_items_max_chars: int = Field(default=20_000, ge=1000, le=200_000)
+    # Open suggestions are checked again against everything the board can read (email
+    # included) every SUGGESTION_RECHECK_DAYS, and withdrawn or updated when a later
+    # document shows they're done or changed (0 turns it off). A few per worker pass.
+    suggestion_recheck_days: int = Field(default=7, ge=0, le=365)
+    suggestion_checks_per_pass: int = Field(default=8, ge=1, le=50)
 
     # --- Inbox to cc ------------------------------------------------------------
     # A dedicated Gmail address board and management members cc on email chains. The
@@ -355,7 +360,7 @@ class Settings(BaseSettings):
     inbox_max_body_chars: int = Field(default=20_000, ge=1_000, le=200_000)
     # Attachments read for Hunter: at most this many per email, this much text each.
     inbox_max_attachments: int = Field(default=10, ge=0, le=50)
-    inbox_max_attachment_chars: int = Field(default=300_000, ge=10_000, le=2_000_000)
+    inbox_max_attachment_chars: int = Field(default=2_000_000, ge=10_000, le=5_000_000)
     # Stop reading after this long; what's left is read on the next pass (Lambda allows 15
     # minutes for the whole pass).
     inbox_read_seconds: int = Field(default=300, ge=30, le=600)
