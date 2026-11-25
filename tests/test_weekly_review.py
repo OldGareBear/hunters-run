@@ -397,3 +397,24 @@ def test_worker_runs_the_review_and_survives_a_failure(db, monkeypatch):
 
     monkeypatch.setattr(wr, "run_if_due", boom)
     worker.run_once(force_sync=True)  # email delivery still runs
+
+
+def test_dates_in_digits_survive_the_contact_filter():
+    assert wr.clean("Send the budget by 2027-03-09.", 400) == "Send the budget by March 9, 2027."
+    assert wr.clean("Book it by 3/9/2027 or 3/10/27.", 400) == (
+        "Book it by March 9, 2027 or March 10, 2027."
+    )
+    assert wr.clean("Call 914-555-0100 or visit www.example.com now", 400) == "Call or visit now"
+
+
+def test_no_greeting_by_email_address(db, make_user):
+    pat = make_user(Role.BOARD, "b1@example.com", name="Pat")
+    nameless = make_user(Role.BOARD, "b2@example.com")
+    nameless.full_name = ""
+    db.commit()
+    _duty(db, "Draft budget", TODAY + timedelta(days=5))
+    wr.run_if_due(db, now=MONDAY)
+    mails = {m.to_email: m for m in _mails(db)}
+    assert mails[pat.email].text_body.startswith("Hi Pat,")
+    body = mails[nameless.email].text_body
+    assert "b2@example.com" not in body and body.startswith("Here's what needs you")
