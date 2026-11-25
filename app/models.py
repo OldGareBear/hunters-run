@@ -110,6 +110,8 @@ class Invite(CommunityOwned, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(320), index=True)
+    # The name the inviter filled in; the person can change it when they sign up.
+    full_name: Mapped[str] = mapped_column(String(200), default="", server_default="")
     role: Mapped[str] = mapped_column(String(32))
     unit: Mapped[str] = mapped_column(String(80), default="", server_default="")
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)

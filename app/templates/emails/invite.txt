@@ -1,4 +1,4 @@
-Hello,
+{% if name %}Hi {{ name }},{% else %}Hello,{% endif %}
 
 {% if inviter %}{{ inviter }} invited you{% else %}You've been invited{% endif %} to the {{ hoa_name }} portal as {{ role_label }}.
 

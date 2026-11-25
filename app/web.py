@@ -97,7 +97,7 @@ templates.env.filters["answer"] = answer_format.render
 
 def _reservation_helpers() -> None:
     from app.services import reservations
-    from app.services.accounts import may_set_unit
+    from app.services.accounts import may_set_name, may_set_unit
 
     templates.env.globals.update(
         fmt_when=reservations.fmt_when,
@@ -105,6 +105,7 @@ def _reservation_helpers() -> None:
         fmt_minutes=reservations.fmt_minutes,
         space_name=reservations.space_name,
         local_time=reservations.local,
+        may_set_name=may_set_name,
         may_set_unit=may_set_unit,
     )
 

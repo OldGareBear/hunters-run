@@ -260,3 +260,59 @@ def test_prune_drops_old_delivered_email(db):
     prune(db)
     left = sorted((m.subject, m.status) for m in db.scalars(select(EmailMessage)))
     assert left == [("blast", "sent"), ("escalation", "failed"), ("new", "sent")]
+
+
+def test_invite_can_carry_a_name(client_for, client, outbox, db):
+    admin = client_for(Role.ADMIN, "admin@example.com")
+    admin.post_form(
+        "/admin/invites",
+        {"email": "pat@example.com", "role": "homeowner", "full_name": "  Pat   Birch "},
+    )
+    mail = [m for m in outbox if m.to == "pat@example.com"][0]
+    assert mail.text.startswith("Hi Pat Birch,")
+    path = link_from(mail.text)
+    # The sign-up page starts with the name filled in, and the person can change it.
+    assert 'value="Pat Birch"' in client.get(path).text
+    client.post_form(
+        path, {"full_name": "Patricia Birch", "password": PASSWORD, "password_confirm": PASSWORD}
+    )
+    user = db.scalar(select(User).where(User.email == "pat@example.com"))
+    assert user.full_name == "Patricia Birch"
+
+
+def test_invite_without_a_name_says_hello(client_for, outbox):
+    admin = client_for(Role.ADMIN, "admin@example.com")
+    admin.post_form("/admin/invites", {"email": "pat@example.com", "role": "homeowner"})
+    assert [m for m in outbox if m.to == "pat@example.com"][0].text.startswith("Hello,")
+
+
+def test_who_can_set_a_name_later(client_for, make_user, db):
+    board = client_for(Role.BOARD, "board@example.com")
+    owner = make_user(Role.HOMEOWNER, "owner@example.com")
+    admin = make_user(Role.ADMIN, "admin@example.com")
+    assert (
+        board.post_form(f"/admin/users/{owner.id}/name", {"full_name": "Pat Acme"}).status_code
+        == 303
+    )
+    assert (
+        board.post_form(f"/admin/users/{board.user.id}/name", {"full_name": "Sam"}).status_code
+        == 303
+    )
+    assert board.post_form(f"/admin/users/{admin.id}/name", {"full_name": "X"}).status_code == 403
+    db.expire_all()
+    assert db.get(User, owner.id).full_name == "Pat Acme"
+    assert db.get(User, board.user.id).full_name == "Sam"
+    assert db.get(User, admin.id).full_name != "X"
+    # An admin can name anyone, and a blank box clears it back to the email address.
+    boss = client_for(Role.ADMIN, "boss@example.com")
+    assert boss.post_form(f"/admin/users/{admin.id}/name", {"full_name": "Lee"}).status_code == 303
+    assert boss.post_form(f"/admin/users/{owner.id}/name", {"full_name": " "}).status_code == 303
+    db.expire_all()
+    assert db.get(User, admin.id).full_name == "Lee"
+    assert db.get(User, owner.id).display_name == "owner@example.com"
+
+
+def test_homeowner_cannot_set_names(client_for, make_user):
+    owner = client_for(Role.HOMEOWNER, "owner@example.com")
+    other = make_user(Role.HOMEOWNER, "other@example.com")
+    assert owner.post_form(f"/admin/users/{other.id}/name", {"full_name": "X"}).status_code == 403
