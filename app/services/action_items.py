@@ -95,6 +95,7 @@ def waiting(db: Session, today: date) -> list[Document]:
         select(Document).where(
             Document.deleted_at.is_(None),
             Document.status == "ready",
+            Document.source != "email",  # minutes only, never an email about them
             Document.actions_read_sha256 != Document.sha256,
             or_(Document.id.in_(sorted_as_minutes), Document.sorted_by == ""),
         )

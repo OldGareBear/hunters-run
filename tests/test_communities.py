@@ -205,6 +205,7 @@ SECURED_BY = (
     "0018_board_offices",
     "0020_events",
     "0022_hunter_notes",
+    "0024_board_email_index",
 )
 
 

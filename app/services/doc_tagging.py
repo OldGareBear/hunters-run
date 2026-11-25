@@ -393,6 +393,7 @@ def waiting(db: Session):
             Document.deleted_at.is_(None),
             Document.status != "processing",
             Document.sorted_by != "manual",
+            Document.source != "email",  # board email has its own folder, by year
             or_(Document.sorted_version != VERSION, Document.sorted_sha256 != Document.sha256),
         )
         .order_by(Document.id)

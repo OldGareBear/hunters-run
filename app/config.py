@@ -332,7 +332,8 @@ class Settings(BaseSettings):
     # A dedicated Gmail address board and management members cc on email chains. The
     # portal reads it over IMAP with an app password (read-only: it never sends from it,
     # flags, moves or deletes anything there) and feeds what it reads to the weekly
-    # review. Leave INBOX_ADDRESS empty to turn this off. It can be the same Gmail account
+    # review, and indexes for Hunter as board-only documents (app/services/email_index.py).
+    # Leave INBOX_ADDRESS empty to turn this off. It can be the same Gmail account
     # the portal sends from: with INBOX_ADDRESS equal to SMTP_USERNAME, INBOX_APP_PASSWORD
     # may be left empty and SMTP_PASSWORD is used.
     inbox_address: str = ""
@@ -343,13 +344,21 @@ class Settings(BaseSettings):
     # server, which writes the topmost one. Any other is the sender's and is ignored.
     inbox_authserv_id: str = "mx.google.com"
     # Read the inbox this often, and always just before the weekly review. 0 = only then.
-    inbox_fetch_hours: int = Field(default=24, ge=0, le=168)
+    # Hourly, so Hunter knows about board email within the hour of the scheduled pass.
+    inbox_fetch_hours: int = Field(default=1, ge=0, le=168)
     # Messages that arrived this many days back are looked at on each read.
     inbox_lookback_days: int = Field(default=10, ge=1, le=60)
-    # Kept emails are deleted from the portal this many days after they were read in.
+    # Kept emails are deleted from the portal this many days after they were read in,
+    # except those of a thread indexed for Hunter: those stay until the thread is removed.
     inbox_retention_days: int = Field(default=90, ge=1, le=365)
     inbox_max_message_mb: int = Field(default=10, ge=1, le=50)
     inbox_max_body_chars: int = Field(default=20_000, ge=1_000, le=200_000)
+    # Attachments read for Hunter: at most this many per email, this much text each.
+    inbox_max_attachments: int = Field(default=10, ge=0, le=50)
+    inbox_max_attachment_chars: int = Field(default=300_000, ge=10_000, le=2_000_000)
+    # Stop reading after this long; what's left is read on the next pass (Lambda allows 15
+    # minutes for the whole pass).
+    inbox_read_seconds: int = Field(default=300, ge=30, le=600)
 
     # --- Reservations -------------------------------------------------------
     # Local time zone for opening hours and calendars (an IANA name).

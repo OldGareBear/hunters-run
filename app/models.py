@@ -21,6 +21,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -241,8 +242,9 @@ class Document(CommunityOwned, Base):
 
     @property
     def from_store(self) -> bool:
-        """Read from a document store, which decides who sees it, rather than uploaded."""
-        return self.source != "upload"
+        """Read from a document store, which decides who sees it, rather than uploaded or
+        read from board email."""
+        return self.source not in ("upload", "email")
 
 
 class DocCategory(Base):
@@ -703,8 +705,42 @@ class InboundEmail(CommunityOwned, Base):
     audience: Mapped[str] = mapped_column(String(20), default="board")
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     received_at: Mapped[datetime] = _ts(default=utcnow, index=True)
+    # Which thread it belongs to: a hash of the thread's first Message-ID (References,
+    # else In-Reply-To, else its own). See app/services/email_index.py.
+    thread_key: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
+    # Sent by an active board, admin or management member. Other senders (a vendor
+    # replying to a chain a board member is on) are kept for Hunter's board-only index
+    # only; the weekly review reads members' emails alone, as before.
+    from_staff: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    to_cc: Mapped[str] = mapped_column(Text, default="", server_default="")  # addresses, ", "
+    # When its thread was last indexed for Hunter (null: waiting).
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     sender: Mapped[User | None] = relationship()
+    attachments: Mapped[list[InboundAttachment]] = relationship(
+        back_populates="email", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class InboundAttachment(CommunityOwned, Base):
+    """A file attached to a kept email, as the text read from it (the file itself stays in
+    the inbox). Indexed for Hunter as a document of its own, next to its thread."""
+
+    __tablename__ = "inbound_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email_id: Mapped[int] = mapped_column(
+        ForeignKey("inbound_emails.id", ondelete="CASCADE"), index=True
+    )
+    filename: Mapped[str] = mapped_column(String(300))
+    content_type: Mapped[str] = mapped_column(String(120))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    # [[page number or null, text], ...] as the extractor read them.
+    pages: Mapped[list] = mapped_column(JSON, default=list)
+    document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
+
+    email: Mapped[InboundEmail] = relationship(back_populates="attachments")
 
 
 class AuditLog(CommunityOwned, Base):
