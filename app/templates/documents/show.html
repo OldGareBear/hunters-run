@@ -45,7 +45,10 @@
 {% if can_manage %}
 <section class="card">
   <h2>Manage</h2>
-  {% if doc.from_store %}
+  {% if doc.source == "email" %}
+  <p>This came from board email. {% if has_perm(user, Perm.INBOX_VIEW) %}Share it with residents, or take it out of Hunter, from <a href="/inbox/threads/{{ doc.source_rev }}">its thread</a>.{% endif %} The download is the text the portal read; the original is in the HOA's Gmail.</p>
+  <form method="post" action="/documents/{{ doc.id }}/reindex" class="inline">{{ csrf_input(request) }}<button>Re-index</button></form>
+  {% elif doc.from_store %}
   <p>This document is managed in {{ store_title }}. To change who can see it, move it to another folder there; to remove it, delete it there.</p>
   <form method="post" action="/documents/{{ doc.id }}/reindex" class="inline">{{ csrf_input(request) }}<button>Re-index</button></form>
   {% else %}

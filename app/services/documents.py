@@ -87,6 +87,12 @@ def read_bytes(doc: Document) -> bytes:
     with another audience since the last sync, its new contents must not be indexed
     under the old one, so that is an error until the sync catches up.
     """
+    if doc.source == "email":
+        from sqlalchemy.orm import object_session
+
+        from app.services import email_index
+
+        return email_index.read_bytes(object_session(doc), doc)
     if doc.from_store:
         from sqlalchemy.orm import object_session
 
@@ -108,14 +114,22 @@ def embed_text(doc: Document, text: str) -> str:
     return f"{doc.title}\n\n{text}"
 
 
-def index_document(db: Session, doc: Document, data: bytes | None = None) -> None:
-    """(Re)build the chunks and embeddings for a document."""
+def index_document(
+    db: Session, doc: Document, data: bytes | None = None, *, pages: list | None = None
+) -> None:
+    """(Re)build the chunks and embeddings for a document. `pages` skips reading the file
+    (board email arrives already read: app/services/email_index.py)."""
     s = get_settings()
-    if data is None:
+    if pages is None and data is None and doc.source != "email":
         data = read_bytes(doc)
     db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == doc.id))
     try:
-        pages = extract_pages(data, doc.content_type)
+        if pages is None and doc.source == "email":
+            from app.services import email_index
+
+            pages = email_index.pages_for(db, doc)
+        if pages is None:
+            pages = extract_pages(data, doc.content_type)
         chunks = chunk_pages(pages, s.chunk_size_chars, s.chunk_overlap_chars)
         if not chunks:
             raise ExtractionError("No text could be extracted from this file.")

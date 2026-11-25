@@ -59,6 +59,9 @@ class Perm(StrEnum):
     # Read the emails kept from the inbox people cc (management sees only chains
     # management was on).
     INBOX_VIEW = "inbox.view"
+    # Share a board email thread with residents (through Hunter and the Documents page),
+    # make it board-only again, or take it out of Hunter.
+    INBOX_SHARE = "inbox.share"
     RESERVATIONS_BOOK = "reservations.book"
     # Approve and decline requests, cancel anyone's booking, block time, see who booked.
     RESERVATIONS_MANAGE = "reservations.manage"
@@ -88,6 +91,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.ASK_MANAGEMENT,  # board members are homeowners too
             Perm.DUTIES_MANAGE,
             Perm.INBOX_VIEW,
+            Perm.INBOX_SHARE,
             Perm.RESERVATIONS_BOOK,
             Perm.AMENITIES_CONFIGURE,
             Perm.FORMS_FILL,

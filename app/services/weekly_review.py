@@ -224,6 +224,7 @@ def _docs(db: Session, role: Role, now: datetime) -> list[Doc]:
         .where(
             Document.status == "ready",
             Document.deleted_at.is_(None),
+            Document.source != "email",  # the review reads the inbox itself (_emails)
             Document.updated_at >= since_minutes,
             exists(
                 select(1).where(

@@ -138,12 +138,12 @@ def test_a_header_the_sender_added_lower_down_counts_for_nothing(db):
     assert not ie.authenticated(m, "pat@board.example")
 
 
-def test_only_members_mail_is_kept(db, staff):
+def test_only_members_mail_or_mail_to_the_board_is_kept(db, staff):
     people = ie._staff(db)
     assert ie.check(_raw(), people).keep
     for raw, reason in [
-        (_raw("vendor@pools.example"), "not from a board or management member"),
-        (_raw("owner@home.example"), "not from a board or management member"),
+        (_raw("vendor@pools.example"), "no board member on it"),
+        (_raw("owner@home.example"), "no board member on it"),
         (_raw(auth=_auth("attacker.example")), "the sender couldn't be verified"),
         (_raw(extra=[("Auto-Submitted", "auto-replied")]), "an automatic message"),
         (_raw().replace(b"\nFrom:", b"\nFrom: sam@board.example\nFrom:", 1), "not one sender"),
@@ -186,7 +186,7 @@ def test_fetch_keeps_each_message_once(db, staff):
     box = FakeMailbox([_raw(), _raw("vendor@pools.example", subject="Quote")])
     result = ie.fetch(db, mailbox=box)
     assert (result.kept, result.looked_at) == (1, 2)
-    assert result.skipped == {"not from a board or management member": 1}
+    assert result.skipped == {"no board member on it": 1}
     assert box.closed
     kept = db.scalar(select(InboundEmail))
     assert kept.from_email == "pat@board.example" and kept.sender_id == staff["pat"].id

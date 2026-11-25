@@ -1,4 +1,5 @@
-"""Background worker: for every community, reads the inbox people cc, runs the weekly
+"""Background worker: for every community, reads the inbox people cc (and indexes its
+threads for Hunter), runs the weekly
 review, delivers the email outbox, syncs the document stores, sorts new documents into
 the taxonomy and prunes expired rows.
 
@@ -86,6 +87,17 @@ def maybe_read_inbox(db) -> None:
     except Exception:  # a bad read mustn't stop email delivery
         db.rollback()
         log.exception("reading the inbox failed")
+
+
+def maybe_index_email(db) -> None:
+    """Index for Hunter the board email threads that have new messages."""
+    from app.services import email_index
+
+    try:
+        email_index.index_waiting(db)
+    except Exception:
+        db.rollback()
+        log.exception("indexing board email failed")
 
 
 def maybe_sync(db, now: float, *, force: bool = False) -> None:
@@ -194,6 +206,7 @@ def _run_once(*, force_sync: bool) -> int:
     db = session_factory()()
     try:
         maybe_read_inbox(db)
+        maybe_index_email(db)
         maybe_run_weekly_review(db, time.monotonic(), force=force_sync)
         sent = deliver_pending(db)
         try:

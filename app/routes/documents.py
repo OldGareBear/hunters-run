@@ -544,6 +544,12 @@ def update_visibility(
     doc = _manageable(db, user, doc_id)
     if doc.from_store:
         return redirect(f"/documents/{doc.id}", _in_store(db, doc), "error")
+    if doc.source == "email":  # a thread and its attachments are shared together
+        return redirect(
+            f"/inbox/threads/{doc.source_rev}",
+            "Board email is shared from its thread here, with its attachments.",
+            "error",
+        )
     before = doc.role_names
     try:
         after = doc_service.set_visibility(db, doc, roles, user)

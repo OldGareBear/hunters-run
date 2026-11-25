@@ -209,7 +209,10 @@ class Edition:
 
 def editions(db: Session, user: User | None = None) -> dict[int, Edition]:
     """Every document (that `user` may read, if given) that has another edition, by id."""
-    q = select(Document).where(Document.status == "ready", Document.deleted_at.is_(None))
+    # Board email isn't a document with editions: two threads alike are two threads.
+    q = select(Document).where(
+        Document.status == "ready", Document.deleted_at.is_(None), Document.source != "email"
+    )
     roles = visible_roles_for(user) if user is not None else None
     if roles is not None:
         q = q.where(

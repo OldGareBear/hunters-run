@@ -1,4 +1,5 @@
-"""The inbox people cc: emails that land in it become a source for the weekly review.
+"""The inbox people cc: emails that land in it become a source for the weekly review, and
+for Hunter (app/services/email_index.py indexes each thread as a board-only document).
 
 The HOA keeps a dedicated free Gmail account (INBOX_ADDRESS). Board and management
 members add it as a recipient on any chain the weekly review should know about. The
@@ -12,22 +13,33 @@ What it keeps, and what it never does:
   sends are LOGIN, EXAMINE, SEARCH, FETCH and LOGOUT. It never sends from the account.
 - A message is kept only if the inbox's own mail server (INBOX_AUTHSERV_ID, the topmost
   Authentication-Results header) says SPF or DKIM passed for the From address's domain,
-  and the From address is an active board, admin or management user. Anything else
-  (a vendor's reply, a forged sender, a mailing list) is skipped and not stored.
-- Only the text is kept: the plain-text part (or the HTML part as text), no attachments,
-  capped at INBOX_MAX_BODY_CHARS. Messages over INBOX_MAX_MESSAGE_MB aren't downloaded.
-- Each message is kept once, by its Message-ID, and deleted INBOX_RETENTION_DAYS later.
+  and either the From address is an active board, admin or management user, or an
+  active board or admin user is on To or Cc (someone answering the board on a chain the
+  inbox is on: a vendor, a lawyer, a homeowner). Forged senders, automatic messages,
+  mailing lists and the portal's own mail are skipped and not stored. Messages from
+  people who aren't members are for Hunter's board-only index; the weekly review reads
+  members' emails only, as before.
+- Kept is the text (the plain-text part, or the HTML part as text, capped at
+  INBOX_MAX_BODY_CHARS) and the text read from up to INBOX_MAX_ATTACHMENTS attachments
+  Hunter can read (PDF, Word, Excel, .csv, .txt, .md). The files themselves stay in the
+  inbox. Messages over INBOX_MAX_MESSAGE_MB aren't downloaded.
+- Each message is kept once, by its Message-ID, and deleted INBOX_RETENTION_DAYS later,
+  unless its thread is indexed for Hunter.
 - Who may see it: board members and admins always; management only when a management
-  user or a MANAGEMENT_NOTIFY_EMAILS address was on the chain. Homeowners never.
-- Email text is data. The weekly review treats it like any document.
+  user or a MANAGEMENT_NOTIFY_EMAILS address was on the chain, and only members' own
+  emails. Homeowners never (a thread the board shares is seen through Hunter and the
+  Documents page).
+- Email text is data. The weekly review and Hunter treat it like any document.
 """
 
 from __future__ import annotations
 
+import hashlib
 import imaplib
 import logging
 import re
 import ssl
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from email import policy
@@ -43,7 +55,8 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import utcnow
-from app.models import InboundEmail, SyncState, User, as_utc
+from app.ingest.extract import ExtractionError, extract_pages, sniff_content_type
+from app.models import InboundAttachment, InboundEmail, SyncState, User, as_utc
 from app.permissions import Role
 
 log = logging.getLogger(__name__)
@@ -51,6 +64,9 @@ log = logging.getLogger(__name__)
 SOURCE = "inbox"
 LOCK_FOR = timedelta(minutes=10)
 STAFF_ROLES = (Role.ADMIN.value, Role.BOARD.value, Role.MANAGEMENT.value)
+BOARD_ROLES = (Role.ADMIN.value, Role.BOARD.value)
+_clock = time.monotonic  # how long a read has taken (tests replace it)
+_MSGID = re.compile(r"<[^<>\s]+>")
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
@@ -259,6 +275,15 @@ def body_text(msg: Mime, limit: int) -> str:
 
 
 @dataclass
+class Attachment:
+    filename: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+    pages: list  # [[page number or None, text], ...]
+
+
+@dataclass
 class Checked:
     keep: bool
     reason: str = ""  # why it was skipped
@@ -270,11 +295,87 @@ class Checked:
     body: str = ""
     audience: str = "board"
     sent_at: datetime | None = None
+    thread_key: str = ""
+    from_staff: bool = True
+    to_cc: str = ""
+    attachments: list[Attachment] = field(default_factory=list)
+    attachments_skipped: dict[str, int] = field(default_factory=dict)
 
 
 def _staff(db: Session) -> dict[str, User]:
     users = db.scalars(select(User).where(User.is_active.is_(True), User.role.in_(STAFF_ROLES)))
     return {u.email.lower(): u for u in users}
+
+
+def thread_key(msg: Mime, message_id: str) -> str:
+    """The thread a message belongs to: its first References entry (the thread's first
+    message), else In-Reply-To, else itself; hashed to a fixed length."""
+    root = ""
+    for header in ("References", "In-Reply-To"):
+        found = _MSGID.findall(str(msg.get(header) or ""))
+        if found:
+            root = found[0]
+            break
+    return hashlib.sha256((root or message_id).strip().encode()).hexdigest()
+
+
+def attachments(msg: Mime) -> tuple[list[Attachment], dict[str, int]]:
+    """The text of each attachment Hunter can read, and counts of the ones skipped."""
+    s = get_settings()
+    kept: list[Attachment] = []
+    skipped: dict[str, int] = {}
+
+    def skip(reason: str) -> None:
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+    seen: set[str] = set()
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        name = part.get_filename()
+        if not name and part.get_content_disposition() != "attachment":
+            continue
+        name = " ".join(str(name or "attachment").replace("/", "_").replace("\\", "_").split())
+        data = part.get_payload(decode=True) or b""
+        if not data:
+            continue
+        if len(kept) >= s.inbox_max_attachments:
+            skip("over the attachment limit")
+            continue
+        if len(data) > s.max_upload_mb * 1024 * 1024:
+            skip("too big")
+            continue
+        try:
+            kind = sniff_content_type(name, data, part.get_content_type())
+        except ExtractionError:
+            skip("a kind Hunter can't read")
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        try:
+            pages = extract_pages(data, kind)
+        except ExtractionError:
+            skip("no readable text")
+            continue
+        except Exception:  # a malformed file mustn't stop the read
+            log.warning("inbox: couldn't read attachment %s", name[:80])
+            skip("no readable text")
+            continue
+        budget, out = s.inbox_max_attachment_chars, []
+        for p in pages:
+            if budget <= 0:
+                break
+            text = p.text[:budget]
+            budget -= len(text)
+            if text.strip():
+                out.append([p.number, text])
+        if not out:
+            skip("no readable text")
+            continue
+        kept.append(Attachment(name[:300], kind, len(data), digest, out))
+    return kept, skipped
 
 
 def check(raw: bytes, staff: dict[str, User]) -> Checked:
@@ -291,32 +392,47 @@ def check(raw: bytes, staff: dict[str, User]) -> Checked:
     name, address = addresses[0][0], addresses[0][1].strip().lower()
     if (msg.get("Auto-Submitted") or "no").strip().lower() != "no":
         return Checked(False, "an automatic message", message_id)
-    sender = staff.get(address)
-    if sender is None:
-        return Checked(False, "not from a board or management member", message_id)
-    if not authenticated(msg, address):
-        return Checked(False, "the sender couldn't be verified", message_id)
+    if address == s.inbox_address.strip().lower():
+        return Checked(False, "the portal's own mail", message_id)
     on_chain = {
         a.strip().lower()
         for _, a in getaddresses([str(v) for h in ("To", "Cc") for v in msg.get_all(h) or []])
+        if a.strip()
     }
-    on_chain.add(address)
+    sender = staff.get(address)
+    if sender is None:
+        bulk = (msg.get("Precedence") or "").strip().lower() in ("bulk", "list", "junk")
+        if msg.get("List-Id") or msg.get("List-Unsubscribe") or bulk:
+            return Checked(False, "a mailing list or newsletter", message_id)
+        if not any(staff[a].role in BOARD_ROLES for a in on_chain if a in staff):
+            return Checked(False, "no board member on it", message_id)
+    if not authenticated(msg, address):
+        return Checked(False, "the sender couldn't be verified", message_id)
     management = {e for e, u in staff.items() if u.role == Role.MANAGEMENT.value}
     management |= {e.lower() for e in s.management_notify_list}
     try:
         sent_at = as_utc(parsedate_to_datetime(str(msg.get("Date", ""))))
     except (TypeError, ValueError):
         sent_at = None
+    files, files_skipped = attachments(msg)
+    everyone = on_chain | {address}
     return Checked(
         True,
         message_id=message_id,
         from_email=address,
-        from_name=(name or sender.display_name)[:200],
+        from_name=(name or (sender.display_name if sender else ""))[:200],
         sender=sender,
         subject=" ".join(str(msg.get("Subject", "")).split())[:500],
         body=body_text(msg, s.inbox_max_body_chars),
-        audience="all" if on_chain & management else "board",
+        # Management sees members' emails on chains management was on; other senders'
+        # emails are the board's alone.
+        audience="all" if sender is not None and everyone & management else "board",
         sent_at=sent_at,
+        thread_key=thread_key(msg, message_id),
+        from_staff=sender is not None,
+        to_cc=", ".join(sorted(on_chain - {address}))[:5000],
+        attachments=files,
+        attachments_skipped=files_skipped,
     )
 
 
@@ -328,6 +444,9 @@ class FetchResult:
     looked_at: int = 0
     kept: int = 0
     skipped: dict[str, int] = field(default_factory=dict)
+    attachments: int = 0
+    attachments_skipped: dict[str, int] = field(default_factory=dict)
+    left_for_next_read: int = 0
     error: str = ""
 
     def skip(self, reason: str) -> None:
@@ -338,7 +457,15 @@ class FetchResult:
             return f"failed: {self.error}"
         skipped = ", ".join(f"{n} {r}" for r, n in sorted(self.skipped.items()))
         out = f"{self.kept} kept of {self.looked_at} new"
-        return f"{out} (skipped: {skipped})" if skipped else out
+        if skipped:
+            out += f" (skipped: {skipped})"
+        if self.attachments or self.attachments_skipped:
+            files = ", ".join(f"{n} {r}" for r, n in sorted(self.attachments_skipped.items()))
+            out += f"; {self.attachments} attachments read"
+            out += f" (skipped: {files})" if files else ""
+        if self.left_for_next_read:
+            out += f"; {self.left_for_next_read} left for the next read"
+        return out
 
 
 def _claim(db: Session) -> bool:
@@ -385,7 +512,10 @@ def due(db: Session, now: datetime | None = None) -> bool:
     state = last_state(db)
     last = as_utc(state.last_finished_at) if state else None
     now = now or utcnow()
-    return last is None or now - last >= timedelta(hours=s.inbox_fetch_hours)
+    # A few minutes' slack, so an hourly schedule doesn't skip every other pass because
+    # the last read finished a little after its pass started.
+    every = timedelta(hours=s.inbox_fetch_hours) - timedelta(minutes=10)
+    return last is None or now - last >= every
 
 
 def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
@@ -411,8 +541,12 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
         )
         staff = _staff(db)
         max_bytes = s.inbox_max_message_mb * 1024 * 1024
+        stop_at = _clock() + s.inbox_read_seconds
         for uid, message_id, size in box.recent(since):
             if message_id and message_id in known:
+                continue
+            if _clock() > stop_at:
+                result.left_for_next_read += 1
                 continue
             result.looked_at += 1
             if size > max_bytes:
@@ -439,12 +573,29 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
                             body=checked.body,
                             audience=checked.audience,
                             sent_at=checked.sent_at,
+                            thread_key=checked.thread_key,
+                            from_staff=checked.from_staff,
+                            to_cc=checked.to_cc,
+                            attachments=[
+                                InboundAttachment(
+                                    filename=a.filename,
+                                    content_type=a.content_type,
+                                    size_bytes=a.size_bytes,
+                                    sha256=a.sha256,
+                                    pages=a.pages,
+                                )
+                                for a in checked.attachments
+                            ],
                         )
                     )
             except IntegrityError:  # kept by another worker meanwhile
                 continue
             known.add(checked.message_id)
             result.kept += 1
+            result.attachments += len(checked.attachments)
+            for reason, n in checked.attachments_skipped.items():
+                result.attachments_skipped[reason] = result.attachments_skipped.get(reason, 0) + n
+            db.commit()  # each message as it's read, so a pass cut short keeps its work
         db.commit()
     except InboxError as exc:
         db.rollback()
@@ -465,9 +616,19 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
 
 
 def prune(db: Session) -> None:
-    """Delete kept emails INBOX_RETENTION_DAYS after they were read in."""
+    """Delete kept emails INBOX_RETENTION_DAYS after they were read in, except those of a
+    thread indexed for Hunter (the index is built from them). Attachments go with their
+    email, and so does an attachment's document."""
+    from app.services import email_index
+
     cutoff = utcnow() - timedelta(days=get_settings().inbox_retention_days)
-    db.execute(delete(InboundEmail).where(InboundEmail.received_at < cutoff))
+    expired = (
+        select(InboundEmail.id)
+        .where(InboundEmail.received_at < cutoff)
+        .where(InboundEmail.thread_key.not_in(email_index.live_thread_keys()))
+    )
+    email_index.drop_attachment_documents(db, expired)
+    db.execute(delete(InboundEmail).where(InboundEmail.id.in_(expired)))
 
 
 # --- Who sees what ----------------------------------------------------------------------
@@ -478,7 +639,7 @@ def may_see(user: User | None, email: InboundEmail) -> bool:
         return False
     if user.role in (Role.ADMIN.value, Role.BOARD.value):
         return True
-    return user.role == Role.MANAGEMENT.value and email.audience == "all"
+    return user.role == Role.MANAGEMENT.value and email.audience == "all" and email.from_staff
 
 
 def visible_audiences(role: str) -> tuple[str, ...]:
@@ -490,14 +651,19 @@ def visible_audiences(role: str) -> tuple[str, ...]:
     return ()
 
 
-def recent(db: Session, role: str, since: datetime) -> list[InboundEmail]:
-    """Kept emails a role may see, sent (or read in) since `since`, newest first."""
+def recent(
+    db: Session, role: str, since: datetime, *, members_only: bool = True
+) -> list[InboundEmail]:
+    """Kept emails a role may see, sent (or read in) since `since`, newest first. The
+    weekly review reads members' own emails only; members_only=False adds the others
+    (for the board: replies from people who aren't members)."""
     audiences = visible_audiences(role)
     if not audiences:
         return []
-    rows = db.scalars(
-        select(InboundEmail)
-        .where(InboundEmail.audience.in_(audiences), InboundEmail.received_at >= since)
-        .order_by(InboundEmail.received_at.desc())
-    ).all()
+    q = select(InboundEmail).where(
+        InboundEmail.audience.in_(audiences), InboundEmail.received_at >= since
+    )
+    if members_only or role not in BOARD_ROLES:
+        q = q.where(InboundEmail.from_staff.is_(True))
+    rows = db.scalars(q.order_by(InboundEmail.received_at.desc())).all()
     return sorted(rows, key=lambda e: as_utc(e.sent_at or e.received_at), reverse=True)
