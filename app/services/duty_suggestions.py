@@ -589,11 +589,18 @@ def look(db: Session, *, now: datetime | None = None, use_model: bool = True) ->
 
 
 def may_see(user: User | None, suggestion: DutySuggestion, db: Session) -> bool:
+    """Only people who may read every document it rests on, and the one a later check
+    found (app/services/suggestion_checks.py), see it."""
     for doc_id in suggestion.doc_ids or []:
         doc = db.get(Document, doc_id)
         if doc is None or not can_view_document(user, doc):
             return False
-    return True
+    if not suggestion.review_doc_id:
+        return True
+    found = db.get(Document, suggestion.review_doc_id)
+    if found is None:  # since removed: its words are in the note, so the board only
+        return user is not None and user.role in (Role.BOARD.value, Role.ADMIN.value)
+    return can_view_document(user, found)
 
 
 def open_for(db: Session, user: User) -> list[DutySuggestion]:

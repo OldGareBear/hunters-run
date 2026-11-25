@@ -471,3 +471,31 @@ def _prod_settings(monkeypatch, keep_username=False):
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     return Settings()
+
+
+def test_the_boards_review_reads_outsiders_and_attachments_management_does_not(db, staff, reviewer):
+    from app.models import InboundAttachment
+
+    outsider = _keep(
+        db,
+        subject="Gutter quote",
+        from_email="sales@gutters.example",
+        from_name="Acme Gutters",
+        body="Our quote is attached.",
+        from_staff=False,
+        audience="all",
+        message_id="<quote@x>",
+    )
+    member = _keep(db, subject="Fence", body="See the attached plan.", sender_id=staff["pat"].id,
+                   audience="all", message_id="<fence@x>")  # fmt: skip
+    db.add(InboundAttachment(email_id=member.id, filename="plan.txt", content_type="text/plain",
+                             size_bytes=10, sha256="b" * 64,
+                             pages=[[None, "Fence posts go in by April 2."]]))  # fmt: skip
+    db.commit()
+    fake = reviewer(lambda audience, prompt: {"actions": []})
+    wr.plan(db, now=MONDAY)
+    board, mgmt = fake.prompts["board"], fake.prompts["management"]
+    assert "Gutter quote" in board and "Acme Gutters (not a portal member)" in board
+    assert "Gutter quote" not in mgmt  # management reads members' emails only
+    assert "[Attachment: plan.txt]" in board and "Fence posts go in by April 2." in board
+    assert outsider.id

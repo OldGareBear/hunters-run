@@ -20,7 +20,7 @@
 <section class="card" id="action-items">
   <div class="head-row"><h2>Suggested from meeting minutes</h2>
     <form method="post" action="/duties/suggestions/minutes" class="inline">{{ csrf_input(request) }}<button>Read new minutes</button></form></div>
-  <p class="muted small">The assistant reads new meeting minutes for things someone agreed to do, and suggests each one here with who it thinks is responsible and when it's due. Add it as it is, change who, when or the wording first, or reject it. Nothing goes on the calendar until you add it.</p>
+  <p class="muted small">The assistant reads new meeting minutes for things someone agreed to do, and suggests each one here with who it thinks is responsible and when it's due. Add it as it is, change who, when or the wording first, or reject it. Nothing goes on the calendar until you add it. Each week it also checks what's waiting against newer documents and board email, and takes off anything they show is done or no longer needed.</p>
   {% if action_items %}
   <table class="table">
     <thead><tr><th>Action item</th><th>Who</th><th>Due</th><th>From</th><th></th></tr></thead>
@@ -28,7 +28,7 @@
       <tr><td>{{ x.title }}{% if x.details %}<div class="muted small">{{ x.details }}</div>{% endif %}{% if x.repeat != "none" %}<div class="muted small">Repeats {{ x.repeat }}</div>{% endif %}</td>
       <td class="small">{% for o in x.owners %}{{ owner_label(o, names) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
       <td class="nowrap">{{ x.due.strftime("%b") }} {{ x.due.day }}{% if x.due.year != today.year %}, {{ x.due.year }}{% endif %}</td>
-      <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">Minutes</a>{% endfor %}</td>
+      <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">Minutes</a>{% endfor %}{% if x.review_note %}<div class="muted">{{ x.review_note }}{% if x.review_doc_id %} <a href="/documents/{{ x.review_doc_id }}">Source</a>{% endif %}</div>{% endif %}</td>
       <td class="nowrap"><form method="post" action="/duties/suggestions/{{ x.id }}/add" class="inline">{{ csrf_input(request) }}<button class="primary">Add</button></form>
         <a href="/duties/new?suggestion={{ x.id }}">Edit and add</a>
         <form method="post" action="/duties/suggestions/{{ x.id }}/dismiss" class="inline">{{ csrf_input(request) }}<button class="link">Reject</button></form></td></tr>
@@ -47,13 +47,28 @@
     <tbody>{% for x in suggestions %}
       <tr><td>{{ x.title }}{% if x.details %}<div class="muted small">{{ x.details }}</div>{% endif %}</td>
       <td>{{ repeat_label(x.repeat) }}<div class="muted small">from {{ x.due.strftime("%b") }} {{ x.due.day }}</div></td>
-      <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">Source</a>{% endfor %}</td>
+      <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">Source</a>{% endfor %}{% if x.review_note %}<div class="muted">{{ x.review_note }}{% if x.review_doc_id %} <a href="/documents/{{ x.review_doc_id }}">Newer source</a>{% endif %}</div>{% endif %}</td>
       <td class="nowrap"><a class="button primary" href="/duties/new?suggestion={{ x.id }}">Add</a>
         <form method="post" action="/duties/suggestions/{{ x.id }}/dismiss" class="inline">{{ csrf_input(request) }}<button class="link">Dismiss</button></form></td></tr>
     {% endfor %}</tbody>
   </table>
   {% else %}<p class="muted">Nothing to suggest right now.</p>{% endif %}
 </section>
+
+{% if withdrawn %}
+<section class="card" id="withdrawn">
+  <h2>Taken off the list</h2>
+  <p class="muted small">A later document or email showed these were done or no longer needed. Put one back if that's wrong; later checks will leave it alone.</p>
+  <table class="table">
+    <thead><tr><th>Suggestion</th><th>Why it was taken off</th><th></th></tr></thead>
+    <tbody>{% for x in withdrawn %}
+      <tr><td>{{ x.title }}<div class="muted small">{{ "From meeting minutes" if x.source == "minutes" else "Possibly missing" }}</div></td>
+      <td class="small">{{ x.review_note }}{% if x.review_doc_id %} <a href="/documents/{{ x.review_doc_id }}">Source</a>{% endif %}</td>
+      <td class="nowrap"><form method="post" action="/duties/suggestions/{{ x.id }}/restore" class="inline">{{ csrf_input(request) }}<button class="link">Put back</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
 
 <section class="card">
   <h2>All duties</h2>

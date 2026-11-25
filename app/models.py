@@ -662,11 +662,19 @@ class DutySuggestion(CommunityOwned, Base):
     source: Mapped[str] = mapped_column(String(20), default="common")  # common|documents|minutes
     # Documents it rests on: only people who may read all of them see it.
     doc_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
+    # open | added | dismissed | withdrawn (a later check found it done or no longer needed)
     status: Mapped[str] = mapped_column(String(20), default="open", index=True)
     created_at: Mapped[datetime] = _ts(default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     duty_id: Mapped[int | None] = mapped_column(ForeignKey("duties.id", ondelete="SET NULL"))
+    # The last check against everything the board can read (app/services/suggestion_checks.py),
+    # what it found (why it was withdrawn or changed) and the document that showed it.
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    review_doc_id: Mapped[int | None] = mapped_column(Integer)
+    # A person put it back after a check withdrew it: checks leave it alone from then on.
+    kept_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DutySuggestionRun(CommunityOwned, Base):
@@ -709,8 +717,8 @@ class InboundEmail(CommunityOwned, Base):
     # else In-Reply-To, else its own). See app/services/email_index.py.
     thread_key: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
     # Sent by an active board, admin or management member. Other senders (a vendor
-    # replying to a chain a board member is on) are kept for Hunter's board-only index
-    # only; the weekly review reads members' emails alone, as before.
+    # replying to a chain a board member is on) are kept for the board only: Hunter's
+    # board-only index and the board's weekly review, never management's.
     from_staff: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     to_cc: Mapped[str] = mapped_column(Text, default="", server_default="")  # addresses, ", "
     # When its thread was last indexed for Hunter (null: waiting).

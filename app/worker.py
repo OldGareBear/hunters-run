@@ -151,6 +151,22 @@ def maybe_read_minutes(db) -> None:
                  found.read, len(found.added))  # fmt: skip
 
 
+def maybe_check_suggestions(db) -> None:
+    """Check open suggestions again against newer documents and email, a few a pass."""
+    from app.services import suggestion_checks
+
+    try:
+        found = suggestion_checks.check(db)
+    except Exception:
+        db.rollback()
+        log.exception("checking suggestions failed")
+        return
+    if found.checked:
+        log.info("community %s, suggestions checked: %d, withdrawn: %d, changed: %d",
+                 require_community(), found.checked, len(found.withdrawn),
+                 len(found.changed))  # fmt: skip
+
+
 def maybe_embed(db) -> None:
     """Embed passages that have no vector from the embedder in use yet (after switching
     to Voyage, or a document indexed while Voyage was down), EMBED_PER_PASS at a time."""
@@ -217,6 +233,7 @@ def _run_once(*, force_sync: bool) -> int:
         maybe_sort_documents(db)
         maybe_read_minutes(db)
         maybe_embed(db)
+        maybe_check_suggestions(db)
         maybe_fingerprint(db)
         prune(db)
         return sent

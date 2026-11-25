@@ -17,8 +17,8 @@ What it keeps, and what it never does:
   active board or admin user is on To or Cc (someone answering the board on a chain the
   inbox is on: a vendor, a lawyer, a homeowner). Forged senders, automatic messages,
   mailing lists and the portal's own mail are skipped and not stored. Messages from
-  people who aren't members are for Hunter's board-only index; the weekly review reads
-  members' emails only, as before.
+  people who aren't members are kept for the board only: Hunter's board-only index and
+  the board's weekly review read them, management's review doesn't.
 - Kept is the text (the plain-text part, or the HTML part as text, capped at
   INBOX_MAX_BODY_CHARS) and the text read from up to INBOX_MAX_ATTACHMENTS attachments
   Hunter can read (PDF, Word, Excel, .csv, .txt, .md). The files themselves stay in the
@@ -654,9 +654,9 @@ def visible_audiences(role: str) -> tuple[str, ...]:
 def recent(
     db: Session, role: str, since: datetime, *, members_only: bool = True
 ) -> list[InboundEmail]:
-    """Kept emails a role may see, sent (or read in) since `since`, newest first. The
-    weekly review reads members' own emails only; members_only=False adds the others
-    (for the board: replies from people who aren't members)."""
+    """Kept emails a role may see, sent (or read in) since `since`, newest first.
+    members_only=False adds, for the board only, replies from people who aren't members
+    (the Inbox page and the board's weekly review)."""
     audiences = visible_audiences(role)
     if not audiences:
         return []
