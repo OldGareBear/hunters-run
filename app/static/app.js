@@ -6,6 +6,11 @@ document.addEventListener("submit", (event) => {
     event.preventDefault();
     return;
   }
+  if (form.hasAttribute("data-inline")) {
+    event.preventDefault();
+    sendInline(form, event.submitter);
+    return;
+  }
   const busy = form.dataset.busy;
   const button = form.querySelector("button[type=submit], button:not([type])");
   if (button) {
@@ -49,3 +54,36 @@ document.querySelectorAll("form.online-form").forEach((form) => {
   updateShown(form);
   form.addEventListener("change", () => updateShown(form));
 });
+
+// Buttons on a list row (the Duties page's Add, Reject, Dismiss and Put back) act without
+// reloading, so you stay where you were in a long list: the row turns into a line saying
+// what happened. If anything goes wrong, the form is sent the ordinary way instead.
+async function sendInline(form, submitter) {
+  const row = form.closest("tr");
+  const buttons = row ? row.querySelectorAll("button") : [submitter].filter(Boolean);
+  buttons.forEach((b) => (b.disabled = true));
+  let message = null;
+  try {
+    const resp = await fetch(form.action, {
+      method: "POST",
+      body: new FormData(form),
+      headers: { "X-Requested-With": "fetch", Accept: "application/json" },
+      credentials: "same-origin",
+    });
+    const type = resp.headers.get("content-type") || "";
+    if (resp.ok && type.includes("application/json")) message = (await resp.json()).message;
+  } catch (err) {
+    message = null;
+  }
+  if (message === null || !row) {
+    HTMLFormElement.prototype.submit.call(form); // shows the page's own error or result
+    return;
+  }
+  const cell = document.createElement("td");
+  cell.colSpan = row.cells.length;
+  cell.className = "muted small";
+  const title = row.dataset.title;
+  cell.textContent = title ? `${title}: ${message}` : message;
+  row.replaceChildren(cell);
+  row.setAttribute("role", "status");
+}

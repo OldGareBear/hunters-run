@@ -79,7 +79,19 @@ def landing_photo() -> dict[str, str] | None:
     return None
 
 
+@lru_cache(maxsize=16)
+def asset(name: str) -> str:
+    """A static file's address with a fingerprint of its contents, so a browser fetches
+    the new copy after a deploy instead of keeping an old script or stylesheet."""
+    import hashlib
+
+    path = STATIC_DIR / name
+    tag = hashlib.sha256(path.read_bytes()).hexdigest()[:10] if path.is_file() else "0"
+    return f"/static/{name}?v={tag}"
+
+
 templates.env.globals.update(
+    asset=asset,
     csrf_input=csrf_input,
     landing_photo=landing_photo,
     has_perm=has_perm,

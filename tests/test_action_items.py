@@ -276,3 +276,28 @@ def test_only_duty_managers_can_add_or_read(client_for, item):
     homeowner = client_for(Role.HOMEOWNER, "h@example.com")
     assert homeowner.post_form(f"/duties/suggestions/{item.id}/add").status_code == 403
     assert homeowner.post_form("/duties/suggestions/minutes").status_code == 403
+
+
+def test_the_page_script_rejects_and_adds_in_place(client_for, db, item):
+    # The Duties page's script sends its row buttons with this header and gets the
+    # message back, so the page doesn't reload and lose your place in a long list.
+    board = client_for(Role.BOARD, "board@example.com")
+    page = board.get("/duties").text
+    assert "data-inline" in page and "/static/app.js?v=" in page
+    fetch = {"X-Requested-With": "fetch"}
+    resp = board.post_form(f"/duties/suggestions/{item.id}/dismiss", headers=fetch)
+    assert resp.status_code == 200 and "Rejected" in resp.json()["message"]
+    db.expire_all()
+    assert db.get(DutySuggestion, item.id).status == "dismissed"
+    assert (
+        board.post_form(f"/duties/suggestions/{item.id}/dismiss", headers=fetch).status_code == 404
+    )
+
+
+def test_the_page_script_adds_in_place(client_for, db, item):
+    board = client_for(Role.BOARD, "board@example.com")
+    resp = board.post_form(f"/duties/suggestions/{item.id}/add",
+                           headers={"X-Requested-With": "fetch"})  # fmt: skip
+    assert resp.status_code == 200 and resp.json()["message"] == "Added to the calendar."
+    db.expire_all()
+    assert db.get(DutySuggestion, item.id).status == "added"
