@@ -5,11 +5,11 @@ from datetime import timedelta
 from email.message import EmailMessage as Mime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from app.config import get_settings
 from app.db import utcnow
-from app.models import InboundEmail, SyncState
+from app.models import InboundEmail, InboxSkip, SyncState
 from app.permissions import Role
 from app.services import inbound_email as ie
 from app.services import weekly_review as wr
@@ -192,10 +192,11 @@ def test_fetch_keeps_each_message_once(db, staff):
     assert kept.from_email == "pat@board.example" and kept.sender_id == staff["pat"].id
     assert kept.subject == "Pool contract" and kept.audience == "board"
 
-    # Read again: the kept one isn't downloaded again or kept twice.
+    # Read again: neither the kept one nor the skipped one is downloaded again.
     box = FakeMailbox([_raw(), _raw("vendor@pools.example", subject="Quote")])
-    assert ie.fetch(db, mailbox=box).kept == 0
-    assert box.fetched == ["2"]
+    again = ie.fetch(db, mailbox=box)
+    assert (again.kept, again.looked_at) == (0, 0)
+    assert box.fetched == []
     assert len(db.scalars(select(InboundEmail)).all()) == 1
     state = db.get(SyncState, (1, "inbox"))
     assert state.locked_until is None and state.last_finished_at is not None
@@ -499,3 +500,31 @@ def test_the_boards_review_reads_outsiders_and_attachments_management_does_not(d
     assert "Gutter quote" not in mgmt  # management reads members' emails only
     assert "[Attachment: plan.txt]" in board and "Fence posts go in by April 2." in board
     assert outsider.id
+
+
+def test_a_skipped_message_is_read_again_only_when_the_members_change(db, staff, make_user):
+    def read():
+        box = FakeMailbox([_raw("vendor@pools.example", cc="sam@board.example")])
+        return ie.fetch(db, mailbox=box), box
+
+    first, _ = read()
+    assert first.skipped == {"no board member on it": 1}
+    db.execute(update(SyncState).values(last_finished_at=None))
+    db.commit()
+    second, box = read()
+    assert second.looked_at == 0 and box.fetched == []
+
+    make_user(Role.BOARD, "sam@board.example", name="Sam")  # now someone on it is board
+    third, box = read()
+    assert box.fetched == ["1"] and third.kept == 1
+
+
+def test_skips_are_forgotten_once_out_of_the_look_back(db, staff):
+    ie.fetch(db, mailbox=FakeMailbox([_raw("vendor@pools.example", subject="Quote")]))
+    assert db.scalar(select(func.count(InboxSkip.id))) == 1
+    old = utcnow() - timedelta(days=get_settings().inbox_lookback_days + 3)
+    db.execute(update(InboxSkip).values(skipped_at=old))
+    db.commit()
+    ie.prune(db)
+    db.commit()
+    assert db.scalar(select(func.count(InboxSkip.id))) == 0
