@@ -7,6 +7,10 @@ The same container image backs two functions (see infra/app):
   (email right after an action, "Check Dropbox now") or by the deploy workflow
   (database migrations). Its events look like {"task": "worker"}.
 
+A schedule also sends the web function {"task": "ping"} every five minutes, so a copy
+of it stays loaded and a visitor rarely waits for one to start. The ping touches
+nothing: not the database, which would then never get to sleep.
+
 Only AWS principals with lambda:InvokeFunction can send a task event; an HTTP
 request through API Gateway always arrives in the API Gateway event format.
 """
@@ -14,6 +18,7 @@ request through API Gateway always arrives in the API Gateway event format.
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +28,7 @@ logging.getLogger().setLevel(logging.INFO)
 _http_handler = None
 
 
-def _web(event: dict, context: Any) -> dict:
+def _load_web() -> Any:
     global _http_handler
     if _http_handler is None:
         from mangum import Mangum
@@ -31,7 +36,31 @@ def _web(event: dict, context: Any) -> dict:
         from app.main import app
 
         _http_handler = Mangum(app, lifespan="off")
-    return _http_handler(event, context)
+    return _http_handler
+
+
+def _web(event: dict, context: Any) -> dict:
+    return _load_web()(event, context)
+
+
+def _start_up() -> None:
+    """Load what every request needs while Lambda starts this copy, not on its first
+    request: the app and its modules, the settings (which reads the AWS secret), the
+    database engine and the page layout. Nothing here connects to the database."""
+    try:
+        _load_web()
+        from app.db import get_engine
+        from app.web import templates
+
+        get_engine()  # connects only when first used
+        for name in ("base.html", "auth/login.html", "error.html"):
+            templates.env.get_template(name)
+    except Exception:  # the first request tries again and reports the problem
+        log.exception("start-up loading failed")
+
+
+if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+    _start_up()
 
 
 def _migrate() -> str:
@@ -107,6 +136,8 @@ def run_task(event: dict) -> dict:
     from app.tenancy import DEFAULT_COMMUNITY_ID, for_community
 
     task = event.get("task")
+    if task == "ping":  # keeps this copy loaded; see the module's docstring
+        return {"task": task, "result": "warm"}
     if task == "migrate":
         return _log(task, _migrate())
     if task == "worker":  # the schedule's pass covers every community
