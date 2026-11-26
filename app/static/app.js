@@ -87,3 +87,23 @@ async function sendInline(form, submitter) {
   row.replaceChildren(cell);
   row.setAttribute("role", "status");
 }
+
+// Phones: the menu button shows and hides the site menu.
+document.addEventListener("click", (event) => {
+  const button = event.target.closest(".menu-toggle");
+  if (!button) return;
+  const open = button.getAttribute("aria-expanded") !== "true";
+  button.setAttribute("aria-expanded", String(open));
+  button.closest(".topbar").classList.toggle("open", open);
+});
+
+document.addEventListener("keydown", (event) => {
+  // Escape closes the phone menu and puts focus back on its button.
+  if (event.key !== "Escape") return;
+  const bar = document.querySelector(".topbar.open");
+  if (!bar) return;
+  bar.classList.remove("open");
+  const button = bar.querySelector(".menu-toggle");
+  button.setAttribute("aria-expanded", "false");
+  button.focus();
+});
