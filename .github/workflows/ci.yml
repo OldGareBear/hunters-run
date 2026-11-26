@@ -58,3 +58,16 @@ jobs:
         run: |
           docker build -f Dockerfile.lambda --provenance=false -t hoa-portal:ci .
           docker run --rm --entrypoint python hoa-portal:ci -c "import app.lambda_handler, mangum, app.main; print('ok')"
+          # Lambda's disk is read-only: the app must load from the compiled files in the
+          # image, without compiling anything. Prints how long loading the app takes.
+          docker run --rm --read-only --entrypoint python hoa-portal:ci -c "
+          import sys, time
+          t = time.perf_counter()
+          import app.main
+          print(f'app loaded in {time.perf_counter() - t:.2f}s')
+          stale = [m.__name__ for m in list(sys.modules.values())
+                   if (getattr(m, '__file__', '') or '').endswith('.py')
+                   and m.__name__.startswith('app') and m.__spec__.cached
+                   and not __import__('os').path.exists(m.__spec__.cached)]
+          assert not stale, f'not compiled: {stale}'
+          "

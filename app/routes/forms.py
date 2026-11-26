@@ -7,7 +7,6 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
-from app import forms_pdf
 from app.audit import audit
 from app.config import get_settings
 from app.db import get_db
@@ -188,6 +187,7 @@ def pdf(sub_id: int, user: User = Depends(require_user), db: Session = Depends(g
     sub = _sub(db, user, sub_id)
     if sub.status != "submitted":
         raise HTTPException(404)
+    from app import forms_pdf  # PDF libraries load only when a PDF is made
     from app.forms import parse_fields
 
     body, _ = forms_pdf.build(
