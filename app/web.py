@@ -90,8 +90,20 @@ def asset(name: str) -> str:
     return f"/static/{name}?v={tag}"
 
 
+@lru_cache(maxsize=1)
+def icon_data() -> str:
+    """The tab icon, written into the page itself, so a browser doesn't ask the server for
+    /favicon.ico on every first visit (each such request can start another copy of the
+    app)."""
+    import base64
+
+    data = base64.b64encode((STATIC_DIR / "icon-32.png").read_bytes()).decode()
+    return f"data:image/png;base64,{data}"
+
+
 templates.env.globals.update(
     asset=asset,
+    icon_data=icon_data,
     csrf_input=csrf_input,
     landing_photo=landing_photo,
     has_perm=has_perm,
