@@ -75,6 +75,8 @@ class Perm(StrEnum):
     EVENTS_MANAGE = "events.manage"
     # Write the notes Hunter reads with every question (who's filling in, and so on).
     HUNTER_NOTES_MANAGE = "hunter_notes.manage"
+    # Answer a new HOA's setup questions and ask us to do a step (administrators).
+    SETUP_MANAGE = "setup.manage"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {

@@ -14,6 +14,7 @@ from app.rag.llm import NO_SOURCES_ANSWER, AnswerTookTooLong, get_llm
 from app.rag.retrieval import Source, retrieve
 from app.services import chat_limits, hunter_notes
 from app.services.booking_tools import BookingTools
+from app.services.setup import SetupTools, combine
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +104,14 @@ def ask(db: Session, user: User, conv: Conversation, question: str) -> ChatMessa
         recent = " ".join(m["content"] for m in history[-2:] if m["role"] == "user")
         if not tools.about_bookings(f"{recent} {question}"):
             tools = None
+    # An administrator setting up a new HOA can talk it through with Hunter, who saves
+    # their answers. Only in a conversation about setup, so ordinary questions stay as they are.
+    setup = SetupTools.for_user(db, user)
+    if setup is not None:
+        asked = " ".join(m.content for m in conv.messages if m.role == "user")
+        if not setup.about_setup(f"{asked} {question}"):
+            setup = None
+    tools = combine(tools, setup)
     # The board's notes can answer what no document does yet (who's filling in).
     notes = hunter_notes.prompt(hunter_notes.for_user(db, user))
     if not sources and tools is None and not notes:
