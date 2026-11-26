@@ -27,3 +27,7 @@ class StorageBackend(ABC):
 
     @abstractmethod
     def delete(self, key: str) -> None: ...
+
+    def link(self, key: str, seconds: int) -> str:
+        """A short-lived download link, where the backend has them."""
+        raise StorageError(f"{self.name} storage has no download links")

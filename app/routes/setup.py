@@ -30,6 +30,8 @@ def index(request: Request, user: User = Depends(admin), db: Session = Depends(g
         answered=sum(1 for s in svc.STEPS if s.key in have and have[s.key].answer),
         finished=svc.is_finished(db),
         help_offered=svc.help_offered(),
+        can_keep=svc.can_keep_with_us(),
+        kept=svc.portal_store(db) is not None,
         everything=svc.EVERYTHING,
     )
 
@@ -54,6 +56,19 @@ def finish(
     if done == "1":
         return redirect("/chat", "Setup is finished. You can change any answer on the Setup page.")
     return redirect("/setup", "Setup is open again.")
+
+
+@router.post("/documents/keep")
+def keep_documents_here(
+    request: Request, user: User = Depends(admin), db: Session = Depends(get_db)
+):
+    if not svc.can_keep_with_us():
+        return redirect("/setup#documents", "Keeping documents here isn't available yet.", "error")
+    record = svc.keep_with_us(db, user)
+    audit(db, "setup.keep_documents", actor=user, target_type="store", target_id=record.id,
+          request=request)  # fmt: skip
+    db.commit()
+    return redirect("/documents/add", "Your Board, Homeowners and Archive folders are ready.")
 
 
 @router.post("/hunter")

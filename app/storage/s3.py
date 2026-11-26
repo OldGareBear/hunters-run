@@ -60,3 +60,13 @@ class S3Storage(StorageBackend):
             self.client.delete_object(Bucket=self.bucket, Key=self._key(key))
         except ClientError as exc:
             raise StorageError(f"S3 delete failed: {exc.response['Error'].get('Code')}") from exc
+
+    def link(self, key: str, seconds: int) -> str:
+        try:
+            return self.client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self.bucket, "Key": self._key(key)},
+                ExpiresIn=seconds,
+            )
+        except ClientError as exc:
+            raise StorageError(f"S3 link failed: {exc.response['Error'].get('Code')}") from exc

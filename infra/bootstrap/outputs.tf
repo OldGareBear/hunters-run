@@ -1,10 +1,12 @@
 output "github_variables" {
   description = "Set these as GitHub repository variables (DEPLOY.md, step 5)."
-  value = {
-    AWS_REGION          = var.region
-    AWS_DEPLOY_ROLE_ARN = aws_iam_role.deploy.arn
-    TF_STATE_BUCKET     = aws_s3_bucket.state.bucket
-  }
+  value = { for k, v in {
+    AWS_REGION           = var.region
+    AWS_DEPLOY_ROLE_ARN  = aws_iam_role.deploy.arn
+    TF_STATE_BUCKET      = aws_s3_bucket.state.bucket
+    DOCUMENT_BUCKET      = local.documents ? aws_s3_bucket.documents[0].bucket : ""
+    DOCUMENT_KMS_KEY_ARN = local.documents ? aws_kms_key.documents[0].arn : ""
+  } : k => v if v != "" }
 }
 
 output "secret_name" {

@@ -320,6 +320,25 @@ class DocumentStoreRecord(CommunityOwned, Base):
     created_at: Mapped[datetime] = _ts(default=utcnow)
 
 
+class StoredFile(CommunityOwned, Base):
+    """A file kept in the portal's own store (app/stores/portal.py). Its bytes are in the
+    deployment's encrypted storage under storage_key; this row says where it sits."""
+
+    __tablename__ = "stored_files"
+    __table_args__ = (UniqueConstraint("store_id", "path_lower"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store_id: Mapped[int] = mapped_column(
+        ForeignKey("document_stores.id", ondelete="CASCADE"), index=True
+    )
+    path_display: Mapped[str] = mapped_column(String(1000))
+    path_lower: Mapped[str] = mapped_column(String(1000))
+    size: Mapped[int] = mapped_column(Integer)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    storage_key: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+
+
 class SyncState(CommunityOwned, Base):
     """One row per external document source; doubles as a lock between workers."""
 

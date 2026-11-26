@@ -23,7 +23,7 @@ TF_VERSION=1.13.4
 # From https://releases.hashicorp.com/terraform/1.13.4/terraform_1.13.4_SHA256SUMS
 TF_SHA256_amd64=98aa516201e948306698efd9954ab4cc0d1227c2578ba56245898b5f679e590b
 TF_SHA256_arm64=a17bde150a4d6c9e7ece063ab634c07723b8242e078f3ae9017486277d6690c4
-SETTABLE="region github_repo github_subject_prefix email_domain create_github_oidc_provider grafana_account_id grafana_external_id web_domain"
+SETTABLE="region github_repo github_subject_prefix email_domain create_github_oidc_provider grafana_account_id grafana_external_id web_domain document_storage"
 
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }

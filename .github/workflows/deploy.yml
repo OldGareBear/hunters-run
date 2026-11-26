@@ -39,6 +39,8 @@ jobs:
       TF_VAR_signup_notify_emails: ${{ vars.SIGNUP_NOTIFY_EMAILS }}
       TF_VAR_signups_per_day: ${{ vars.SIGNUPS_PER_DAY }}
       TF_VAR_web_domain: ${{ vars.WEB_DOMAIN }}
+      TF_VAR_document_bucket: ${{ vars.DOCUMENT_BUCKET }}
+      TF_VAR_document_kms_key_arn: ${{ vars.DOCUMENT_KMS_KEY_ARN }}
       TF_VAR_custom_domain: ${{ vars.CUSTOM_DOMAIN }}
       TF_VAR_custom_domain_certificate_arn: ${{ vars.CUSTOM_DOMAIN_CERTIFICATE_ARN }}
     steps:

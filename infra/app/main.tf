@@ -28,6 +28,7 @@ locals {
   # The deploy workflow passes an unset GitHub variable as "", which means the default.
   email_provider = var.email_provider != "" ? var.email_provider : "smtp"
   smtp           = local.email_provider == "smtp"
+  documents      = var.document_bucket != "" && var.document_kms_key_arn != ""
 
   # Non-secret settings. The secrets (database URL, API keys, Dropbox) come from the
   # Secrets Manager secret at start-up; see DEPLOY.md for its contents.
@@ -66,7 +67,12 @@ locals {
     PLATFORM_SMTP_USERNAME     = var.platform_smtp_username
     SIGNUP_NOTIFY_EMAILS       = var.signup_notify_emails
     SIGNUPS_PER_DAY            = var.signups_per_day
-    PYTHONDONTWRITEBYTECODE    = "1"
+    # Documents HOAs keep with the portal (DEPLOY.md, step 15).
+    STORAGE_BACKEND         = local.documents ? "s3" : ""
+    S3_BUCKET               = local.documents ? var.document_bucket : ""
+    S3_KMS_KEY_ID           = local.documents ? var.document_kms_key_arn : ""
+    S3_REGION               = local.documents ? local.region : ""
+    PYTHONDONTWRITEBYTECODE = "1"
   }
   # An optional setting left empty is left out, the same to the app as unset.
   env = { for k, v in local.env_all : k => v if v != "" }
@@ -108,7 +114,19 @@ resource "aws_iam_role_policy" "lambda" {
         Action   = "lambda:InvokeFunction"
         Resource = aws_lambda_function.tasks.arn
       },
-      ], local.smtp ? [] : [
+      ], local.documents ? [
+      {
+        # Documents HOAs keep with the portal: read and add, never delete.
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = "arn:aws:s3:::${var.document_bucket}/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
+        Resource = var.document_kms_key_arn
+      },
+      ] : [], local.smtp ? [] : [
       {
         # Only when sending through SES. Every identity in this account and region, not
         # just the sending domain: in the SES sandbox, SES also checks the (verified)
