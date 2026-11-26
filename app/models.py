@@ -691,6 +691,25 @@ class DutySuggestionRun(CommunityOwned, Base):
     ran_at: Mapped[datetime] = _ts(default=utcnow)
 
 
+class InboxSkip(CommunityOwned, Base):
+    """A message the inbox read looked at and didn't keep (a newsletter, nobody on the
+    board on it, too big), so later reads don't download it again every hour.
+
+    `staff` is a fingerprint of who counted as board, admin or management at the time: when
+    that changes, a skipped message is read again, since it may pass now. Rows go once the
+    message is older than the inbox looks back."""
+
+    __tablename__ = "inbox_skips"
+    __table_args__ = (UniqueConstraint("community_id", "message_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # The Message-ID, or "uid:" and the mailbox's id for a message without one.
+    message_key: Mapped[str] = mapped_column(String(500))
+    reason: Mapped[str] = mapped_column(String(100), default="")
+    staff: Mapped[str] = mapped_column(String(64), default="")
+    skipped_at: Mapped[datetime] = _ts(default=utcnow, index=True)
+
+
 class InboundEmail(CommunityOwned, Base):
     """An email read from the inbox people cc (INBOX_ADDRESS), kept for the weekly review.
 

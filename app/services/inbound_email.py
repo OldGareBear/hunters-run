@@ -56,7 +56,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import utcnow
 from app.ingest.extract import ExtractionError, extract_pages, sniff_content_type
-from app.models import InboundAttachment, InboundEmail, SyncState, User, as_utc
+from app.models import InboundAttachment, InboundEmail, InboxSkip, SyncState, User, as_utc
 from app.permissions import Role
 
 log = logging.getLogger(__name__)
@@ -307,6 +307,16 @@ def _staff(db: Session) -> dict[str, User]:
     return {u.email.lower(): u for u in users}
 
 
+def _staff_print(staff: dict[str, User]) -> str:
+    """Who counts as staff, in short: a skip made under a different list is read again."""
+    who = "\n".join(sorted(f"{email} {u.role}" for email, u in staff.items()))
+    return hashlib.sha256(who.encode()).hexdigest()
+
+
+def _skip_key(uid: str, message_id: str) -> str:
+    return (message_id.strip() or f"uid:{uid}")[:500]
+
+
 def thread_key(msg: Mime, message_id: str) -> str:
     """The thread a message belongs to: its first References entry (the thread's first
     message), else In-Reply-To, else itself; hashed to a fixed length."""
@@ -500,6 +510,17 @@ def _release(db: Session, result: FetchResult) -> None:
     db.commit()
 
 
+def _remember_skip(db: Session, passed: dict, key: str, reason: str, staff: str) -> None:
+    """Note a skipped message so the next read passes over it (committed with the read)."""
+    row = db.scalar(select(InboxSkip).where(InboxSkip.message_key == key))
+    if row is None:
+        db.add(InboxSkip(message_key=key, reason=reason[:100], staff=staff))
+    else:
+        row.reason, row.staff, row.skipped_at = reason[:100], staff, utcnow()
+    passed[key] = staff
+    db.commit()
+
+
 def last_state(db: Session) -> SyncState | None:
     return db.scalar(select(SyncState).where(SyncState.source == SOURCE))
 
@@ -540,10 +561,17 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
             )
         )
         staff = _staff(db)
+        staff_print = _staff_print(staff)
+        passed = {
+            k: v for k, v in db.execute(select(InboxSkip.message_key, InboxSkip.staff)).tuples()
+        }
         max_bytes = s.inbox_max_message_mb * 1024 * 1024
         stop_at = _clock() + s.inbox_read_seconds
         for uid, message_id, size in box.recent(since):
             if message_id and message_id in known:
+                continue
+            key = _skip_key(uid, message_id)
+            if passed.get(key) == staff_print:  # skipped before, and nothing has changed
                 continue
             if _clock() > stop_at:
                 result.left_for_next_read += 1
@@ -551,10 +579,12 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
             result.looked_at += 1
             if size > max_bytes:
                 result.skip("too big")
+                _remember_skip(db, passed, key, "too big", staff_print)
                 continue
             checked = check(box.fetch(uid), staff)
             if not checked.keep:
                 result.skip(checked.reason)
+                _remember_skip(db, passed, key, checked.reason, staff_print)
                 continue
             if checked.message_id in known or db.scalar(
                 select(InboundEmail.id).where(InboundEmail.message_id == checked.message_id)
@@ -629,6 +659,9 @@ def prune(db: Session) -> None:
     )
     email_index.drop_attachment_documents(db, expired)
     db.execute(delete(InboundEmail).where(InboundEmail.id.in_(expired)))
+    # A skipped message drops out of the inbox's look-back window, so its note can go.
+    gone = utcnow() - timedelta(days=get_settings().inbox_lookback_days + 2)
+    db.execute(delete(InboxSkip).where(InboxSkip.skipped_at < gone))
 
 
 # --- Who sees what ----------------------------------------------------------------------
