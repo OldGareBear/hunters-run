@@ -83,6 +83,30 @@ variable "dropbox_connect" {
   default     = ""
 }
 
+variable "stripe_plan_price_id" {
+  description = "Optional: the Stripe price id of the monthly plan, like price_123 (DEPLOY.md, step 17)."
+  type        = string
+  default     = ""
+}
+
+variable "stripe_setup_price_id" {
+  description = "Optional: the Stripe price id of the one-time setup help payment (DEPLOY.md, step 17)."
+  type        = string
+  default     = ""
+}
+
+variable "stripe_plan_words" {
+  description = "Optional: what the Billing page says the plan costs, like \"$10 a month\"."
+  type        = string
+  default     = ""
+}
+
+variable "stripe_setup_words" {
+  description = "Optional: what the Billing page says setup help costs, like \"$250 once\"."
+  type        = string
+  default     = ""
+}
+
 variable "signups_per_day" {
   description = "Optional: how many new HOAs may start signing up in any 24 hours; 0 closes sign-up. Empty means 10."
   type        = string

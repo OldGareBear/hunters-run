@@ -144,6 +144,15 @@ class Settings(BaseSettings):
     platform_email_from: str = ""
     platform_smtp_username: str = ""
     platform_smtp_password: str = _secret()
+    # Payments on Stripe's own checkout page (app/services/billing.py, DEPLOY.md step 17).
+    # The keys go in the secret; the price ids come from the Stripe Dashboard. The words
+    # are what the Billing page says each costs, e.g. "$10 a month".
+    stripe_secret_key: str = _secret()
+    stripe_webhook_secret: str = _secret()
+    stripe_plan_price_id: str = ""
+    stripe_setup_price_id: str = ""
+    stripe_plan_words: str = ""
+    stripe_setup_words: str = ""
     # Who hears about each new sign-up, comma separated.
     signup_notify_emails: str = ""
     # At most this many sign-ups are started in any 24 hours; 0 closes sign-up.

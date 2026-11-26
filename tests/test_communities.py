@@ -209,6 +209,7 @@ SECURED_BY = (
     "0026_inbox_skips",
     "0028_setup_answers",
     "0029_stored_files",
+    "0030_community_billing",
 )
 
 

@@ -21,6 +21,8 @@
   </form>
 </section>
 {% endif %}
+{% if pay_setup %}<p class="muted small">Rather we did the setup? <a href="/billing">Pay for setup help</a> on the Billing page.</p>
+{% elif billing_open %}<p class="muted small"><a href="/billing">Billing</a></p>{% endif %}
 {% for s in steps %}
 {% set a = have.get(s.key) %}
 <section class="card" id="{{ s.key }}">

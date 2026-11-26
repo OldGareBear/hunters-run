@@ -39,6 +39,10 @@ jobs:
       TF_VAR_signup_notify_emails: ${{ vars.SIGNUP_NOTIFY_EMAILS }}
       TF_VAR_signups_per_day: ${{ vars.SIGNUPS_PER_DAY }}
       TF_VAR_dropbox_connect: ${{ vars.DROPBOX_CONNECT }}
+      TF_VAR_stripe_plan_price_id: ${{ vars.STRIPE_PLAN_PRICE_ID }}
+      TF_VAR_stripe_setup_price_id: ${{ vars.STRIPE_SETUP_PRICE_ID }}
+      TF_VAR_stripe_plan_words: ${{ vars.STRIPE_PLAN_WORDS }}
+      TF_VAR_stripe_setup_words: ${{ vars.STRIPE_SETUP_WORDS }}
       TF_VAR_web_domain: ${{ vars.WEB_DOMAIN }}
       TF_VAR_document_bucket: ${{ vars.DOCUMENT_BUCKET }}
       TF_VAR_document_kms_key_arn: ${{ vars.DOCUMENT_KMS_KEY_ARN }}

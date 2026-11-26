@@ -17,6 +17,7 @@ from app.db import get_db
 from app.models import Conversation, User
 from app.permissions import Perm
 from app.security.auth import require_perm
+from app.services import billing
 from app.services import chat as chat_service
 from app.services import dropbox_connect as connect
 from app.services import setup as svc
@@ -43,6 +44,8 @@ def index(request: Request, user: User = Depends(admin), db: Session = Depends(g
         can_keep=svc.can_keep_with_us(),
         kept=svc.portal_store(db) is not None,
         can_connect=connect.available(),
+        pay_setup=billing.offered(billing.SETUP),
+        billing_open=billing.offered(billing.PLAN) or billing.offered(billing.SETUP),
         dropbox=connect.pending(db),
         everything=svc.EVERYTHING,
     )
