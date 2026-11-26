@@ -67,6 +67,7 @@ locals {
     PLATFORM_SMTP_USERNAME     = var.platform_smtp_username
     SIGNUP_NOTIFY_EMAILS       = var.signup_notify_emails
     SIGNUPS_PER_DAY            = var.signups_per_day
+    DROPBOX_CONNECT            = var.dropbox_connect
     # Documents HOAs keep with the portal (DEPLOY.md, step 15).
     STORAGE_BACKEND         = local.documents ? "s3" : ""
     S3_BUCKET               = local.documents ? var.document_bucket : ""

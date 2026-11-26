@@ -290,6 +290,7 @@ def test_lambda_environment_passes_production_checks(monkeypatch):
     env.pop("SES_REGION", None)  # only with SES
     env["SIGNUPS_PER_DAY"] = "10"  # a number when set; unset it is left out
     env["STORAGE_BACKEND"] = "s3"  # with step 15's bucket; unset it is left out
+    env["DROPBOX_CONNECT"] = "true"  # step 16; unset it is left out
     env.update(
         EMAIL_PROVIDER="smtp",  # the default: the HOA's Gmail account
         SMTP_HOST="smtp.gmail.com",

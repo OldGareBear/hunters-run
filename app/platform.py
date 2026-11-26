@@ -21,6 +21,7 @@ import logging
 import re
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -337,6 +338,20 @@ def create_platform_app() -> FastAPI:
         except SignupError as exc:
             return _page(request, "start.html", 409, form={}, errors=[str(exc)])
         return RedirectResponse(link, status_code=303)
+
+    @app.get("/dropbox/callback")
+    def dropbox_back(request: Request, code: str = "", state: str = "", error: str = ""):
+        """Dropbox sends every HOA's administrator here; pass them on to their HOA."""
+        from app.services import dropbox_connect as connect
+
+        try:
+            target = connect.forward_to(state)
+        except (connect.ConnectError, KeyError, ValueError, TypeError):
+            return _page(request, "invalid_link.html", 400)
+        given = {"code": code, "state": state, "error": error}
+        return RedirectResponse(
+            f"{target}?{urlencode({k: v for k, v in given.items() if v})}", status_code=303
+        )
 
     @app.middleware("http")
     async def finish(request: Request, call_next):

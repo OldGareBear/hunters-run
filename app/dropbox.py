@@ -182,6 +182,25 @@ class DropboxClient:
                 f"{API}/files/list_folder/continue", json_body={"cursor": body["cursor"]}
             )
 
+    def list_folders(self, path: str) -> list[str]:
+        """The names of the folders directly in `path` (not recursive)."""
+        path = "/" + path.strip("/") if path.strip("/") else ""
+        resp = self._call(
+            f"{API}/files/list_folder",
+            json_body={"path": path, "recursive": False, "include_deleted": False, "limit": 2000},
+        )
+        names: list[str] = []
+        while True:
+            if resp.status_code != 200:
+                raise self._error(resp, f"Listing {path or '/'}")
+            body = resp.json()
+            names += [e["name"] for e in body.get("entries", []) if e.get(".tag") == "folder"]
+            if not body.get("has_more"):
+                return names
+            resp = self._call(
+                f"{API}/files/list_folder/continue", json_body={"cursor": body["cursor"]}
+            )
+
     def temporary_link(self, file_id: str) -> str:
         """A direct download link for the file that works for 4 hours."""
         return self.temporary_link_with_meta(file_id)[0]

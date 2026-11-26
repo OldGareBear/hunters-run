@@ -199,6 +199,9 @@ class Settings(BaseSettings):
     # app then needs the files.content.write scope and a new refresh token: DEPLOY.md,
     # step 13, which turns this on. The portal still never replaces, moves or deletes a file.
     dropbox_can_add: bool = False
+    # Let each HOA connect its own Dropbox from the Setup page with the deployment's app
+    # (DROPBOX_APP_KEY and _SECRET), once its return address is registered (DEPLOY.md 16).
+    dropbox_connect: bool = False
     dropbox_sync_minutes: int = 10
     dropbox_max_file_mb: int = 50
     # Send larger downloads straight from Dropbox (a link that works for 4 hours)

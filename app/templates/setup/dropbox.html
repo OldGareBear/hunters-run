@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Pick your Dropbox folder{% endblock %}
+{% block content %}
+<h1>Pick your Dropbox folder</h1>
+<p class="muted">Connected to {{ record.name }}. Open the folder that holds your HOA's documents, then say who sees what's in each folder inside it. Folders you don't share stay private: we don't read them.</p>
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+<p><strong>{{ path }}</strong>{% if path != "/" %} · <a href="/setup/dropbox?path={{ parent|urlencode }}">Up a folder</a>{% endif %}</p>
+{% if folders %}
+<form method="post" action="/setup/dropbox" class="stack">
+  {{ csrf_input(request) }}
+  <input type="hidden" name="root" value="{{ path }}">
+  <table class="list">
+    <thead><tr><th>Folder</th><th>Who sees its files</th></tr></thead>
+    <tbody>
+    {% for name in folders %}
+    {% set full = (path.rstrip("/") ~ "/" ~ name) %}
+    <tr>
+      <td><a href="/setup/dropbox?path={{ full|urlencode }}">{{ name }}</a>
+        <input type="hidden" name="folder" value="{{ name }}"></td>
+      <td><select name="audience-{{ loop.index0 }}">
+        {% set picked = audiences.get(name, "") %}
+        <option value="" {% if not picked %}selected{% endif %}>Not shared</option>
+        <option value="board" {% if picked == "board" %}selected{% endif %}>The board and management</option>
+        <option value="everyone" {% if picked == "everyone" %}selected{% endif %}>Everyone</option>
+      </select></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <label class="check"><input type="checkbox" name="can_add" value="1" {% if record.config.get("can_add") == "true" %}checked{% endif %}>
+    Let the board add files to these folders from the Documents page</label>
+  <button class="primary">Read these folders</button>
+</form>
+{% elif not error %}
+<p class="muted">There are no folders in {{ path }}. Open another folder, or add folders in Dropbox first.</p>
+{% endif %}
+<form method="post" action="/setup/dropbox/disconnect" class="inline">{{ csrf_input(request) }}<button class="link">Disconnect Dropbox</button></form>
+{% endblock %}
