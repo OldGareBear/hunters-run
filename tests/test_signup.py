@@ -61,6 +61,8 @@ def test_the_platform_address_offers_sign_up(platform):
         page = _at(url).get("/")
         assert page.status_code == 200
         assert "Acme Commons" in page.text and 'href="/start"' in page.text
+        for part in ("For the board", "Hunter", "Want us to do the setup?", "How it works"):
+            assert part in page.text
     assert "Your HOA's name" in _at("https://example.org").get("/start").text
     # Other names under the domain are still no one's.
     assert _at("https://typo.example.org").get("/").status_code == 404

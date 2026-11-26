@@ -156,3 +156,11 @@ a.pill { text-decoration: none; }
 .addr { display: flex; align-items: center; gap: .25rem; }
 .addr input { flex: 1; }
 .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+/* The platform's landing page (app/templates/platform/home.html). */
+.landing .hero { max-width: 720px; margin: 2.5rem auto 2rem; text-align: center; }
+.landing .hero h1 { font-size: 2rem; line-height: 1.25; }
+.landing .lede { font-size: 1.1rem; color: var(--muted); }
+.landing .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.landing .features .card { margin: 0; }
+.landing ul, .landing ol { padding-left: 1.2rem; margin: 0; }
+.landing li { margin-bottom: .4rem; }

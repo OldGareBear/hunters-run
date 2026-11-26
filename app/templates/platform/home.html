@@ -1,14 +1,61 @@
 {% extends "platform/base.html" %}
-{% block title %}A portal for your HOA{% endblock %}
+{% block title %}A portal for your HOA's board and homeowners{% endblock %}
 {% block content %}
-<section class="card narrow">
-  <h1>A portal for your HOA</h1>
-  <p>Your documents in one place, an assistant that answers homeowners' questions from them, amenity bookings, forms and the board's calendar.</p>
-  {% if open %}
-  <p><a class="button primary" href="/start">Start your HOA's portal</a></p>
-  <p class="muted small">Free while we're getting started. Need help moving your documents in? We can do that for you.</p>
-  {% else %}
-  <p class="muted">We're not taking new HOAs just yet.</p>
-  {% endif %}
-</section>
+<div class="landing">
+  <section class="hero">
+    <h1>Your HOA's documents, answers and paperwork, in one place</h1>
+    <p class="lede">{{ platform_name }} gives your board a private portal: every governing document where people can find it, an assistant that answers homeowners' questions from those documents, and the routine work of running an association, handled.</p>
+    {% if open %}
+    <p><a class="button primary" href="/start">Start your HOA's portal</a></p>
+    <p class="muted small">Free to try while we're getting started. No card needed.</p>
+    {% else %}
+    <p class="muted">We're not taking new HOAs just yet. Please check back soon.</p>
+    {% endif %}
+  </section>
+
+  <section class="features">
+    <div class="card">
+      <h2>For the board</h2>
+      <ul>
+        <li>Bylaws, rules, minutes and budgets in one library, filed by year.</li>
+        <li>Each folder shows only to the people it's meant for: board, management or homeowners.</li>
+        <li>A weekly email with what's due, from your duty calendar and recent minutes.</li>
+        <li>Announcements to every homeowner, and a shared board calendar.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Hunter, your HOA's assistant</h2>
+      <ul>
+        <li>Homeowners ask in plain words: "Can I put up a fence?" "When is the pool open?"</li>
+        <li>Hunter answers from your own documents and shows the passage it used.</li>
+        <li>When it can't answer, it passes the question to management with the context.</li>
+        <li>Only people with an account can use it.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>For homeowners</h2>
+      <ul>
+        <li>Book the clubhouse, courts and other amenities online.</li>
+        <li>Fill in forms, like architectural requests, without printing anything.</li>
+        <li>Find the document they need without emailing the board.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Want us to do the setup?</h2>
+    <p>Most boards have decades of paper and scans spread across inboxes and drives. We can do the work for you: scan and read old documents so they're searchable, sort them into folders, and get your board and homeowners invited. Tell us what you have when you sign up and we'll quote it.</p>
+  </section>
+
+  <section class="card">
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li><strong>Sign up</strong> with your HOA's name and the web address you'd like, such as yourhoa.{{ domain }}.</li>
+      <li><strong>Confirm your email</strong> and choose your password. You're the portal's first administrator.</li>
+      <li><strong>Bring in your documents.</strong> Tell us where they live and we'll help you move them in, or do it for you.</li>
+      <li><strong>Invite your board and homeowners</strong> when you're ready.</li>
+    </ol>
+    {% if open %}<p><a class="button primary" href="/start">Start your HOA's portal</a></p>{% endif %}
+  </section>
+</div>
 {% endblock %}
