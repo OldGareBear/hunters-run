@@ -61,6 +61,29 @@ class Community(Base):
     created_at: Mapped[datetime] = _ts(default=utcnow)
 
 
+class SignupRequest(Base):
+    """Someone asking to start a new HOA (app/platform.py). The HOA is created only once
+    they follow the link emailed to them. Belongs to no community."""
+
+    __tablename__ = "signup_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    full_name: Mapped[str] = mapped_column(String(200), default="")
+    hoa_name: Mapped[str] = mapped_column(String(200))
+    slug: Mapped[str] = mapped_column(String(63))
+    homes: Mapped[int | None] = mapped_column(Integer)
+    wants: Mapped[str] = mapped_column(Text, default="")  # what would help them most
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True)
+    created_at: Mapped[datetime] = _ts(default=utcnow, index=True)
+    expires_at: Mapped[datetime] = _ts()
+    confirmed_at: Mapped[datetime | None] = _ts(nullable=True)
+    community_id: Mapped[int | None] = mapped_column(
+        ForeignKey("communities.id", ondelete="SET NULL")
+    )
+
+
 class User(CommunityOwned, Base):
     __tablename__ = "users"
     __table_args__ = (UniqueConstraint("community_id", "email"),)

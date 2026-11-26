@@ -1,0 +1,9 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p>A new HOA started its portal.</p>
+<p><strong>HOA:</strong> {{ req.hoa_name }}<br>
+<strong>Address:</strong> {{ address }}<br>
+<strong>Homes:</strong> {{ req.homes or "not given" }}<br>
+<strong>Started by:</strong> {{ req.full_name or "(no name)" }} &lt;{{ req.email }}&gt;</p>
+{% if req.wants %}<p><strong>What would help most:</strong><br>{{ req.wants }}</p>{% endif %}
+{% endblock %}

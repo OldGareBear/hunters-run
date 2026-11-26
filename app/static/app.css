@@ -152,3 +152,7 @@ a.pill { text-decoration: none; }
 @media (max-width: 560px) { .event { flex-direction: column; gap: .25rem; } }
 .note { padding: .6rem 0; border-bottom: 1px solid var(--border, #e5e7eb); }
 .note:last-child { border-bottom: 0; }
+/* Sign-up (app/platform.py): the web address field, and the field only robots fill in. */
+.addr { display: flex; align-items: center; gap: .25rem; }
+.addr input { flex: 1; }
+.hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }

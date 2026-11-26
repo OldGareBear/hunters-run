@@ -62,6 +62,10 @@ locals {
     EMAIL_SEND_INLINE          = "true"
     MANAGEMENT_NOTIFY_EMAILS   = var.management_notify_emails
     INBOX_ADDRESS              = var.inbox_address
+    PLATFORM_EMAIL_FROM        = var.platform_email_from
+    PLATFORM_SMTP_USERNAME     = var.platform_smtp_username
+    SIGNUP_NOTIFY_EMAILS       = var.signup_notify_emails
+    SIGNUPS_PER_DAY            = var.signups_per_day
     PYTHONDONTWRITEBYTECODE    = "1"
   }
   # An optional setting left empty is left out, the same to the app as unset.
@@ -247,6 +251,38 @@ resource "aws_route53_record" "communities" {
   alias {
     name                   = aws_apigatewayv2_domain_name.communities[0].domain_name_configuration[0].target_domain_name
     zone_id                = aws_apigatewayv2_domain_name.communities[0].domain_name_configuration[0].hosted_zone_id
+    evaluate_target_health = false
+  }
+}
+
+# The domain itself (zencommons.com, say) is the platform's own address, where a new HOA
+# signs up (app/platform.py); www under it is too, through the wildcard. The certificate
+# already covers it.
+resource "aws_apigatewayv2_domain_name" "platform" {
+  count       = var.web_domain == "" ? 0 : 1
+  domain_name = var.web_domain
+  domain_name_configuration {
+    certificate_arn = var.web_certificate_arn
+    endpoint_type   = "REGIONAL"
+    security_policy = "TLS_1_2"
+  }
+}
+
+resource "aws_apigatewayv2_api_mapping" "platform" {
+  count       = var.web_domain == "" ? 0 : 1
+  api_id      = aws_apigatewayv2_api.http.id
+  domain_name = aws_apigatewayv2_domain_name.platform[0].id
+  stage       = aws_apigatewayv2_stage.default.id
+}
+
+resource "aws_route53_record" "platform" {
+  count   = var.web_domain == "" ? 0 : 1
+  zone_id = data.aws_route53_zone.web[0].zone_id
+  name    = var.web_domain
+  type    = "A"
+  alias {
+    name                   = aws_apigatewayv2_domain_name.platform[0].domain_name_configuration[0].target_domain_name
+    zone_id                = aws_apigatewayv2_domain_name.platform[0].domain_name_configuration[0].hosted_zone_id
     evaluate_target_health = false
   }
 }

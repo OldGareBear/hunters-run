@@ -1,0 +1,367 @@
+"""The platform's own address: WEB_DOMAIN itself and www under it, where a new HOA signs up.
+
+Signing up asks for the HOA's name, the name its address will use, and who is starting
+it. Nothing is created yet: the person gets a link by email, and following it (and
+pressing the button there, so a mail scanner opening the link creates nothing) creates
+the HOA at https://NAME.WEB_DOMAIN with them as its first administrator. They then set
+their password at their new address, on the usual invite page. Whoever is in
+SIGNUP_NOTIFY_EMAILS hears about each new HOA.
+
+No Hunter here: the platform's pages never reach the language model, so nobody can use
+it without an account. A new HOA starts with a small Hunter budget
+(SIGNUP_HUNTER_BUDGET_USD), and at most SIGNUPS_PER_DAY sign-ups start in any 24 hours.
+
+These pages run for no community: they read and write only communities and
+signup_requests, which belong to none.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import timedelta
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.config import Settings, base_settings
+from app.db import get_db, session_factory, utcnow
+from app.email.providers import EmailSendError, OutgoingEmail, provider_for
+from app.models import Community, Invite, SignupRequest, as_utc
+from app.permissions import Role
+from app.security.auth import CSRFError, client_ip, csrf_protect
+from app.security.tokens import hash_token, new_token
+from app.tenancy import for_community
+from app.web import render
+
+log = logging.getLogger(__name__)
+
+LINK_HOURS = 48
+PER_EMAIL_PER_DAY = 3
+PER_IP_PER_DAY = 5
+SLUG_RE = re.compile(r"[a-z][a-z0-9-]{1,28}[a-z0-9]")
+# Names a community can't take: the platform's own, and ones people would take for it.
+RESERVED = frozenset(
+    "www start signup sign-up login app api admin mail email smtp imap static assets help "
+    "support status docs blog news about pricing billing account accounts portal hoa test "
+    "demo staging dev".split()
+)
+
+_mail = Environment(
+    loader=FileSystemLoader(Path(__file__).resolve().parent / "templates" / "emails"),
+    autoescape=select_autoescape(["html"]),
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+
+
+def domain(s: Settings | None = None) -> str:
+    return (s or base_settings()).web_domain.strip().strip(".").lower()
+
+
+def is_platform_host(host: str) -> bool:
+    d = domain()
+    host = host.split(":")[0].strip().lower()
+    return bool(d) and host in (d, f"www.{d}")
+
+
+def platform_settings() -> Settings:
+    """The deployment's settings, sending from the platform's own address."""
+    s = base_settings()
+    return s.model_copy(update=s.platform_mail)
+
+
+def _send(to: str, subject: str, template: str, **ctx) -> None:
+    s = platform_settings()
+    # The layout names the sender as hoa_name: here, the platform.
+    ctx = {"platform_name": s.platform_name, "hoa_name": s.platform_name, **ctx}
+    text = _mail.get_template(f"{template}.txt").render(**ctx)
+    html = _mail.get_template(f"{template}.html").render(**ctx)
+    provider_for(s).send(OutgoingEmail(to=to, subject=subject, text=text, html=html))
+
+
+# --- What a sign-up checks ------------------------------------------------------------
+
+
+class SignupError(Exception):
+    pass
+
+
+def _clean(value: str, limit: int) -> str:
+    return " ".join((value or "").split())[:limit]
+
+
+def clean_slug(value: str) -> str:
+    slug = (value or "").strip().lower()
+    if not SLUG_RE.fullmatch(slug) or "--" in slug:
+        raise SignupError(
+            "Use 3 to 30 lower-case letters, digits and hyphens for the web address, "
+            "starting with a letter."
+        )
+    if slug in RESERVED:
+        raise SignupError(f"{slug} is taken. Try another name.")
+    return slug
+
+
+def address_for(slug: str) -> str:
+    return f"https://{slug}.{domain()}"
+
+
+def slug_taken(db: Session, slug: str) -> bool:
+    from app.communities import community_for_host
+
+    if db.scalar(select(Community.id).where(Community.slug == slug)):
+        return True
+    return community_for_host(f"{slug}.{domain()}") is not None
+
+
+def _count(db: Session, *where) -> int:
+    since = utcnow() - timedelta(hours=24)
+    q = select(func.count()).select_from(SignupRequest).where(SignupRequest.created_at >= since)
+    return db.scalar(q.where(*where)) or 0
+
+
+def start_signup(
+    db: Session,
+    *,
+    email: str,
+    full_name: str,
+    hoa_name: str,
+    slug: str,
+    homes: str,
+    wants: str,
+    ip: str,
+) -> None:
+    """Check the request, record it and email its link. Raises SignupError."""
+    from app.services.accounts import AccountError, normalise_email
+
+    s = base_settings()
+    try:
+        email = normalise_email(email)
+    except AccountError as exc:
+        raise SignupError(str(exc)) from exc
+    hoa_name = _clean(hoa_name, 200)
+    if len(hoa_name) < 2:
+        raise SignupError("Enter your HOA's name.")
+    slug = clean_slug(slug)
+    if slug_taken(db, slug):
+        raise SignupError(f"{slug}.{domain()} is taken. Try another name.")
+    count = None
+    if (homes or "").strip():
+        try:
+            count = int(homes.strip().replace(",", ""))
+        except ValueError:
+            raise SignupError("Enter the number of homes as a number, or leave it empty.") from None
+        if not 1 <= count <= 100_000:
+            raise SignupError("Enter the number of homes as a number, or leave it empty.")
+    if (
+        _count(db) >= s.signups_per_day
+        or _count(db, SignupRequest.email == email) >= PER_EMAIL_PER_DAY
+        or (ip and _count(db, SignupRequest.ip == ip) >= PER_IP_PER_DAY)
+    ):
+        raise SignupError("We can't take more sign-ups today. Please try again tomorrow.")
+    token = new_token()
+    db.add(
+        SignupRequest(
+            email=email,
+            full_name=_clean(full_name, 200),
+            hoa_name=hoa_name,
+            slug=slug,
+            homes=count,
+            wants=(wants or "").strip()[:2000],
+            ip=ip[:64],
+            token_hash=hash_token(token),
+            expires_at=utcnow() + timedelta(hours=LINK_HOURS),
+        )
+    )
+    db.flush()
+    try:
+        _send(
+            email,
+            f"Confirm your email to start {hoa_name}",
+            "signup_confirm",
+            name=_clean(full_name, 200),
+            new_hoa=hoa_name,
+            address=address_for(slug),
+            link=f"https://{domain()}/start/confirm/{token}",
+            hours=LINK_HOURS,
+        )
+    except EmailSendError:
+        db.rollback()
+        log.exception("sign-up email failed")
+        raise SignupError("We couldn't send your email just now. Please try again later.") from None
+    db.commit()
+
+
+def find_signup(db: Session, token: str) -> SignupRequest | None:
+    req = db.scalar(select(SignupRequest).where(SignupRequest.token_hash == hash_token(token)))
+    if req is None or req.confirmed_at is not None or as_utc(req.expires_at) <= utcnow():
+        return None
+    return req
+
+
+def confirm_signup(db: Session, req: SignupRequest) -> str:
+    """Create the HOA and its first administrator's invite. Returns the invite's link."""
+    from app.communities import check, clear_cache
+
+    s = base_settings()
+    if slug_taken(db, req.slug):
+        raise SignupError(f"{req.slug}.{domain()} was taken in the meantime. Sign up again.")
+    overrides = {
+        "base_url": address_for(req.slug),
+        "chat_monthly_budget_usd": s.signup_hunter_budget_usd,
+    }
+    community = Community(slug=req.slug, name=req.hoa_name, settings={})
+    db.add(community)
+    db.flush()
+    try:
+        check(db, community, overrides)
+    except ValueError as exc:
+        db.rollback()
+        raise SignupError(str(exc)) from exc
+    community.settings = overrides
+    req.confirmed_at = utcnow()
+    req.community_id = community.id
+    db.commit()
+    clear_cache()
+
+    token = new_token()
+    with for_community(community.id), session_factory()() as cdb:
+        cdb.add(
+            Invite(
+                email=req.email,
+                full_name=req.full_name,
+                role=Role.ADMIN.value,
+                token_hash=hash_token(token),
+                expires_at=utcnow() + timedelta(hours=LINK_HOURS),
+            )
+        )
+        cdb.commit()
+    log.info("signup: started community %s (%s)", community.id, req.slug)
+    _tell_us(req)
+    return f"{address_for(req.slug)}/invite/{token}"
+
+
+def _tell_us(req: SignupRequest) -> None:
+    to = base_settings().signup_notify_emails.strip()
+    if not to:
+        return
+    try:
+        _send(
+            to,
+            f"New HOA: {req.hoa_name}",
+            "signup_notice",
+            req=req,
+            address=address_for(req.slug),
+        )
+    except EmailSendError:
+        log.exception("sign-up notice failed")  # the HOA exists either way
+
+
+# --- Pages ----------------------------------------------------------------------------
+
+
+def _page(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
+    s = base_settings()
+    ctx.setdefault("platform_name", s.platform_name)
+    ctx.setdefault("domain", domain(s))
+    return render(request, f"platform/{name}", status_code, **ctx)
+
+
+def create_platform_app() -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    static_dir = Path(__file__).resolve().parent / "static"
+    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+    protected = [Depends(csrf_protect)]
+
+    @app.get("/")
+    def home(request: Request):
+        return _page(request, "home.html", open=base_settings().signup_open)
+
+    @app.get("/start")
+    def start_form(request: Request):
+        if not base_settings().signup_open:
+            return _page(request, "closed.html")
+        return _page(request, "start.html", form={})
+
+    @app.post("/start", dependencies=protected)
+    def start(
+        request: Request,
+        email: str = Form(""),
+        full_name: str = Form(""),
+        hoa_name: str = Form(""),
+        slug: str = Form(""),
+        homes: str = Form(""),
+        wants: str = Form(""),
+        website: str = Form(""),  # hidden; people leave it empty
+        db: Session = Depends(get_db),
+    ):
+        if not base_settings().signup_open:
+            return _page(request, "closed.html")
+        form = {
+            "email": email,
+            "full_name": full_name,
+            "hoa_name": hoa_name,
+            "slug": slug,
+            "homes": homes,
+            "wants": wants,
+        }
+        if website.strip():
+            return _page(request, "check_email.html", email=email)
+        try:
+            start_signup(db, **form, ip=client_ip(request))
+        except SignupError as exc:
+            return _page(request, "start.html", 400, form=form, errors=[str(exc)])
+        return _page(request, "check_email.html", email=email.strip())
+
+    @app.get("/start/confirm/{token}")
+    def confirm_form(request: Request, token: str, db: Session = Depends(get_db)):
+        req = find_signup(db, token)
+        if req is None:
+            return _page(request, "invalid_link.html", 404)
+        return _page(request, "confirm.html", req=req, token=token, address=address_for(req.slug))
+
+    @app.post("/start/confirm/{token}", dependencies=protected)
+    def confirm(request: Request, token: str, db: Session = Depends(get_db)):
+        req = find_signup(db, token)
+        if req is None:
+            return _page(request, "invalid_link.html", 404)
+        try:
+            link = confirm_signup(db, req)
+        except SignupError as exc:
+            return _page(request, "start.html", 409, form={}, errors=[str(exc)])
+        return RedirectResponse(link, status_code=303)
+
+    @app.middleware("http")
+    async def finish(request: Request, call_next):
+        from app.main import finish_response
+
+        return finish_response(request, await call_next(request))
+
+    @app.exception_handler(CSRFError)
+    async def _csrf(request: Request, exc: CSRFError):
+        return _page(
+            request,
+            "error.html",
+            403,
+            title="Please try again",
+            message="Your form expired. Go back, refresh the page and try again.",
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http(request: Request, exc: StarletteHTTPException):
+        return _page(
+            request,
+            "error.html",
+            exc.status_code,
+            title="Not found" if exc.status_code == 404 else "Error",
+            message="That page doesn't exist." if exc.status_code == 404 else "Please try again.",
+        )
+
+    return app

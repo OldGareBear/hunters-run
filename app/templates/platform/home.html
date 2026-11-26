@@ -1,0 +1,14 @@
+{% extends "platform/base.html" %}
+{% block title %}A portal for your HOA{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>A portal for your HOA</h1>
+  <p>Your documents in one place, an assistant that answers homeowners' questions from them, amenity bookings, forms and the board's calendar.</p>
+  {% if open %}
+  <p><a class="button primary" href="/start">Start your HOA's portal</a></p>
+  <p class="muted small">Free while we're getting started. Need help moving your documents in? We can do that for you.</p>
+  {% else %}
+  <p class="muted">We're not taking new HOAs just yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

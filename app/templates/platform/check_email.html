@@ -1,0 +1,9 @@
+{% extends "platform/base.html" %}
+{% block title %}Check your email{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Check your email</h1>
+  <p>We sent a link to <strong>{{ email }}</strong>. Follow it to create your portal. It works for 2 days.</p>
+  <p class="muted small">Nothing there? Check your spam folder, or <a href="/start">start again</a>.</p>
+</section>
+{% endblock %}

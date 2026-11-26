@@ -1,0 +1,208 @@
+"""A new HOA signs up at the platform's own address (app/platform.py)."""
+
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select
+
+from app import communities
+from app.config import base_settings
+from app.db import session_factory, utcnow
+from app.models import Community, Invite, SignupRequest, User
+from app.tenancy import for_community
+from tests.conftest import PASSWORD, Client
+
+FORM = {
+    "hoa_name": "Birch Grove HOA",
+    "slug": "birch",
+    "homes": "120",
+    "full_name": "Pat Doe",
+    "email": "Pat@Example.com",
+    "wants": "Finding old minutes",
+}
+
+
+@pytest.fixture
+def platform(monkeypatch):
+    """The deployment serves example.org, and sign-up sends from the platform's address."""
+    monkeypatch.setenv("WEB_DOMAIN", "example.org")
+    monkeypatch.setenv("PLATFORM_EMAIL_FROM", "Acme Commons <hello@acme.example>")
+    monkeypatch.setenv("SIGNUP_NOTIFY_EMAILS", "owner@acme.example")
+    base_settings.cache_clear()
+    communities.clear_cache()
+    yield base_settings()
+    base_settings.cache_clear()
+    communities.clear_cache()
+
+
+def _at(url: str) -> Client:
+    from app.main import create_app
+
+    return Client(create_app(), base_url=url)
+
+
+def _post(c: Client, url: str, data: dict | None = None):
+    if not c.cookies.get("hoa_csrf"):
+        c.get("/start")
+    return c.post(
+        url, data={**(data or {}), "csrf_token": c.cookies.get("hoa_csrf")}, follow_redirects=False
+    )
+
+
+def _link(outbox) -> str:
+    return re.search(r"https://example\.org/start/confirm/\S+", outbox[-1].text).group(0)
+
+
+def test_the_platform_address_offers_sign_up(platform):
+    for url in ("https://example.org", "https://www.example.org"):
+        page = _at(url).get("/")
+        assert page.status_code == 200
+        assert "Acme Commons" in page.text and 'href="/start"' in page.text
+    assert "Your HOA's name" in _at("https://example.org").get("/start").text
+    # Other names under the domain are still no one's.
+    assert _at("https://typo.example.org").get("/").status_code == 404
+
+
+def test_sign_up_is_closed_without_the_platforms_address(monkeypatch):
+    monkeypatch.setenv("WEB_DOMAIN", "example.org")
+    base_settings.cache_clear()
+    try:
+        c = _at("https://example.org")
+        assert "not taking new HOAs" in c.get("/").text
+        assert "not taking new HOAs" in c.get("/start").text
+    finally:
+        base_settings.cache_clear()
+
+
+def test_signing_up_creates_the_hoa_only_once_the_email_is_confirmed(platform, db, outbox):
+    c = _at("https://example.org")
+    resp = _post(c, "/start", FORM)
+    assert resp.status_code == 200 and "Check your email" in resp.text
+    assert outbox[-1].to == "pat@example.com"
+    assert "https://birch.example.org" in outbox[-1].text
+    assert db.scalar(select(Community).where(Community.slug == "birch")) is None
+
+    link = _link(outbox).removeprefix("https://example.org")
+    page = c.get(link)  # opening the link (or a mail scanner opening it) creates nothing
+    assert "Create Birch Grove HOA" in page.text
+    assert db.scalar(select(Community).where(Community.slug == "birch")) is None
+
+    done = _post(c, link)
+    assert done.status_code == 303
+    invite_url = done.headers["location"]
+    assert invite_url.startswith("https://birch.example.org/invite/")
+    birch = db.scalar(select(Community).where(Community.slug == "birch"))
+    assert birch.name == "Birch Grove HOA"
+    assert birch.settings["base_url"] == "https://birch.example.org"
+    assert float(birch.settings["chat_monthly_budget_usd"]) == 2.0
+    notice = outbox[-1]
+    assert notice.to == "owner@acme.example" and "Birch Grove HOA" in notice.subject
+    assert "120" in notice.text and "Finding old minutes" in notice.text
+
+    assert "link doesn" in c.get(link).text  # once only
+    assert _post(c, link).status_code == 404
+
+    # They set their password at their new address and are its first administrator.
+    hoa = _at("https://birch.example.org")
+    token = invite_url.rsplit("/", 1)[1]
+    assert "Birch Grove HOA" in hoa.get(f"/invite/{token}").text
+    accepted = hoa.post_form(
+        f"/invite/{token}",
+        {"full_name": "Pat Doe", "password": PASSWORD, "password_confirm": PASSWORD},
+    )
+    assert accepted.status_code == 303
+    with for_community(birch.id), session_factory()() as bdb:
+        pat = bdb.scalar(select(User))
+        assert (pat.email, pat.role) == ("pat@example.com", "admin")
+
+
+def test_a_new_hoa_sends_from_the_platform_until_it_has_its_own_mail(platform, db):
+    db.add_all(
+        [
+            Community(
+                id=2, slug="birch", name="Birch", settings={"base_url": "https://birch.example.org"}
+            ),
+            Community(
+                id=3,
+                slug="cedar",
+                name="Cedar",
+                settings={
+                    "base_url": "https://cedar.example.org",
+                    "email_from": "Cedar <board@cedar.example>",
+                    "smtp_username": "board@cedar.example",
+                },
+            ),
+        ]
+    )
+    db.commit()
+    communities.clear_cache()
+    assert communities.settings_for(2).email_from == "Acme Commons <hello@acme.example>"
+    assert communities.settings_for(3).email_from == "Cedar <board@cedar.example>"
+    assert communities.settings_for(1).email_from == base_settings().email_from
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({"slug": "Birch!"}, "lower-case letters"),
+        ({"slug": "ab"}, "lower-case letters"),
+        ({"slug": "www"}, "is taken"),
+        ({"slug": "default"}, "is taken"),  # the first community's short name
+        ({"email": "nope"}, "valid email"),
+        ({"hoa_name": " "}, "HOA's name"),
+        ({"homes": "lots"}, "number of homes"),
+    ],
+)
+def test_sign_up_checks_what_it_is_given(platform, db, outbox, change, error):
+    resp = _post(_at("https://example.org"), "/start", {**FORM, **change})
+    assert resp.status_code == 400 and error in resp.text.replace("&#39;", "'")
+    assert not outbox and db.scalar(select(SignupRequest)) is None
+
+
+def test_a_robot_filling_the_hidden_field_gets_nothing(platform, db, outbox):
+    resp = _post(_at("https://example.org"), "/start", {**FORM, "website": "spam"})
+    assert "Check your email" in resp.text
+    assert not outbox and db.scalar(select(SignupRequest)) is None
+
+
+def test_sign_ups_are_limited_each_day(platform, db, monkeypatch, outbox):
+    monkeypatch.setenv("SIGNUPS_PER_DAY", "2")
+    base_settings.cache_clear()
+    c = _at("https://example.org")
+    for n in range(2):
+        assert (
+            _post(
+                c, "/start", {**FORM, "slug": f"birch{n}a", "email": f"p{n}@example.com"}
+            ).status_code
+            == 200
+        )
+    late = _post(c, "/start", {**FORM, "slug": "birch9a", "email": "p9@example.com"})
+    assert late.status_code == 400 and "try again tomorrow" in late.text
+    assert len(outbox) == 2
+
+
+def test_an_old_link_and_a_name_taken_meanwhile_create_nothing(platform, db, outbox):
+    c = _at("https://example.org")
+    _post(c, "/start", FORM)
+    link = _link(outbox).removeprefix("https://example.org")
+    req = db.scalar(select(SignupRequest))
+    req.expires_at = utcnow() - timedelta(minutes=1)
+    db.commit()
+    assert c.get(link).status_code == 404
+
+    _post(c, "/start", {**FORM, "email": "other@example.com"})
+    second = _link(outbox).removeprefix("https://example.org")
+    db.add(
+        Community(
+            slug="birch", name="Someone else", settings={"base_url": "https://birch.example.org"}
+        )
+    )
+    db.commit()
+    communities.clear_cache()
+    resp = _post(c, second)
+    assert resp.status_code == 409 and "taken in the meantime" in resp.text
+    with for_community(1):
+        assert db.scalar(select(Invite)) is None

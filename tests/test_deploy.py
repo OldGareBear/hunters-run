@@ -288,6 +288,7 @@ def test_lambda_environment_passes_production_checks(monkeypatch):
     }
     assert 'email_provider = var.email_provider != "" ? var.email_provider : "smtp"' in tf
     env.pop("SES_REGION", None)  # only with SES
+    env["SIGNUPS_PER_DAY"] = "10"  # a number when set; unset it is left out
     env.update(
         EMAIL_PROVIDER="smtp",  # the default: the HOA's Gmail account
         SMTP_HOST="smtp.gmail.com",
@@ -629,3 +630,27 @@ def test_a_web_address_on_route53_needs_no_certificate_arn():
     assert "TF_VAR_web_certificate_arn=" in wf
     # The deploy role may list certificates, which is all the lookup needs.
     assert '"acm:ListCertificates"' in boot
+
+
+def test_the_domain_itself_is_the_platforms_sign_up_address():
+    """DEPLOY.md, step 14: the deploy serves the bare domain (the certificate covers it),
+    and passes the platform's sending address and who hears about sign-ups."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    app = (root / "infra/app/main.tf").read_text()
+    assert 'resource "aws_apigatewayv2_domain_name" "platform"' in app
+    assert "domain_name = var.web_domain\n" in app and "name    = var.web_domain\n" in app
+    boot = (root / "infra/bootstrap/main.tf").read_text()
+    assert "domain_name               = var.web_domain" in boot
+    wf = (root / ".github/workflows/deploy.yml").read_text()
+    for name in (
+        "PLATFORM_EMAIL_FROM",
+        "PLATFORM_SMTP_USERNAME",
+        "SIGNUP_NOTIFY_EMAILS",
+        "SIGNUPS_PER_DAY",
+    ):
+        var = name.lower()
+        assert f"TF_VAR_{var}: ${{{{ vars.{name} }}}}" in wf
+        assert f"= var.{var}" in app
+    assert "PLATFORM_SMTP_PASSWORD" in (root / "DEPLOY.md").read_text()

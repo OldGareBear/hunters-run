@@ -219,7 +219,11 @@ _lock = Lock()
 
 def get_provider() -> EmailProvider:
     """The provider for the current community's mail settings."""
-    s = get_settings()
+    return provider_for(get_settings())
+
+
+def provider_for(s: Settings) -> EmailProvider:
+    """The provider for these mail settings (e.g. the platform's, for sign-up)."""
     build = _PROVIDERS.get(s.email_provider)
     if build is None:
         return _console
