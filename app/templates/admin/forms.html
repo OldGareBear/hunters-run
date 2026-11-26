@@ -3,6 +3,7 @@
 {% block content %}
 <h1>Build forms</h1>
 <section class="card">
+  <div class="table-scroll">
   <table class="table">
     <thead><tr><th>Form</th><th>Status</th><th>Submitted</th></tr></thead>
     <tbody>{% for f in forms %}
@@ -10,6 +11,7 @@
       <td>{{ "On" if f.enabled else "Off" }}</td><td>{{ counts.get(f.id, 0) }}</td></tr>
     {% else %}<tr><td colspan="3" class="muted">No forms yet.</td></tr>{% endfor %}</tbody>
   </table>
+  </div>
 </section>
 <section class="card">
   <h2>New form</h2>
@@ -28,6 +30,7 @@
 {% if recent %}
 <section class="card">
   <h2>Recent submissions</h2>
+  <div class="table-scroll">
   <table class="table">
     <thead><tr><th>Form</th><th>From</th><th>Submitted</th></tr></thead>
     <tbody>{% for s in recent %}
@@ -35,6 +38,7 @@
       <td>{{ s.user.display_name if s.user else "Former member" }}</td><td>{{ s.submitted_at.strftime("%b %-d, %Y") }}</td></tr>
     {% endfor %}</tbody>
   </table>
+  </div>
 </section>
 {% endif %}
 {% endblock %}

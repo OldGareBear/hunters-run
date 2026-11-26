@@ -7,6 +7,7 @@
 </div>
 <section class="card">
   <p class="muted small">What people can book, and the rules for each. Changes show on the Book page within a minute.</p>
+  <div class="table-scroll">
   <table class="table">
     <thead><tr><th>Amenity</th><th>Spaces</th><th>Status</th><th>Order</th></tr></thead>
     <tbody>{% for r in rows %}
@@ -16,6 +17,7 @@
       <td>{% for step, label in ((-1, "Up"), (1, "Down")) %}<form method="post" action="/admin/amenities/{{ r.id }}/move" class="inline">{{ csrf_input(request) }}<input type="hidden" name="step" value="{{ step }}"><button class="link">{{ label }}</button></form> {% endfor %}</td></tr>
     {% else %}<tr><td colspan="4" class="muted">No amenities yet. Add one below, or import a file.</td></tr>{% endfor %}</tbody>
   </table>
+  </div>
 </section>
 <section class="card">
   <h2>Add an amenity</h2>
