@@ -28,6 +28,8 @@ locals {
   # The deploy workflow passes an unset GitHub variable as "", which means the default.
   email_provider = var.email_provider != "" ? var.email_provider : "smtp"
   smtp           = local.email_provider == "smtp"
+  # SES is needed when either the HOAs' mail or the platform's own address uses it.
+  ses            = !local.smtp || var.platform_email_provider == "ses"
   documents      = var.document_bucket != "" && var.document_kms_key_arn != ""
 
   # Non-secret settings. The secrets (database URL, API keys, Dropbox) come from the
@@ -55,7 +57,7 @@ locals {
     CHAT_DAILY_LIMIT_PER_USER  = tostring(var.chat_daily_limit_per_user)
     CHAT_MONTHLY_BUDGET_USD    = tostring(var.chat_monthly_budget_usd)
     EMAIL_PROVIDER             = local.email_provider
-    SES_REGION                 = local.smtp ? "" : local.region
+    SES_REGION                 = local.ses ? local.region : ""
     SMTP_HOST                  = local.smtp ? var.smtp_host : ""
     SMTP_PORT                  = local.smtp ? tostring(var.smtp_port) : ""
     SMTP_STARTTLS              = local.smtp ? "true" : ""
@@ -64,6 +66,7 @@ locals {
     MANAGEMENT_NOTIFY_EMAILS   = var.management_notify_emails
     INBOX_ADDRESS              = var.inbox_address
     PLATFORM_EMAIL_FROM        = var.platform_email_from
+    PLATFORM_EMAIL_PROVIDER    = var.platform_email_provider
     PLATFORM_SMTP_USERNAME     = var.platform_smtp_username
     SIGNUP_NOTIFY_EMAILS       = var.signup_notify_emails
     SIGNUPS_PER_DAY            = var.signups_per_day
@@ -132,7 +135,7 @@ resource "aws_iam_role_policy" "lambda" {
         Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
         Resource = var.document_kms_key_arn
       },
-      ] : [], local.smtp ? [] : [
+      ] : [], local.ses ? [
       {
         # Only when sending through SES. Every identity in this account and region, not
         # just the sending domain: in the SES sandbox, SES also checks the (verified)
@@ -141,7 +144,7 @@ resource "aws_iam_role_policy" "lambda" {
         Action   = ["ses:SendEmail", "ses:SendRawEmail"]
         Resource = "arn:aws:ses:${local.region}:${local.account}:identity/*"
       },
-    ])
+    ] : [])
   })
 }
 

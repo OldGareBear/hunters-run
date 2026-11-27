@@ -206,6 +206,8 @@ Skip this unless you have a domain and want email to come from it (say `no-reply
    ```
    The Gmail login can stay in the secret; it's not used for sending with SES.
 
+   This moves every HOA's mail to SES. To send only the platform's sign-up mail from the domain, and leave each HOA's mail on Gmail, skip this step and follow [step 14](#14-optional-let-new-hoas-sign-up)'s SES way instead.
+
 ### 7. Deploy
 
 Merge the pull request into `main`, or if it's already merged, run the **Deploy** workflow from the Actions tab. It runs the tests, builds the image, updates the tasks function, runs the database migrations with it, applies the rest of `infra/app` and checks that the site answers. If the first run fails (say the secret wasn't filled in yet), fix the cause and use **Re-run jobs**: the image built the first time is reused. On the very first deploy the migration can also fail with an access-denied error on the secret, because AWS takes a few seconds to apply the functions' new permissions; re-run it. The workflow summary shows the portal's address, which looks like `https://abc123.execute-api.us-east-1.amazonaws.com`.
@@ -354,6 +356,33 @@ To turn it off, set `"DROPBOX_CAN_ADD": "false"` in the secret the way step 12 a
 ### 14. Optional: let new HOAs sign up
 
 Your domain itself (and `www` under it) shows a page where a board member starts their own HOA's portal: they give its name, the name for its address and their email, follow the link they're emailed, and become its first administrator at `https://NAME.your-domain.com`. You get an email for each one. Hunter isn't on these pages, so nobody reaches it without an account; a new HOA starts with a $2 a month Hunter budget, which `set-community` changes with `CHAT_MONTHLY_BUDGET_USD`, and at most 10 sign-ups start in any 24 hours. A new HOA sends its invitations and resets from this address until it has its own mail. This needs step 9's `WEB_DOMAIN` first.
+
+The platform sends from an address on your own domain through Amazon SES, or from a Gmail account of its own. Each HOA's own mail stays as it is either way: `EMAIL_PROVIDER` isn't touched. Use one of the two ways below.
+
+#### With your domain, through Amazon SES
+
+Use this once your domain is in SES ([step 6](#6-optional-send-through-amazon-ses-with-your-own-domain), its first two steps). No Gmail account is needed. Mail sent to the platform's address isn't received anywhere, since step 6 sets the domain up for sending only. Each step below works in a fresh CloudShell session (us-east-1), with yours in place of `your-domain.com`.
+
+1. Check that SES can send from the domain. It should say `SUCCESS` and `true`; if it doesn't, do step 6's first two steps:
+   ```
+   aws sesv2 get-email-identity --region us-east-1 --email-identity your-domain.com --output text --query "[DkimAttributes.Status, VerifiedForSendingStatus]"
+   ```
+2. Check whether the account is still in the SES sandbox (`false` means it is):
+   ```
+   aws sesv2 get-account --region us-east-1 --query ProductionAccessEnabled
+   ```
+   In the sandbox, sign-up emails reach only addresses verified in SES, so nobody else can sign up yet. Step 6's third step says how to ask for production access, and how to verify your own address to try sign-up with in the meantime.
+3. Set the platform's address, with the platform's name and any address on the domain (nothing has to be created for it), and where to tell you about each new HOA:
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q
+   gh variable set PLATFORM_EMAIL_PROVIDER --body ses
+   gh variable set PLATFORM_EMAIL_FROM --body "Acme Commons <hello@your-domain.com>"
+   gh variable set SIGNUP_NOTIFY_EMAILS --body "you@example.com"
+   ```
+   The name is what the sign-up pages call the platform. Or set the same three in GitHub, under the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**. If you set `PLATFORM_SMTP_USERNAME` the Gmail way before, it isn't used now; `gh variable delete PLATFORM_SMTP_USERNAME` removes it.
+4. Run the **Deploy** workflow from the Actions tab. It adds the domain's own address (`your-domain.com`, at no cost); `www.your-domain.com` already reaches the portal. Open `https://your-domain.com`: it offers **Start your HOA's portal**.
+
+#### With a Gmail account of its own
 
 1. Make a Gmail account for the platform, separate from any HOA's, at [accounts.google.com](https://accounts.google.com/signup). Turn on **2-Step Verification** and create an **app password** named "HOA portal", as in step 4, and copy its 16 letters.
 2. In AWS CloudShell (us-east-1), copy the secret into a file and add the app password:
