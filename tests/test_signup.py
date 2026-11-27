@@ -162,6 +162,51 @@ def test_a_new_hoa_sends_from_the_platform_until_it_has_its_own_mail(platform, d
     assert communities.settings_for(1).email_from == base_settings().email_from
 
 
+def test_the_platform_can_send_through_ses_while_hoas_keep_gmail(platform, db, monkeypatch):
+    """PLATFORM_EMAIL_PROVIDER=ses: sign-up mail and new HOAs without mail of their own go
+    through SES from the domain, with no Gmail login; the first community keeps Gmail."""
+    from app.email.providers import SESProvider, SMTPProvider, provider_for
+    from app.platform import platform_settings
+
+    monkeypatch.setenv("EMAIL_PROVIDER", "smtp")
+    monkeypatch.setenv("SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setenv("PLATFORM_EMAIL_PROVIDER", "ses")
+    monkeypatch.delenv("PLATFORM_SMTP_USERNAME", raising=False)
+    monkeypatch.delenv("PLATFORM_SMTP_PASSWORD", raising=False)
+    base_settings.cache_clear()
+    communities.clear_cache()
+    s = base_settings()
+    assert s.signup_open
+    assert platform_settings().email_provider == "ses"
+    assert isinstance(provider_for(platform_settings()), SESProvider)
+    assert s.email_provider == "smtp"
+    assert isinstance(provider_for(s), SMTPProvider)
+
+    db.add(
+        Community(
+            id=2, slug="birch", name="Birch", settings={"base_url": "https://birch.example.org"}
+        )
+    )
+    db.commit()
+    communities.clear_cache()
+    birch = communities.settings_for(2)
+    assert birch.email_provider == "ses"
+    assert birch.email_from == "Acme Commons <hello@acme.example>"
+    assert communities.settings_for(1).email_provider == "smtp"
+
+
+def test_sign_up_through_gmail_still_needs_the_platforms_login(platform, monkeypatch):
+    monkeypatch.setenv("EMAIL_PROVIDER", "smtp")
+    monkeypatch.delenv("PLATFORM_EMAIL_PROVIDER", raising=False)
+    monkeypatch.delenv("PLATFORM_SMTP_USERNAME", raising=False)
+    base_settings.cache_clear()
+    assert not base_settings().signup_open
+    monkeypatch.setenv("PLATFORM_SMTP_USERNAME", "acmecommons@gmail.example")
+    monkeypatch.setenv("PLATFORM_SMTP_PASSWORD", "abcdabcdabcdabcd")
+    base_settings.cache_clear()
+    assert base_settings().signup_open
+
+
 @pytest.mark.parametrize(
     ("change", "error"),
     [

@@ -65,6 +65,16 @@ variable "platform_email_from" {
   default     = ""
 }
 
+variable "platform_email_provider" {
+  description = "Optional: ses sends platform_email_from through SES (an address on the SES domain, DEPLOY.md step 6) while email_provider stays smtp. Empty means the same as email_provider."
+  type        = string
+  default     = ""
+  validation {
+    condition     = contains(["", "smtp", "ses"], var.platform_email_provider)
+    error_message = "platform_email_provider must be empty, smtp or ses."
+  }
+}
+
 variable "platform_smtp_username" {
   description = "Optional: the Gmail login for platform_email_from; its app password is PLATFORM_SMTP_PASSWORD in the secret (DEPLOY.md, step 14)."
   type        = string

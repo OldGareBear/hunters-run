@@ -140,8 +140,11 @@ class Settings(BaseSettings):
     # Gmail, PLATFORM_SMTP_USERNAME and PLATFORM_SMTP_PASSWORD): the platform's own sending
     # address, e.g. "Zen Commons <hello@example.com>". Its display name is the platform's
     # name. A community that has no mail of its own sends from it too, never from the
-    # first community's.
+    # first community's. PLATFORM_EMAIL_PROVIDER=ses sends it through Amazon SES from an
+    # address on the SES domain (DEPLOY.md, step 6), while EMAIL_PROVIDER stays smtp for
+    # the first community's Gmail; empty means the same as EMAIL_PROVIDER.
     platform_email_from: str = ""
+    platform_email_provider: Literal["", "smtp", "ses", "postmark"] = ""
     platform_smtp_username: str = ""
     platform_smtp_password: str = _secret()
     # Payments on Stripe's own checkout page (app/services/billing.py, DEPLOY.md step 17).
@@ -424,8 +427,9 @@ class Settings(BaseSettings):
 
     @property
     def platform_mail(self) -> dict[str, str]:
-        """The platform's sending address and login, as mail settings."""
+        """The platform's sending address, provider and login, as mail settings."""
         return {
+            "email_provider": self.platform_provider,
             "email_from": self.platform_email_from,
             "email_reply_to": "",
             "smtp_username": self.platform_smtp_username,
@@ -433,12 +437,16 @@ class Settings(BaseSettings):
         }
 
     @property
+    def platform_provider(self) -> str:
+        return self.platform_email_provider or self.email_provider
+
+    @property
     def signup_open(self) -> bool:
         if not (self.web_domain.strip() and self.platform_email_from.strip()):
             return False
         if self.signups_per_day == 0:
             return False
-        if self.email_provider == "smtp":
+        if self.platform_provider == "smtp":
             return bool(self.platform_smtp_username and self.platform_smtp_password)
         return True
 

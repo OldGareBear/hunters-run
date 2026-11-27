@@ -291,6 +291,7 @@ def test_lambda_environment_passes_production_checks(monkeypatch):
     env["SIGNUPS_PER_DAY"] = "10"  # a number when set; unset it is left out
     env["STORAGE_BACKEND"] = "s3"  # with step 15's bucket; unset it is left out
     env["DROPBOX_CONNECT"] = "true"  # step 16; unset it is left out
+    env["PLATFORM_EMAIL_PROVIDER"] = ""  # unset: the same as EMAIL_PROVIDER (step 14)
     env.update(
         EMAIL_PROVIDER="smtp",  # the default: the HOA's Gmail account
         SMTP_HOST="smtp.gmail.com",
@@ -648,6 +649,7 @@ def test_the_domain_itself_is_the_platforms_sign_up_address():
     wf = (root / ".github/workflows/deploy.yml").read_text()
     for name in (
         "PLATFORM_EMAIL_FROM",
+        "PLATFORM_EMAIL_PROVIDER",
         "PLATFORM_SMTP_USERNAME",
         "SIGNUP_NOTIFY_EMAILS",
         "SIGNUPS_PER_DAY",
@@ -656,6 +658,24 @@ def test_the_domain_itself_is_the_platforms_sign_up_address():
         assert f"TF_VAR_{var}: ${{{{ vars.{name} }}}}" in wf
         assert f"= var.{var}" in app
     assert "PLATFORM_SMTP_PASSWORD" in (root / "DEPLOY.md").read_text()
+
+
+def test_the_platform_alone_can_send_through_ses():
+    """DEPLOY.md, step 14: PLATFORM_EMAIL_PROVIDER=ses gets the functions SES's region and
+    send permission while EMAIL_PROVIDER stays smtp, and the guide's SES way needs no Gmail."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    app = (root / "infra/app/main.tf").read_text()
+    assert 'ses       = !local.smtp || var.platform_email_provider == "ses"' in app
+    assert 'SES_REGION                 = local.ses ? local.region : ""' in app
+    assert "local.ses ? [" in app and '"ses:SendRawEmail"' in app
+    guide = (root / "DEPLOY.md").read_text()
+    step = guide[guide.index("### 14.") : guide.index("### 15.")]
+    ses = step[step.index("#### With your domain") : step.index("#### With a Gmail")]
+    assert "gh variable set PLATFORM_EMAIL_PROVIDER --body ses" in ses
+    assert "PLATFORM_SMTP_PASSWORD" not in ses
+    assert "EMAIL_PROVIDER` isn't touched" in step
 
 
 def test_the_functions_may_use_the_document_bucket_only_once_bootstrap_allows_it():
