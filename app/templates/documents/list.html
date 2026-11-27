@@ -33,6 +33,7 @@
 </ul>
 {% endif %}
 {% if years or not folders %}
+<div class="table-scroll">
 <table class="table">
   <thead><tr><th>Title</th><th>Kind</th><th>Date</th><th>Who can see it</th><th>Status</th></tr></thead>
   {% for year, docs in years %}
@@ -52,5 +53,6 @@
   <tbody><tr><td colspan="5" class="muted">{% if chosen %}No documents of this kind.{% else %}No documents yet.{% endif %}</td></tr></tbody>
   {% endfor %}
 </table>
+</div>
 {% endif %}
 {% endblock %}

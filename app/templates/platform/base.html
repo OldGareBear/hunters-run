@@ -4,7 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ platform_name }}{% endblock %} · {{ platform_name }}</title>
+  <link rel="icon" type="image/png" href="{{ icon_data() }}">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="{{ asset('app.css') }}">
+  {% block head %}{% endblock %}
 </head>
 <body>
 <header class="topbar">

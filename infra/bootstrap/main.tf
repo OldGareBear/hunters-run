@@ -395,6 +395,63 @@ resource "aws_route53_record" "web_validation" {
   allow_overwrite = true
 }
 
+# --- Optional: email from the portal's own domain, its DNS in that zone (DEPLOY.md, step 6)
+# When email_domain is web_domain or a name under it, the records SES needs go straight
+# into the zone above, so nothing is copied by hand: three DKIM records (they sign each
+# email as the domain's), a "mail." subdomain as the envelope sender with its MX and SPF
+# records (so SPF lines up with the domain too), and a DMARC record that only asks
+# mail servers to report, never to reject. None of these costs anything.
+locals {
+  email_in_zone = var.email_domain != "" && var.web_domain != "" && (
+    var.email_domain == var.web_domain || endswith(var.email_domain, ".${var.web_domain}")
+  )
+  mail_from = "mail.${var.email_domain}"
+}
+
+resource "aws_route53_record" "ses_dkim" {
+  count   = local.email_in_zone ? 3 : 0
+  zone_id = aws_route53_zone.web[0].zone_id
+  name    = "${aws_sesv2_email_identity.domain[0].dkim_signing_attributes[0].tokens[count.index]}._domainkey.${var.email_domain}"
+  type    = "CNAME"
+  records = ["${aws_sesv2_email_identity.domain[0].dkim_signing_attributes[0].tokens[count.index]}.dkim.amazonses.com"]
+  ttl     = 1800
+}
+
+resource "aws_sesv2_email_identity_mail_from_attributes" "domain" {
+  count            = local.email_in_zone ? 1 : 0
+  email_identity   = aws_sesv2_email_identity.domain[0].email_identity
+  mail_from_domain = local.mail_from
+  # Until the MX record below is seen, SES keeps using its own envelope sender.
+  behavior_on_mx_failure = "USE_DEFAULT_VALUE"
+}
+
+resource "aws_route53_record" "ses_mail_from_mx" {
+  count   = local.email_in_zone ? 1 : 0
+  zone_id = aws_route53_zone.web[0].zone_id
+  name    = local.mail_from
+  type    = "MX"
+  records = ["10 feedback-smtp.${var.region}.amazonses.com"]
+  ttl     = 1800
+}
+
+resource "aws_route53_record" "ses_mail_from_spf" {
+  count   = local.email_in_zone ? 1 : 0
+  zone_id = aws_route53_zone.web[0].zone_id
+  name    = local.mail_from
+  type    = "TXT"
+  records = ["v=spf1 include:amazonses.com ~all"]
+  ttl     = 1800
+}
+
+resource "aws_route53_record" "dmarc" {
+  count   = local.email_in_zone ? 1 : 0
+  zone_id = aws_route53_zone.web[0].zone_id
+  name    = "_dmarc.${var.email_domain}"
+  type    = "TXT"
+  records = ["v=DMARC1; p=none;"]
+  ttl     = 1800
+}
+
 # --- Optional: Grafana Cloud reads the logs in place (DEPLOY.md, step 11) ----------
 # A role Grafana Cloud's CloudWatch data source assumes ("Grafana Assume Role"). It can
 # only read the portal's own Lambda log groups; nothing is copied out of AWS, and no

@@ -597,9 +597,34 @@ class Duty(CommunityOwned, Base):
     # No longer used (the weekly review replaced fixed reminders); kept for the
     # previous release, which reads it.
     remind_days: Mapped[list[int]] = mapped_column(JSON, default=list)
+    # The first due date that counts: an instance due before it is never overdue. Set when
+    # the duty is added or its schedule changes (see app.services.duties.tracking_start);
+    # null on duties the previous release added, which count from the day they were added.
+    tracked_from: Mapped[date | None] = mapped_column(Date)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _ts(default=utcnow)
     updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
+
+
+class DutyInstance(CommunityOwned, Base):
+    """One due date of a duty that someone marked done, with who and when.
+
+    A duty is the schedule; its instances are its due dates (one for a one-time duty).
+    Instances nobody has marked are worked out from the schedule, so only marked ones
+    have a row: an instance due before today with no row is overdue, and stays overdue
+    until it's marked, however many later ones come due. Undo deletes the row."""
+
+    __tablename__ = "duty_instances"
+    __table_args__ = (UniqueConstraint("duty_id", "due"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    duty_id: Mapped[int] = mapped_column(ForeignKey("duties.id", ondelete="CASCADE"), index=True)
+    due: Mapped[date] = mapped_column(Date)
+    completed_at: Mapped[datetime] = _ts(default=utcnow)
+    completed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    duty: Mapped[Duty] = relationship()
+    completed_by: Mapped[User | None] = relationship()
 
 
 class HunterNote(CommunityOwned, Base):

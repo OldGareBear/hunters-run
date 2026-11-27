@@ -31,9 +31,17 @@ variable "github_subject_prefix" {
 }
 
 variable "email_domain" {
-  description = "Domain the portal sends email from (its DNS must be yours). Leave empty to set up email later."
+  description = <<-EOT
+    Domain the portal sends email from through Amazon SES (DEPLOY.md, step 6), e.g.
+    your-domain.com. When it's web_domain or a name under it, its DKIM, SPF and DMARC
+    records go into web_domain's zone by themselves. Leave empty to set up email later.
+  EOT
   type        = string
   default     = ""
+  validation {
+    condition     = var.email_domain == "" || can(regex("^([a-z0-9-]+\\.)+[a-z]{2,}$", var.email_domain))
+    error_message = "email_domain is a bare domain in lower case, e.g. your-domain.com."
+  }
 }
 
 variable "create_github_oidc_provider" {

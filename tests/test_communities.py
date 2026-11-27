@@ -207,9 +207,10 @@ SECURED_BY = (
     "0022_hunter_notes",
     "0024_board_email_index",
     "0026_inbox_skips",
-    "0028_setup_answers",
-    "0029_stored_files",
-    "0030_community_billing",
+    "0027_duty_instances",
+    "0029_setup_answers",
+    "0030_stored_files",
+    "0031_community_billing",
 )
 
 
