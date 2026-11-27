@@ -208,6 +208,7 @@ SECURED_BY = (
     "0024_board_email_index",
     "0026_inbox_skips",
     "0027_duty_instances",
+    "0029_setup_answers",
 )
 
 

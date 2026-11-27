@@ -630,6 +630,22 @@ class HunterNote(CommunityOwned, Base):
     updated_by: Mapped[User | None] = relationship(foreign_keys=[updated_by_id])
 
 
+class SetupAnswer(CommunityOwned, Base):
+    """A new HOA's answer to one setup question (app/services/setup.py), given on the
+    Setup page or to Hunter. `help_requested_at` is set when they asked us to do that step
+    for them. The row with key "finished" marks setup done."""
+
+    __tablename__ = "setup_answers"
+    __table_args__ = (UniqueConstraint("community_id", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(40))
+    answer: Mapped[str] = mapped_column(Text, default="")
+    help_requested_at: Mapped[datetime | None] = _ts(nullable=True)
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
+
+
 class Event(CommunityOwned, Base):
     """Something on the community calendar: an open board meeting, the annual meeting or
     a special event. Everyone signed in sees it. Times are the HOA's local wall-clock

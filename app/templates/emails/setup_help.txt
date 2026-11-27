@@ -1,0 +1,15 @@
+{{ who.display_name }} ({{ who.email }}) asked for help setting up {{ hoa_name }}{% if whole %}: all of it{% endif %}.
+Portal: {{ base_url }}
+
+{% for step, answer in steps %}
+{{ step.title }}
+{{ step.question }}
+{{ answer or "(no answer yet)" }}
+
+{% endfor %}
+{% if note %}
+Their note:
+{{ note }}
+
+{% endif %}
+Reply to this email to answer them.

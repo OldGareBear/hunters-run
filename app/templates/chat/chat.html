@@ -6,6 +6,7 @@
   <section class="chat">
     {% if not conv %}
       <h1>Ask Hunter</h1>
+      {% if needs_setup %}<p class="notice">Your portal is new. <a href="/setup">Answer a few setup questions</a>, or ask Hunter to help you set it up.</p>{% endif %}
       {% if action_items %}<p class="notice">{{ action_items }} action item{{ "s" if action_items != 1 }} from meeting minutes {{ "are" if action_items != 1 else "is" }} waiting for the board. <a href="/duties#action-items">Add or reject {{ "them" if action_items != 1 else "it" }}</a>.</p>{% endif %}
       <p class="muted">Hunter answers questions about the community. Answers come only from documents your account can see, with links to the source. If the documents don't cover it, you can send the question to management.</p>
       {% if limits.blocked_reason %}
@@ -48,6 +49,16 @@
             <input type="hidden" name="purpose" value="{{ a.purpose }}">
             <span>{{ a.space_name }}, {{ a.when }}</span>
             <button class="primary">{{ "Send request" if a.approval else "Book it" }}</button>
+          </form>
+          {% endfor %}
+          {% for a in m.actions or [] if a.kind == "setup_saved" %}
+          <p class="muted small setup-saved">Saved to setup: {{ a.title }}. <a href="/setup#{{ a.step }}">See or change it</a>.</p>
+          {% endfor %}
+          {% for a in m.actions or [] if a.kind == "setup_help" %}
+          <form method="post" action="/setup/{{ a.step }}/help" class="booking-offer">
+            {{ csrf_input(request) }}
+            <span>Want us to do {{ "all of setup" if a.step == "all" else a.title | lower }} for you?</span>
+            <button class="primary">Ask us to</button>
           </form>
           {% endfor %}
           {% if m.role == "assistant" and not m.answered and has_perm(user, Perm.ASK_MANAGEMENT) %}

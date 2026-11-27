@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Set up your portal{% endblock %}
+{% block content %}
+<div class="head-row"><h1>Set up your portal</h1>
+  {% if not finished and has_perm(user, Perm.CHAT) %}
+  <form method="post" action="/setup/hunter" class="inline">{{ csrf_input(request) }}<button class="primary">Set up with Hunter</button></form>
+  {% endif %}
+</div>
+<p class="muted">A few questions about your HOA, so the portal starts with the right documents and people. Answer them here, or talk them through with Hunter, who saves your answers as you go. You can change any answer later.</p>
+{% if finished %}<p class="notice">Setup is finished. You can still change any answer below.</p>{% endif %}
+<p class="muted small">{{ answered }} of {{ steps|length }} answered.</p>
+{% if help_offered %}
+<section class="card setup-help">
+  <h2>Want us to do this for you?</h2>
+  <p class="muted">We can gather your documents, scan paper records, sort everything into folders and invite your board and homeowners. Ask for any one step below, or for all of it, and we'll reply by email to {{ user.email }}.</p>
+  <form method="post" action="/setup/{{ everything }}/help" class="stack">
+    {{ csrf_input(request) }}
+    <label>Anything we should know? <span class="muted small">(optional)</span>
+      <textarea name="note" rows="2" maxlength="2000"></textarea></label>
+    <button>Ask us to do all of it</button>
+  </form>
+</section>
+{% endif %}
+{% for s in steps %}
+{% set a = have.get(s.key) %}
+<section class="card" id="{{ s.key }}">
+  <h2>{{ loop.index }}. {{ s.title }}</h2>
+  <form method="post" action="/setup/{{ s.key }}" class="stack">
+    {{ csrf_input(request) }}
+    <label>{{ s.question }}
+      <textarea name="answer" rows="3" maxlength="2000">{{ a.answer if a else "" }}</textarea></label>
+    <p class="muted small">{{ s.hint }}{% if s.link %} <a href="{{ s.link }}">Go to the {{ s.link_text }}</a>.{% endif %}</p>
+    <button class="primary">Save</button>
+  </form>
+  {% if help_offered %}
+  {% if a and a.help_requested_at %}
+  <p class="muted small">You asked us for help with this on {{ a.help_requested_at.strftime("%b") }} {{ a.help_requested_at.day }}.</p>
+  {% else %}
+  <form method="post" action="/setup/{{ s.key }}/help" class="inline">{{ csrf_input(request) }}<button class="link">Want us to do this for you?</button></form>
+  {% endif %}
+  {% endif %}
+</section>
+{% endfor %}
+<form method="post" action="/setup/finish" class="inline">
+  {{ csrf_input(request) }}
+  {% if finished %}<input type="hidden" name="done" value="0"><button class="link">Open setup again</button>
+  {% else %}<input type="hidden" name="done" value="1"><button>Finish setup</button>{% endif %}
+</form>
+{% endblock %}

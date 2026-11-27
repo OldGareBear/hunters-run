@@ -10,7 +10,7 @@ from app.models import Conversation, User
 from app.permissions import Perm, has_perm
 from app.security.auth import require_perm, require_user
 from app.services import chat as chat_service
-from app.services import chat_limits, escalation
+from app.services import chat_limits, escalation, setup
 from app.web import kick_outbox, redirect, render
 
 router = APIRouter()
@@ -49,6 +49,7 @@ def chat_index(
         conversations=_recent(db, user),
         conv=None,
         action_items=_action_items(db, user),
+        needs_setup=setup.needs_setup(db, user),
         **_limits(db, user),
     )
 

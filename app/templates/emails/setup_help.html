@@ -1,0 +1,10 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p>{{ who.display_name }} ({{ who.email }}) asked for help setting up {{ hoa_name }}{% if whole %}: all of it{% endif %}.<br>
+Portal: <a href="{{ base_url }}">{{ base_url }}</a></p>
+{% for step, answer in steps %}
+<p><strong>{{ step.title }}</strong><br>{{ step.question }}<br>{{ answer or "(no answer yet)" }}</p>
+{% endfor %}
+{% if note %}<p><strong>Their note</strong><br>{{ note }}</p>{% endif %}
+<p>Reply to this email to answer them.</p>
+{% endblock %}

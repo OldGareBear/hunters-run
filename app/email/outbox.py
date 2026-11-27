@@ -81,7 +81,7 @@ def enqueue(
 # Weekly reviews quote board-only or management-only documents; the review page keeps
 # what was sent, for admins.
 # A submitted form is kept as the submission itself.
-UNKEPT_KINDS = ("invite", "reset", "escalation", "weekly", "form")
+UNKEPT_KINDS = ("invite", "reset", "escalation", "weekly", "form", "setup_help")
 
 
 def _forget_body(m: EmailMessage) -> None:
