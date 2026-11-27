@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
@@ -22,12 +24,13 @@ router = APIRouter(prefix="/duties")
 manager = require_perm(Perm.DUTIES_MANAGE)
 
 
-def _done(request: Request, url: str, message: str):
+def _done(request: Request, url: str, message: str, undo: dict | None = None):
     """Where a button on the Duties page lands. The page's script sends its buttons with
-    X-Requested-With: fetch and updates the row in place, so it gets the message alone;
-    without the script, the page reloads at the section it came from."""
+    X-Requested-With: fetch and updates the row in place, so it gets the message alone,
+    and an Undo button to show beside it if there is one; without the script, the page
+    reloads at the section it came from."""
     if request.headers.get("x-requested-with") == "fetch":
-        return JSONResponse({"message": message})
+        return JSONResponse({"message": message, **({"undo": undo} if undo else {})})
     return redirect(url, message)
 
 
@@ -45,6 +48,7 @@ def _all(db: Session) -> list[Duty]:
 def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
     today = duty_service.local_today()
     duties = _all(db)
+    done = duty_service.marked(db)
     waiting = suggestions.open_for(db, user)
     names = {u.email: u.full_name for u in action_items.people(db).values() if u.full_name}
     names.update(office_service.labels(db))
@@ -55,7 +59,8 @@ def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
         today=today,
         upcoming=duty_service.upcoming(db, today),
         duties=duties,
-        next_due={d.id: duty_service.next_due(d, today) for d in duties},
+        next_due={d.id: duty_service.next_due(d, today, done.get(d.id)) for d in duties},
+        recently_done=duty_service.recently_done(db),
         suggestions=[x for x in waiting if x.source != action_items.SOURCE],
         action_items=[x for x in waiting if x.source == action_items.SOURCE],
         withdrawn=[
@@ -346,6 +351,58 @@ def update(
         hard_deadline=hard_deadline,
     )
     return _save(request, db, user, _get(db, duty_id), values)
+
+
+def _due(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise HTTPException(400, "That isn't a date.") from None
+
+
+@router.post("/{duty_id}/done")
+def mark_done(
+    request: Request,
+    duty_id: int,
+    due: str = Form(""),
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+):
+    """Mark one due date of a duty done, early or late. The weekly review leaves it out,
+    and a repeating duty's next date comes up as usual."""
+    duty, day = _get(db, duty_id), _due(due)
+    try:
+        duty_service.mark_done(db, duty, day, by=user, today=duty_service.local_today())
+    except duty_service.DutyError as exc:
+        raise HTTPException(400, str(exc)) from None
+    audit(db, "duty.done", actor=user, target_type="duty", target_id=duty.id,
+          request=request, due=day.isoformat())  # fmt: skip
+    db.commit()
+    nxt = duty_service.next_due(duty, duty_service.local_today(),
+                                duty_service.marked(db).get(duty.id))  # fmt: skip
+    message = f"Marked done for {day:%b} {day.day}."
+    if duty.repeat != "none" and nxt:
+        message += f" Next due {nxt:%b} {nxt.day}, {nxt.year}."
+    return _done(request, "/duties#done", message,
+                 undo={"action": f"/duties/{duty.id}/not-done", "label": "Undo"})  # fmt: skip
+
+
+@router.post("/{duty_id}/not-done")
+def mark_not_done(
+    request: Request,
+    duty_id: int,
+    due: str = Form(""),
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+):
+    duty, day = _get(db, duty_id), _due(due)
+    if duty_service.mark_not_done(db, duty, day):
+        audit(db, "duty.not_done", actor=user, target_type="duty", target_id=duty.id,
+              request=request, due=day.isoformat())  # fmt: skip
+        db.commit()
+    overdue = day < duty_service.local_today()
+    message = f"{day:%b} {day.day} is back on the calendar" + (", overdue." if overdue else ".")
+    return _done(request, "/duties", message)
 
 
 @router.post("/{duty_id}/delete")
