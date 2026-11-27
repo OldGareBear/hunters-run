@@ -20,6 +20,7 @@
 {% if invites %}
 <section class="card">
   <h2>Pending invites</h2>
+  <div class="table-scroll">
   <table class="table">
     <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Expires</th><th></th></tr></thead>
     <tbody>{% for i in invites %}
@@ -28,11 +29,13 @@
         <form method="post" action="/admin/invites/{{ i.id }}/revoke" class="inline">{{ csrf_input(request) }}<button class="link danger">Revoke</button></form>{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table>
+  </div>
 </section>
 {% endif %}
 <section class="card">
   <h2>Accounts</h2>
   {% if has_perm(user, Perm.USERS_MANAGE) %}<p class="muted small"><a href="/admin/offices">Board offices</a>: set who is President, Treasurer, an ARB member and so on.</p>{% endif %}
+  <div class="table-scroll">
   <table class="table">
     <thead><tr><th>Name</th><th>Role</th><th>Unit</th><th>Last sign-in</th><th>Status</th>{% if has_perm(user, Perm.USERS_MANAGE) %}<th></th>{% endif %}</tr></thead>
     <tbody>{% for p in people %}
@@ -45,7 +48,7 @@
           {% if has_perm(user, Perm.USERS_MANAGE) and p.id != user.id %}
           <form method="post" action="/admin/users/{{ p.id }}/role" class="inline">
             {{ csrf_input(request) }}
-            <select name="role" data-autosubmit>{% for r in ALL_ROLES %}<option value="{{ r.value }}" {% if r.value == p.role %}selected{% endif %}>{{ r.label }}</option>{% endfor %}</select>
+            <select name="role" data-autosubmit aria-label="Role for {{ p.display_name }}">{% for r in ALL_ROLES %}<option value="{{ r.value }}" {% if r.value == p.role %}selected{% endif %}>{{ r.label }}</option>{% endfor %}</select>
             <noscript><button>Save</button></noscript>
           </form>
           {% else %}{{ role_label(p.role) }}{% endif %}
@@ -64,5 +67,6 @@
       </tr>
     {% endfor %}</tbody>
   </table>
+  </div>
 </section>
 {% endblock %}

@@ -49,7 +49,7 @@
     <summary>Edit the whole form as JSON</summary>
     <form method="post" action="/admin/forms/{{ form.id }}/json">
       {{ csrf_input(request) }}
-      <textarea name="data" rows="20" class="mono">{{ json_text }}</textarea>
+      <textarea name="data" rows="20" class="mono" aria-label="The whole form as JSON">{{ json_text }}</textarea>
       <button>Save JSON</button>
     </form>
     <p class="muted small">The format is described in app/forms.py in the portal's code.</p>
@@ -57,12 +57,14 @@
 </section>
 <section class="card">
   <h2>Submissions</h2>
+  <div class="table-scroll">
   <table class="table">
     <thead><tr><th>Reference</th><th>From</th><th>Submitted</th></tr></thead>
     <tbody>{% for s in submissions %}
       <tr><td><a href="/forms/s/{{ s.id }}">{{ reference(s) }}</a></td><td>{{ s.user.display_name if s.user else "Former member" }}</td><td>{{ s.submitted_at.strftime("%b %-d, %Y") }}</td></tr>
     {% else %}<tr><td colspan="3" class="muted">None yet.</td></tr>{% endfor %}</tbody>
   </table>
+  </div>
   {% if not submissions %}
   <form method="post" action="/admin/forms/{{ form.id }}/delete" data-confirm="Delete this form?">{{ csrf_input(request) }}<button class="link danger">Delete this form</button></form>
   {% endif %}

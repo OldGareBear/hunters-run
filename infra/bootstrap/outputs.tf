@@ -14,7 +14,7 @@ output "secret_name" {
 }
 
 output "ses_dkim_records" {
-  description = "Add these three CNAME records at your DNS host so SES can send for the domain."
+  description = "The three CNAME records SES needs. With email_domain in web_domain's zone they're already there; otherwise add them at your DNS host."
   value = var.email_domain == "" ? [] : [
     for t in aws_sesv2_email_identity.domain[0].dkim_signing_attributes[0].tokens :
     { type = "CNAME", name = "${t}._domainkey.${var.email_domain}", value = "${t}.dkim.amazonses.com" }

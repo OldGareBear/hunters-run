@@ -21,6 +21,7 @@
 {% if mine %}
 <section class="card">
   <h2>Your forms</h2>
+  <div class="table-scroll">
   <table class="table">
     <thead><tr><th>Form</th><th>Status</th><th>Last change</th></tr></thead>
     <tbody>{% for s in mine %}
@@ -29,6 +30,7 @@
       <td>{{ (s.submitted_at or s.updated_at).strftime("%b %-d, %Y") }}</td></tr>
     {% endfor %}</tbody>
   </table>
+  </div>
 </section>
 {% endif %}
 {% endblock %}

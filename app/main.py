@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
@@ -10,8 +11,10 @@ from fastapi.exceptions import HTTPException as FastAPIHTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app import wake
 from app.communities import community_for_scope
 from app.config import get_settings
 from app.db import session_factory
@@ -48,6 +51,15 @@ from app.web import FLASH_COOKIE, redirect, render
 log = logging.getLogger(__name__)
 
 
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+# Browsers ask for these on their own. They're answered here, before anything reads the
+# database, so a page load's icon requests don't each start a copy of the app that has to
+# look its community up first.
+ICON_PATH = re.compile(r"/(favicon\.ico|apple-touch-icon(-\d+x\d+)?(-precomposed)?\.png)")
+ICON = (STATIC_DIR / "icon.png").read_bytes()
+
+
 class CommunityMiddleware:
     """Runs each request, and the background work it starts, for one community."""
 
@@ -57,8 +69,15 @@ class CommunityMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+        if scope["type"] == "http" and ICON_PATH.fullmatch(path):
+            return await _icon(scope, send)
+        if scope["type"] == "http" and path == wake.PATH:  # the platform's page calls it
+            return await _wake(scope, send)
         if _platform_host(scope):
             return await _platform()(scope, receive, send)
+        if path.startswith("/static/"):  # the same files for every community
+            return await self.app(scope, receive, send)
         cid = community_for(scope)
         if cid is None:
             return await _no_community(scope, send)
@@ -124,6 +143,14 @@ def finish_response(request: Request, response):
         )
     if "text/html" in response.headers.get("content-type", ""):
         response.headers.setdefault("Cache-Control", "no-store")
+    elif request.url.path.startswith("/static/") and response.status_code == 200:
+        # asset() adds ?v=<fingerprint>, so that address never changes its contents:
+        # the browser keeps it instead of asking again on every page.
+        fingerprinted = "v" in request.query_params
+        response.headers.setdefault(
+            "Cache-Control",
+            "public, max-age=31536000, immutable" if fingerprinted else "public, max-age=3600",
+        )
     # Persist a CSRF token created while rendering, unless login rotated it.
     token = getattr(request.state, "csrf_token", None)
     already_set = any(
@@ -134,6 +161,32 @@ def finish_response(request: Request, response):
     if getattr(request.state, "clear_flash", False):
         response.delete_cookie(FLASH_COOKIE)
     return response
+
+
+async def _wake(scope, send) -> None:
+    """POST /wake (app/wake.py). Nothing waits on the answer: the page has loaded."""
+    if scope.get("method") != "POST":
+        await _empty(send, 405, [(b"allow", b"POST")])
+        return
+    await run_in_threadpool(wake.wake)
+    await _empty(send, 204, [(b"cache-control", b"no-store")])
+
+
+async def _empty(send, status: int, headers: list) -> None:
+    await send({"type": "http.response.start", "status": status, "headers": headers})
+    await send({"type": "http.response.body", "body": b""})
+
+
+async def _icon(scope, send) -> None:
+    head = scope.get("method") == "HEAD"
+    if scope.get("method") not in ("GET", "HEAD"):
+        status, body, headers = 405, b"", [(b"allow", b"GET, HEAD")]
+    else:
+        status, body = 200, ICON
+        headers = [(b"content-type", b"image/png"), (b"cache-control", b"public, max-age=604800")]
+    headers.append((b"content-length", str(len(body)).encode()))
+    await send({"type": "http.response.start", "status": status, "headers": headers})
+    await send({"type": "http.response.body", "body": b"" if head else body})
 
 
 def community_for(scope) -> int | None:
@@ -157,8 +210,7 @@ def create_app() -> FastAPI:
         openapi_url=None if settings.is_production else "/openapi.json",
     )
     app.add_middleware(CommunityMiddleware)
-    static_dir = Path(__file__).resolve().parent / "static"
-    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     protected = [Depends(csrf_protect)]
     modules = (
