@@ -351,6 +351,32 @@ Board, management and admin members can then add files on the Documents page (**
 
 To turn it off, set `"DROPBOX_CAN_ADD": "false"` in the secret the way step 12 adds a key, and run the Deploy workflow.
 
+### 14. Optional: let new HOAs sign up
+
+Your domain itself (and `www` under it) shows a page where a board member starts their own HOA's portal: they give its name, the name for its address and their email, follow the link they're emailed, and become its first administrator at `https://NAME.your-domain.com`. You get an email for each one. Hunter isn't on these pages, so nobody reaches it without an account; a new HOA starts with a $2 a month Hunter budget, which `set-community` changes with `CHAT_MONTHLY_BUDGET_USD`, and at most 10 sign-ups start in any 24 hours. A new HOA sends its invitations and resets from this address until it has its own mail. This needs step 9's `WEB_DOMAIN` first.
+
+1. Make a Gmail account for the platform, separate from any HOA's, at [accounts.google.com](https://accounts.google.com/signup). Turn on **2-Step Verification** and create an **app password** named "HOA portal", as in step 4, and copy its 16 letters.
+2. In AWS CloudShell (us-east-1), copy the secret into a file and add the app password:
+   ```
+   aws secretsmanager get-secret-value --region us-east-1 --secret-id hoa-portal/production \
+     --query SecretString --output text > ~/hoa-secret.json
+   nano ~/hoa-secret.json
+   ```
+   Add a line `"PLATFORM_SMTP_PASSWORD": "abcdabcdabcdabcd",` after the opening `{`, with the app password and no spaces, then save with Ctrl+O and Enter and quit with Ctrl+X. Check it and store it:
+   ```
+   python3 -m json.tool ~/hoa-secret.json > /dev/null && echo OK
+   aws secretsmanager put-secret-value --region us-east-1 \
+     --secret-id hoa-portal/production --secret-string file://$HOME/hoa-secret.json
+   rm ~/hoa-secret.json
+   ```
+3. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, and add three variables:
+   - `PLATFORM_EMAIL_FROM`: the platform's name and the new Gmail address, like `Acme Commons <acmecommons@gmail.com>`. The name is what the sign-up pages call the platform.
+   - `PLATFORM_SMTP_USERNAME`: the new Gmail address alone.
+   - `SIGNUP_NOTIFY_EMAILS`: where to tell you about each new HOA.
+4. Run the **Deploy** workflow from the Actions tab. It reads the new secret and adds the domain's own address (`your-domain.com`, at no cost); `www.your-domain.com` already reaches the portal. Open `https://your-domain.com`: it offers **Start your HOA's portal**.
+
+To close sign-up, add the variable `SIGNUPS_PER_DAY` with the value `0` and run the Deploy workflow; the page then says you're not taking new HOAs. Delete the variable to open it again (10 a day). HOAs that already signed up keep working and keep sending from the platform's address. `./scripts/portal.sh communities` lists them.
+
 ## Day to day
 
 - **Deploys** happen on every merge to `main`. A failed test stops the deploy before anything changes. After the image is built, the tasks function moves to the new code and runs the migrations; only then does the web function move. So a failed migration leaves the web pages on the previous code and the workflow fails; fix it and merge again. Until then the tasks function runs the new code against the old schema, and on Lambda it does all the email and Dropbox work: if the release touches a table the migration was meant to change, password resets, invitations, notifications and syncs may fail until the fix deploys.

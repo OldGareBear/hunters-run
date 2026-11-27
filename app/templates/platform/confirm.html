@@ -1,0 +1,13 @@
+{% extends "platform/base.html" %}
+{% block title %}Create your portal{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Create {{ req.hoa_name }}'s portal</h1>
+  <p>Your portal will be at <strong>{{ address }}</strong>, and you'll be its first administrator as <strong>{{ req.email }}</strong>.</p>
+  <form method="post" action="/start/confirm/{{ token }}">
+    {{ csrf_input(request) }}
+    <button class="primary">Create the portal</button>
+  </form>
+  <p class="muted small">Next you'll choose your password.</p>
+</section>
+{% endblock %}

@@ -59,6 +59,30 @@ variable "inbox_address" {
   default     = ""
 }
 
+variable "platform_email_from" {
+  description = "Optional: the address new HOAs sign up from, e.g. \"Acme Commons <you@gmail.com>\" (DEPLOY.md, step 14). Empty keeps sign-up closed."
+  type        = string
+  default     = ""
+}
+
+variable "platform_smtp_username" {
+  description = "Optional: the Gmail login for platform_email_from; its app password is PLATFORM_SMTP_PASSWORD in the secret (DEPLOY.md, step 14)."
+  type        = string
+  default     = ""
+}
+
+variable "signup_notify_emails" {
+  description = "Optional: who hears about each new HOA that signs up, comma separated (DEPLOY.md, step 14)."
+  type        = string
+  default     = ""
+}
+
+variable "signups_per_day" {
+  description = "Optional: how many new HOAs may start signing up in any 24 hours; 0 closes sign-up. Empty means 10."
+  type        = string
+  default     = ""
+}
+
 variable "management_notify_emails" {
   description = "Extra addresses that get homeowners' questions to management, comma separated."
   type        = string

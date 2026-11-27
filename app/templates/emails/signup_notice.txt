@@ -1,0 +1,10 @@
+A new HOA started its portal.
+
+HOA: {{ req.hoa_name }}
+Address: {{ address }}
+Homes: {{ req.homes or "not given" }}
+Started by: {{ req.full_name or "(no name)" }} <{{ req.email }}>
+{% if req.wants %}
+What would help most:
+{{ req.wants }}
+{% endif %}

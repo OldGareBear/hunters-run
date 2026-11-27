@@ -1,0 +1,23 @@
+{% extends "platform/base.html" %}
+{% block title %}Start your HOA's portal{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Start your HOA's portal</h1>
+  {% include "_errors.html" %}
+  <form method="post" action="/start">
+    {{ csrf_input(request) }}
+    <label>Your HOA's name <input name="hoa_name" value="{{ form.hoa_name or '' }}" maxlength="200" required></label>
+    <label>Web address
+      <span class="addr"><input name="slug" value="{{ form.slug or '' }}" pattern="[a-z][a-z0-9\-]{1,28}[a-z0-9]" maxlength="30" autocapitalize="none" spellcheck="false" required><span class="muted">.{{ domain }}</span></span>
+    </label>
+    <p class="muted small">Lower-case letters, digits and hyphens, like oakhill.</p>
+    <label>Number of homes (optional) <input name="homes" value="{{ form.homes or '' }}" inputmode="numeric" maxlength="7"></label>
+    <label>Your name <input name="full_name" value="{{ form.full_name or '' }}" autocomplete="name" maxlength="200" required></label>
+    <label>Your email <input type="email" name="email" value="{{ form.email or '' }}" autocomplete="email" maxlength="320" required></label>
+    <label>What would help your board most? (optional) <textarea name="wants" rows="3" maxlength="2000">{{ form.wants or '' }}</textarea></label>
+    <label class="hp" aria-hidden="true">Website <input name="website" tabindex="-1" autocomplete="off"></label>
+    <button class="primary">Continue</button>
+  </form>
+  <p class="muted small">We'll email you a link to confirm. Your portal is created when you follow it.</p>
+</section>
+{% endblock %}

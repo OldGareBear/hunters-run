@@ -1,0 +1,6 @@
+{% if name %}Hi {{ name }},{% else %}Hello,{% endif %}
+
+Confirm your email to start {{ new_hoa }}'s portal at {{ address }}:
+{{ link }}
+
+The link works once and expires in {{ hours // 24 }} days. If you didn't ask for this, you can ignore this email.

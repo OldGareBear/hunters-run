@@ -133,6 +133,23 @@ class Settings(BaseSettings):
     # huntersrun.zencommons.com (DEPLOY.md, step 9). An address under it that is no
     # community's BASE_URL gets "not found" rather than the first community.
     web_domain: str = ""
+
+    # --- Sign-up (the platform's own address) ---------------------------------
+    # WEB_DOMAIN itself and www under it are the platform's address, where a new HOA signs
+    # up (app/platform.py). Sign-up opens once PLATFORM_EMAIL_FROM is set (and, through
+    # Gmail, PLATFORM_SMTP_USERNAME and PLATFORM_SMTP_PASSWORD): the platform's own sending
+    # address, e.g. "Zen Commons <hello@example.com>". Its display name is the platform's
+    # name. A community that has no mail of its own sends from it too, never from the
+    # first community's.
+    platform_email_from: str = ""
+    platform_smtp_username: str = ""
+    platform_smtp_password: str = _secret()
+    # Who hears about each new sign-up, comma separated.
+    signup_notify_emails: str = ""
+    # At most this many sign-ups are started in any 24 hours; 0 closes sign-up.
+    signups_per_day: int = Field(default=10, ge=0)
+    # A new HOA's Hunter budget, USD a month, until it's changed with set-community.
+    signup_hunter_budget_usd: float = Field(default=2.0, ge=0)
     secret_key: str = Field(default=DEV_SECRET, repr=False)
     database_url: str = Field(default="sqlite:///./dev.db", repr=False)
     # Open a fresh database connection per request instead of keeping a pool. Use it
@@ -388,6 +405,32 @@ class Settings(BaseSettings):
         return [e.strip() for e in self.management_notify_emails.split(",") if e.strip()]
 
     @property
+    def platform_name(self) -> str:
+        from email.utils import parseaddr
+
+        return parseaddr(self.platform_email_from)[0].strip() or "HOA Portal"
+
+    @property
+    def platform_mail(self) -> dict[str, str]:
+        """The platform's sending address and login, as mail settings."""
+        return {
+            "email_from": self.platform_email_from,
+            "email_reply_to": "",
+            "smtp_username": self.platform_smtp_username,
+            "smtp_password": self.platform_smtp_password,
+        }
+
+    @property
+    def signup_open(self) -> bool:
+        if not (self.web_domain.strip() and self.platform_email_from.strip()):
+            return False
+        if self.signups_per_day == 0:
+            return False
+        if self.email_provider == "smtp":
+            return bool(self.platform_smtp_username and self.platform_smtp_password)
+        return True
+
+    @property
     def inbox_enabled(self) -> bool:
         return bool(self.inbox_address.strip())
 
@@ -609,6 +652,10 @@ def with_overrides(
     values = base.model_dump()
     if not inherit_all:
         values.update({k: Settings.model_fields[k].get_default() for k in NOT_INHERITED})
+        # With no mail of its own, a community sends from the platform's address.
+        if base.platform_email_from and not overrides.get("smtp_username"):
+            if not overrides.get("email_from"):
+                values.update(base.platform_mail)
     return Settings.model_validate({**values, **overrides})
 
 

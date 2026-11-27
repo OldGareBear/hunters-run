@@ -71,10 +71,12 @@ class CommunityMiddleware:
         path = scope.get("path", "")
         if scope["type"] == "http" and ICON_PATH.fullmatch(path):
             return await _icon(scope, send)
+        if scope["type"] == "http" and path == wake.PATH:  # the platform's page calls it
+            return await _wake(scope, send)
+        if _platform_host(scope):
+            return await _platform()(scope, receive, send)
         if path.startswith("/static/"):  # the same files for every community
             return await self.app(scope, receive, send)
-        if scope["type"] == "http" and path == wake.PATH:
-            return await _wake(scope, send)
         cid = community_for(scope)
         if cid is None:
             return await _no_community(scope, send)
@@ -103,6 +105,61 @@ async def _no_community(scope, send) -> None:
         }
     )
     await send({"type": "http.response.body", "body": body})
+
+
+def _platform_host(scope) -> bool:
+    from app.platform import is_platform_host
+
+    for name, value in scope.get("headers") or ():
+        if name == b"host":
+            return is_platform_host(value.decode("latin-1"))
+    return False
+
+
+_platform_app = None
+
+
+def _platform():
+    """The platform's own pages (sign-up), for WEB_DOMAIN itself and www under it."""
+    global _platform_app
+    if _platform_app is None:
+        from app.platform import create_platform_app
+
+        _platform_app = create_platform_app()
+    return _platform_app
+
+
+def finish_response(request: Request, response):
+    """Security headers, and the CSRF token a page made while rendering, on every page."""
+    response.headers.setdefault("Content-Security-Policy", CSP)
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if get_settings().session_cookie_secure:
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=63072000; includeSubDomains"
+        )
+    if "text/html" in response.headers.get("content-type", ""):
+        response.headers.setdefault("Cache-Control", "no-store")
+    elif request.url.path.startswith("/static/") and response.status_code == 200:
+        # asset() adds ?v=<fingerprint>, so that address never changes its contents:
+        # the browser keeps it instead of asking again on every page.
+        fingerprinted = "v" in request.query_params
+        response.headers.setdefault(
+            "Cache-Control",
+            "public, max-age=31536000, immutable" if fingerprinted else "public, max-age=3600",
+        )
+    # Persist a CSRF token created while rendering, unless login rotated it.
+    token = getattr(request.state, "csrf_token", None)
+    already_set = any(
+        h.startswith(f"{CSRF_COOKIE}=") for h in response.headers.getlist("set-cookie")
+    )
+    if token and request.cookies.get(CSRF_COOKIE) != token and not already_set:
+        set_csrf_cookie(response, token)
+    if getattr(request.state, "clear_flash", False):
+        response.delete_cookie(FLASH_COOKIE)
+    return response
 
 
 async def _wake(scope, send) -> None:
@@ -187,38 +244,7 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
-        response = await call_next(request)
-        response.headers.setdefault("Content-Security-Policy", CSP)
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "same-origin")
-        response.headers.setdefault(
-            "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
-        )
-        if settings.session_cookie_secure:
-            response.headers.setdefault(
-                "Strict-Transport-Security", "max-age=63072000; includeSubDomains"
-            )
-        if "text/html" in response.headers.get("content-type", ""):
-            response.headers.setdefault("Cache-Control", "no-store")
-        elif request.url.path.startswith("/static/") and response.status_code == 200:
-            # asset() adds ?v=<fingerprint>, so that address never changes its contents:
-            # the browser keeps it instead of asking again on every page.
-            fingerprinted = "v" in request.query_params
-            response.headers.setdefault(
-                "Cache-Control",
-                "public, max-age=31536000, immutable" if fingerprinted else "public, max-age=3600",
-            )
-        # Persist a CSRF token created while rendering, unless login rotated it.
-        token = getattr(request.state, "csrf_token", None)
-        already_set = any(
-            h.startswith(f"{CSRF_COOKIE}=") for h in response.headers.getlist("set-cookie")
-        )
-        if token and request.cookies.get(CSRF_COOKIE) != token and not already_set:
-            set_csrf_cookie(response, token)
-        if getattr(request.state, "clear_flash", False):
-            response.delete_cookie(FLASH_COOKIE)
-        return response
+        return finish_response(request, await call_next(request))
 
     @app.exception_handler(LoginRequired)
     async def _login_required(request: Request, exc: LoginRequired):
