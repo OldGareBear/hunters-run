@@ -5,19 +5,38 @@
 {% include "_errors.html" %}
 <p class="muted">Every {{ settings().weekly_review_day | capitalize }} from {{ settings().duty_reminder_hour }}:00, the portal reviews this calendar and recent documents, meeting minutes above all, and emails the board and management members who need to act. It sends nothing in a week with nothing worth acting on.{% if has_perm(user, Perm.WEEKLY_REVIEW) %} <a href="/admin/weekly-review">See what it sent, or preview this week</a>.{% endif %}</p>
 
-<section class="card">
-  <h2>Coming up in the next 90 days</h2>
+<section class="card" id="coming-up">
+  <h2>Overdue and coming up in the next 90 days</h2>
+  <p class="muted small">Mark a duty done when it's done, early or late, and the weekly review stops raising it. A repeating duty's next date comes up as usual. One that comes due and isn't marked stays here as overdue until someone marks it.</p>
   <div class="table-scroll">
   <table class="table">
-    <thead><tr><th>Due</th><th>Duty</th><th>Owners</th></tr></thead>
+    <thead><tr><th>Due</th><th>Duty</th><th>Owners</th><th></th></tr></thead>
     <tbody>{% for u in upcoming %}
-      <tr><td>{{ u.due.strftime("%a %b") }} {{ u.due.day }}{% if u.due.year != today.year %}, {{ u.due.year }}{% endif %}{% if u.due == today %} <span class="pill">Today</span>{% endif %}</td>
+      <tr data-title="{{ u.duty.title }}"><td class="nowrap">{{ u.due.strftime("%a %b") }} {{ u.due.day }}{% if u.due.year != today.year %}, {{ u.due.year }}{% endif %}{% if u.overdue %} <span class="pill overdue">Overdue</span>{% elif u.due == today %} <span class="pill">Today</span>{% endif %}</td>
       <td><a href="/duties/{{ u.duty.id }}">{{ u.duty.title }}</a></td>
-      <td>{% for o in u.duty.owners %}<span class="pill">{{ owner_label(o, names) }}</span> {% endfor %}</td></tr>
-    {% else %}<tr><td colspan="3" class="muted">Nothing due in the next 90 days.</td></tr>{% endfor %}</tbody>
+      <td>{% for o in u.duty.owners %}<span class="pill">{{ owner_label(o, names) }}</span> {% endfor %}</td>
+      <td class="nowrap"><form method="post" action="/duties/{{ u.duty.id }}/done" class="inline" data-inline>{{ csrf_input(request) }}<input type="hidden" name="due" value="{{ u.due.isoformat() }}"><button>Mark done</button></form></td></tr>
+    {% else %}<tr><td colspan="4" class="muted">Nothing overdue or due in the next 90 days.</td></tr>{% endfor %}</tbody>
   </table>
   </div>
 </section>
+
+{% if recently_done %}
+<section class="card" id="done">
+  <h2>Done recently</h2>
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Duty</th><th>Was due</th><th>Marked done</th><th></th></tr></thead>
+    <tbody>{% for x in recently_done %}
+      <tr data-title="{{ x.duty.title }}"><td><a href="/duties/{{ x.duty.id }}">{{ x.duty.title }}</a></td>
+      <td class="nowrap">{{ x.due.strftime("%b") }} {{ x.due.day }}{% if x.due.year != today.year %}, {{ x.due.year }}{% endif %}</td>
+      <td class="small">{% set at = local_time(x.completed_at) %}{{ at.strftime("%b") }} {{ at.day }}{% if x.completed_by %} by {{ x.completed_by.full_name or x.completed_by.email }}{% endif %}</td>
+      <td class="nowrap"><form method="post" action="/duties/{{ x.duty.id }}/not-done" class="inline" data-inline>{{ csrf_input(request) }}<input type="hidden" name="due" value="{{ x.due.isoformat() }}"><button class="link">Undo</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
 
 <section class="card" id="action-items">
   <div class="head-row"><h2>Suggested from meeting minutes</h2>
@@ -86,7 +105,7 @@
     <tbody>{% for d in duties %}
       <tr><td><a href="/duties/{{ d.id }}">{{ d.title }}</a></td>
       <td>{{ repeat_label(d.repeat) }}</td>
-      <td>{% set nd = next_due[d.id] %}{% if nd %}{{ nd.isoformat() }}{% else %}<span class="muted">Done</span>{% endif %}</td>
+      <td class="nowrap">{% set nd = next_due[d.id] %}{% if nd %}{{ nd.isoformat() }}{% if nd < today %} <span class="pill overdue">Overdue</span>{% endif %}{% else %}<span class="muted">Done</span>{% endif %}</td>
       <td class="small">{% for o in d.owners %}{{ owner_label(o, names) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if d.hard_deadline %} <span class="pill">Hard deadline</span>{% endif %}</td>
       <td><form method="post" action="/duties/{{ d.id }}/delete" class="inline" data-confirm="Delete this duty? The weekly review stops raising it.">{{ csrf_input(request) }}<button class="link danger">Delete</button></form></td></tr>
     {% else %}<tr><td colspan="5" class="muted">No duties yet. Add one, or upload a spreadsheet below.</td></tr>{% endfor %}</tbody>

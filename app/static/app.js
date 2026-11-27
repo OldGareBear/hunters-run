@@ -63,6 +63,7 @@ async function sendInline(form, submitter) {
   const buttons = row ? row.querySelectorAll("button") : [submitter].filter(Boolean);
   buttons.forEach((b) => (b.disabled = true));
   let message = null;
+  let undo = null;
   try {
     const resp = await fetch(form.action, {
       method: "POST",
@@ -71,7 +72,7 @@ async function sendInline(form, submitter) {
       credentials: "same-origin",
     });
     const type = resp.headers.get("content-type") || "";
-    if (resp.ok && type.includes("application/json")) message = (await resp.json()).message;
+    if (resp.ok && type.includes("application/json")) ({ message, undo = null } = await resp.json());
   } catch (err) {
     message = null;
   }
@@ -84,6 +85,20 @@ async function sendInline(form, submitter) {
   cell.className = "muted small";
   const title = row.dataset.title;
   cell.textContent = title ? `${title}: ${message}` : message;
+  if (undo && /^\/[^/]/.test(undo.action || "")) {
+    // Undo sends the same hidden fields (the form's token, the due date) to its own address.
+    const back = document.createElement("form");
+    back.method = "post";
+    back.action = undo.action;
+    back.className = "inline";
+    back.dataset.inline = "";
+    form.querySelectorAll("input[type=hidden]").forEach((el) => back.append(el.cloneNode()));
+    const button = document.createElement("button");
+    button.className = "link";
+    button.textContent = undo.label || "Undo";
+    back.append(button);
+    cell.append(" ", back);
+  }
   row.replaceChildren(cell);
   row.setAttribute("role", "status");
 }

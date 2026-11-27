@@ -207,6 +207,7 @@ SECURED_BY = (
     "0022_hunter_notes",
     "0024_board_email_index",
     "0026_inbox_skips",
+    "0027_duty_instances",
 )
 
 
