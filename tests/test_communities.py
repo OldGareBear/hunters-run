@@ -209,6 +209,7 @@ SECURED_BY = (
     "0026_inbox_skips",
     "0027_duty_instances",
     "0029_setup_answers",
+    "0030_stored_files",
 )
 
 

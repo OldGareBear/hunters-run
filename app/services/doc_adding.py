@@ -20,6 +20,7 @@ from pathlib import PurePosixPath
 from app.ingest.extract import EXTENSIONS
 from app.models import Document, User
 from app.permissions import Role
+from app.services.doc_folders import EMAIL
 from app.stores import DocumentStore
 
 YEAR = re.compile(r"(?<!\d)(19\d\d|20\d\d)(?!\d)")
@@ -76,6 +77,17 @@ def targets(
                 (*lead, *folder[len(base) : len(base) + k]),
                 (store, "/" + "/".join(folder[: len(base) + k])),
             )
+    # A store that starts with folders of its own (the portal's) offers them before they
+    # hold anything, so its first file has somewhere to go.
+    sources = {d.source for d in documents if d.source != EMAIL}
+    for store in by_key.values():
+        if not getattr(store, "empty_folders_offered", False):
+            continue
+        lead = (store.name,) if len(sources | {store.key}) > 1 else ()
+        for prefix, _roles in store.folders:
+            parts = _parts(prefix)
+            folder = "/" + "/".join([*_parts(store.root), *parts])
+            found.setdefault((*lead, *parts), (store, folder))
     out = []
     for path, (store, folder) in found.items():
         roles = store.roles_for(folder.lower() + "/file")

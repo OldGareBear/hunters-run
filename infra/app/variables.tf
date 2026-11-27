@@ -172,3 +172,16 @@ variable "log_retention_days" {
   type    = number
   default = 30
 }
+
+variable "document_bucket" {
+  description = "Optional: the bucket for documents kept with the portal (bootstrap output, DEPLOY.md step 15)."
+  type        = string
+  default     = ""
+}
+
+variable "document_kms_key_arn" {
+  description = "The KMS key that encrypts document_bucket (bootstrap output). Needed with document_bucket."
+  type        = string
+  default     = ""
+}
+

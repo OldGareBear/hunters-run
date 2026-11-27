@@ -121,3 +121,4 @@ def parse_value(raw: str) -> Any:
 
 
 from app.stores import dropbox as _dropbox  # noqa: E402,F401 - registers the Dropbox kind
+from app.stores import portal as _portal  # noqa: E402,F401 - registers the portal's own kind

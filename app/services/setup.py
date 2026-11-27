@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.config import base_settings
 from app.db import utcnow
 from app.email.outbox import enqueue
-from app.models import SetupAnswer, SignupRequest, User
+from app.models import DocumentStoreRecord, SetupAnswer, SignupRequest, User
 from app.permissions import Perm, has_perm
 from app.tenancy import current_community_id
 
@@ -147,6 +147,44 @@ def needs_setup(db: Session, user: User) -> bool:
     return has_perm(user, Perm.SETUP_MANAGE) and from_sign_up(db) and not is_finished(db)
 
 
+def portal_store(db: Session) -> DocumentStoreRecord | None:
+    """The HOA's store with us, if it keeps documents here."""
+    from app.stores.portal import KIND
+
+    return db.scalar(
+        select(DocumentStoreRecord)
+        .where(DocumentStoreRecord.kind == KIND)
+        .order_by(DocumentStoreRecord.id)
+    )
+
+
+def can_keep_with_us() -> bool:
+    from app.stores.portal import storage_ready
+
+    return storage_ready()
+
+
+def keep_with_us(db: Session, user: User) -> DocumentStoreRecord:
+    """Start the HOA's store with us, with its Board, Homeowners and Archive folders."""
+    from app import stores
+    from app.stores.portal import KIND
+
+    record = portal_store(db)
+    if record is not None:
+        record.enabled = True
+        return record
+    record = DocumentStoreRecord(kind=KIND, name="Kept with us", config={}, secrets="")
+    db.add(record)
+    db.flush()
+    record.config = stores.check(KIND, {}, {})
+    stores.build(record)  # it can be built as saved
+    have = answers(db).get("documents")
+    if have is None or not have.answer:
+        save(db, user, "documents", "We'll keep them here, in the portal.")
+    db.flush()
+    return record
+
+
 def help_offered() -> bool:
     return bool(base_settings().signup_notify_emails.strip())
 
@@ -268,7 +306,14 @@ class SetupTools:
             answer = " ".join(have[s.key].answer.split())[:300] if s.key in have else ""
             where = f" Done on the {s.link_text}." if s.link_text else ""
             lines.append(f"- {s.key}: {s.question}{where} Answer so far: {answer or '(none)'}")
-        return PROMPT.format(steps="\n".join(lines))
+        extra = ""
+        if can_keep_with_us():
+            extra = (
+                "\n- If they have nowhere to keep documents, they can keep them here with us:"
+                " the Setup page's Keep them here button makes Board, Homeowners and Archive"
+                " folders, and they add files from the Documents page."
+            )
+        return PROMPT.format(steps="\n".join(lines)) + extra
 
     def run(self, name: str, args: dict) -> tuple[str, bool]:
         step = _str(args.get("step"), 40)

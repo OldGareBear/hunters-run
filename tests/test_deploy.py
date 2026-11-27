@@ -289,6 +289,7 @@ def test_lambda_environment_passes_production_checks(monkeypatch):
     assert 'email_provider = var.email_provider != "" ? var.email_provider : "smtp"' in tf
     env.pop("SES_REGION", None)  # only with SES
     env["SIGNUPS_PER_DAY"] = "10"  # a number when set; unset it is left out
+    env["STORAGE_BACKEND"] = "s3"  # with step 15's bucket; unset it is left out
     env.update(
         EMAIL_PROVIDER="smtp",  # the default: the HOA's Gmail account
         SMTP_HOST="smtp.gmail.com",
@@ -654,6 +655,25 @@ def test_the_domain_itself_is_the_platforms_sign_up_address():
         assert f"TF_VAR_{var}: ${{{{ vars.{name} }}}}" in wf
         assert f"= var.{var}" in app
     assert "PLATFORM_SMTP_PASSWORD" in (root / "DEPLOY.md").read_text()
+
+
+def test_the_functions_may_use_the_document_bucket_only_once_bootstrap_allows_it():
+    """Step 15: what infra/app grants for the bucket and key is inside the boundary that
+    infra/bootstrap adds with them, and the portal gets no delete there."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    app_tf = (root / "infra/app/main.tf").read_text()
+    boot = (root / "infra/bootstrap/main.tf").read_text()
+    for actions in ('["s3:GetObject", "s3:PutObject"]', '["kms:GenerateDataKey", "kms:Decrypt"]'):
+        assert actions in app_tf and actions in boot
+    granted = boot.split("local.documents ? [", 1)[1].split("] : []", 1)[0]
+    assert "aws_s3_bucket.documents" in granted and "s3:DeleteObject" not in granted
+    assert "s3:DeleteObject" not in app_tf
+    assert 'STORAGE_BACKEND         = local.documents ? "s3" : ""' in app_tf
+    workflow = (root / ".github/workflows/deploy.yml").read_text()
+    assert "TF_VAR_document_bucket: ${{ vars.DOCUMENT_BUCKET }}" in workflow
+    assert "TF_VAR_document_kms_key_arn: ${{ vars.DOCUMENT_KMS_KEY_ARN }}" in workflow
 
 
 def test_email_from_the_web_domain_puts_its_records_in_the_zone():

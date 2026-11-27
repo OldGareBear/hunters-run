@@ -85,3 +85,18 @@ variable "web_domain" {
     error_message = "web_domain is a bare domain in lower case, e.g. zencommons.com."
   }
 }
+
+variable "document_storage" {
+  description = <<-EOT
+    Optional: "on" lets HOAs keep their documents with the portal (DEPLOY.md, step 15).
+    Makes a private S3 bucket and a KMS key that encrypts it (the key is $1 a month,
+    storage is billed by size), and lets the portal's functions read and add files there.
+    Leave empty to skip.
+  EOT
+  type        = string
+  default     = ""
+  validation {
+    condition     = contains(["", "on"], var.document_storage)
+    error_message = "document_storage is \"on\" or empty."
+  }
+}

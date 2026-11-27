@@ -32,6 +32,16 @@
     <p class="muted small">{{ s.hint }}{% if s.link %} <a href="{{ s.link }}">Go to the {{ s.link_text }}</a>.{% endif %}</p>
     <button class="primary">Save</button>
   </form>
+  {% if s.key == "documents" and can_keep %}
+  <div class="keep-here">
+    {% if kept %}
+    <p>Your documents are kept here, in Board, Homeowners and Archive folders. <a href="/documents/add">Add documents</a>.</p>
+    {% else %}
+    <p class="muted small">No shared drive? Keep them here with us. You get three folders: Board (the board and management), Homeowners (everyone) and Archive (the board and management). Files are encrypted where we store them.</p>
+    <form method="post" action="/setup/documents/keep" class="inline">{{ csrf_input(request) }}<button>Keep them here</button></form>
+    {% endif %}
+  </div>
+  {% endif %}
   {% if help_offered %}
   {% if a and a.help_requested_at %}
   <p class="muted small">You asked us for help with this on {{ a.help_requested_at.strftime("%b") }} {{ a.help_requested_at.day }}.</p>

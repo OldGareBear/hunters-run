@@ -148,7 +148,7 @@ resource "aws_iam_policy" "lambda_boundary" {
   name = "${var.name}-lambda-boundary"
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
@@ -169,7 +169,18 @@ resource "aws_iam_policy" "lambda_boundary" {
         Action   = "lambda:InvokeFunction"
         Resource = local.fn_arns
       },
-    ]
+      ], local.documents ? [
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = "${aws_s3_bucket.documents[0].arn}/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
+        Resource = aws_kms_key.documents[0].arn
+      },
+    ] : [])
   })
 }
 
@@ -489,3 +500,84 @@ resource "aws_iam_role_policy" "grafana_logs" {
     ]
   })
 }
+
+# --- Optional: documents kept with the portal (DEPLOY.md, step 15) -------------------
+# For HOAs with nowhere to keep their files. One private bucket; every object is
+# encrypted with this account's own KMS key (an S3 Bucket Key keeps the key's request
+# count, and so its cost, low). Versioning keeps an earlier copy if a file is ever
+# overwritten. The portal never deletes here, so its functions get no delete permission.
+locals {
+  documents = var.document_storage == "on"
+}
+
+resource "aws_kms_key" "documents" {
+  count                   = local.documents ? 1 : 0
+  description             = "${var.name}: documents HOAs keep with the portal"
+  deletion_window_in_days = 30
+}
+
+resource "aws_kms_alias" "documents" {
+  count         = local.documents ? 1 : 0
+  name          = "alias/${var.name}-documents"
+  target_key_id = aws_kms_key.documents[0].key_id
+}
+
+resource "aws_s3_bucket" "documents" {
+  count  = local.documents ? 1 : 0
+  bucket = "${var.name}-documents-${local.account}"
+}
+
+resource "aws_s3_bucket_public_access_block" "documents" {
+  count                   = local.documents ? 1 : 0
+  bucket                  = aws_s3_bucket.documents[0].id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_ownership_controls" "documents" {
+  count  = local.documents ? 1 : 0
+  bucket = aws_s3_bucket.documents[0].id
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+resource "aws_s3_bucket_versioning" "documents" {
+  count  = local.documents ? 1 : 0
+  bucket = aws_s3_bucket.documents[0].id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "documents" {
+  count  = local.documents ? 1 : 0
+  bucket = aws_s3_bucket.documents[0].id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = aws_kms_key.documents[0].arn
+    }
+    bucket_key_enabled = true
+  }
+}
+
+resource "aws_s3_bucket_policy" "documents" {
+  count  = local.documents ? 1 : 0
+  bucket = aws_s3_bucket.documents[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "TlsOnly"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:*"
+      Resource  = [aws_s3_bucket.documents[0].arn, "${aws_s3_bucket.documents[0].arn}/*"]
+      Condition = { Bool = { "aws:SecureTransport" = "false" } }
+    }]
+  })
+  depends_on = [aws_s3_bucket_public_access_block.documents]
+}
+

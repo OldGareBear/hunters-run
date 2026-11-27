@@ -377,6 +377,28 @@ Your domain itself (and `www` under it) shows a page where a board member starts
 
 To close sign-up, add the variable `SIGNUPS_PER_DAY` with the value `0` and run the Deploy workflow; the page then says you're not taking new HOAs. Delete the variable to open it again (10 a day). HOAs that already signed up keep working and keep sending from the platform's address. `./scripts/portal.sh communities` lists them.
 
+### 15. Optional: let HOAs keep their documents with you
+
+For an HOA with no shared drive. Its administrator presses **Keep them here** on the Setup page (step 14's sign-up leads there), and the HOA gets three folders on the Documents page: **Board** (the board and management), **Homeowners** (everyone) and **Archive** (the board and management). People add files with **Add documents**, as in step 13, and the folder decides who sees each one. The files sit in a private S3 bucket, each encrypted with a KMS key of your own. The key is $1 a month; storage and requests are billed by use, which is small for an HOA's papers. The portal never deletes a file there, and a name that's taken gets a numbered one. Each step below works in a fresh CloudShell session (us-east-1).
+
+1. Make the bucket and its key:
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply document_storage=on
+   ```
+   The plan should say **8 to add, 1 to change, 0 to destroy**: the key and its name, the bucket and five of its settings (private, owned by you, versioned, encrypted with the key, reachable only over HTTPS), and a change that lets the portal's functions read and add files in this one bucket with this one key. Type **yes**.
+2. Print the two values the deploy needs:
+   ```
+   cd ~/hunters-run && ./scripts/bootstrap.sh output github_variables
+   ```
+3. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, and add `DOCUMENT_BUCKET` and `DOCUMENT_KMS_KEY_ARN` with the values step 2 printed. Then run the **Deploy** workflow from the Actions tab. The Setup page then offers **Keep them here**.
+
+An HOA that didn't sign up can keep its documents here too:
+```
+cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/portal.sh --community pine-ridge add-store portal "Kept with us"
+```
+
+To stop offering it, delete the two variables and run the Deploy workflow. Files already kept stay in the bucket.
+
 ## Day to day
 
 - **Deploys** happen on every merge to `main`. A failed test stops the deploy before anything changes. After the image is built, the tasks function moves to the new code and runs the migrations; only then does the web function move. So a failed migration leaves the web pages on the previous code and the workflow fails; fix it and merge again. Until then the tasks function runs the new code against the old schema, and on Lambda it does all the email and Dropbox work: if the release touches a table the migration was meant to change, password resets, invitations, notifications and syncs may fail until the fix deploys.
