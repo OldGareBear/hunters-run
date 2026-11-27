@@ -409,6 +409,33 @@ For an HOA that already keeps its documents in Dropbox. Its administrator presse
 
 To stop offering it, delete the variable and run the Deploy workflow. HOAs that already connected keep their connection; an HOA's administrator can press **Disconnect Dropbox** on its folder page.
 
+### 17. Optional: take payments with Stripe
+
+An HOA's administrator pays on the **Billing** page: a monthly plan, and a one-time payment for setup help. Both are paid on Stripe's own checkout page, so the portal never sees or keeps a card. Stripe tells the portal what was paid at `https://your-domain.com/stripe/webhook`, and the portal believes only calls Stripe signed. Card changes, invoices and cancelling happen on Stripe's own billing page, which **Manage billing** opens. Stripe has no monthly fee on its pay-as-you-go plan; it keeps 2.9% + 30¢ of each US card payment, and 0.7% more of each subscription payment (stripe.com/pricing and stripe.com/billing/pricing, read Nov 26, 2026). This needs step 9's `WEB_DOMAIN` first. Each step below works on its own.
+
+Start in Stripe's test mode (keys that begin `sk_test_`): no real money moves, the Billing page says so, and Stripe's test card `4242 4242 4242 4242` pays. Do every step in test mode first, then again in live mode when you're ready to charge.
+
+1. Make a Stripe account at [stripe.com](https://stripe.com) and stay in test mode.
+2. In the Stripe Dashboard's product catalog, add two products: one for the monthly plan with a **recurring, monthly** price, and one for setup help with a **one-off** price. Copy each price's id (it begins `price_`).
+3. In the Dashboard's webhook settings (under **Developers**), add an endpoint at `https://your-domain.com/stripe/webhook` that sends these events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created`, `customer.subscription.updated` and `customer.subscription.deleted`. Copy its signing secret (it begins `whsec_`).
+4. In the Dashboard's customer portal settings, turn on the portal and let customers update their payment method, see invoices and cancel.
+5. Copy the secret key from the Dashboard's API keys page (it begins `sk_test_`, or `sk_live_` in live mode). In AWS CloudShell (us-east-1), copy the portal's secret into a file and add both:
+   ```
+   aws secretsmanager get-secret-value --region us-east-1 --secret-id hoa-portal/production \
+     --query SecretString --output text > ~/hoa-secret.json
+   nano ~/hoa-secret.json
+   ```
+   Add the lines `"STRIPE_SECRET_KEY": "sk_test_...",` and `"STRIPE_WEBHOOK_SECRET": "whsec_...",` after the opening `{`, with your values, then save with Ctrl+O and Enter and quit with Ctrl+X. Check it and store it:
+   ```
+   python3 -m json.tool ~/hoa-secret.json > /dev/null && echo OK
+   aws secretsmanager put-secret-value --region us-east-1 \
+     --secret-id hoa-portal/production --secret-string file://$HOME/hoa-secret.json
+   rm ~/hoa-secret.json
+   ```
+6. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, and add `STRIPE_PLAN_PRICE_ID` and `STRIPE_SETUP_PRICE_ID` with step 2's ids, and `STRIPE_PLAN_WORDS` and `STRIPE_SETUP_WORDS` with what the Billing page should say each costs, like `$10 a month` and `$250 once`. Leave out either price to offer only the other. Then run the **Deploy** workflow from the Actions tab. The Setup page then links to **Billing**.
+
+To stop taking payments, delete the price variables and run the Deploy workflow. Plans already paid keep running in Stripe until cancelled there.
+
 ## Day to day
 
 - **Deploys** happen on every merge to `main`. A failed test stops the deploy before anything changes. After the image is built, the tasks function moves to the new code and runs the migrations; only then does the web function move. So a failed migration leaves the web pages on the previous code and the workflow fails; fix it and merge again. Until then the tasks function runs the new code against the old schema, and on Lambda it does all the email and Dropbox work: if the release touches a table the migration was meant to change, password resets, invitations, notifications and syncs may fail until the fix deploys.

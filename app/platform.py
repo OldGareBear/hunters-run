@@ -339,6 +339,24 @@ def create_platform_app() -> FastAPI:
             return _page(request, "start.html", 409, form={}, errors=[str(exc)])
         return RedirectResponse(link, status_code=303)
 
+    @app.post("/stripe/webhook")
+    async def stripe_webhook(request: Request):
+        """Stripe says what an HOA paid; only a call it signed is believed."""
+        from fastapi.responses import JSONResponse
+
+        from app.services import billing
+
+        secret = base_settings().stripe_webhook_secret
+        if not secret:
+            return JSONResponse({"error": "not set up"}, status_code=404)
+        payload = await request.body()
+        try:
+            event = billing.verify(payload, request.headers.get("stripe-signature", ""), secret)
+        except billing.BillingError:
+            return JSONResponse({"error": "bad signature"}, status_code=400)
+        log.info("stripe webhook %s: %s", event.get("type"), billing.handle(event))
+        return JSONResponse({"received": True})
+
     @app.get("/dropbox/callback")
     def dropbox_back(request: Request, code: str = "", state: str = "", error: str = ""):
         """Dropbox sends every HOA's administrator here; pass them on to their HOA."""

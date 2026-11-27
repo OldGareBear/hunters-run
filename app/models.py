@@ -970,3 +970,22 @@ __all__ = [
     "User",
     "UserSession",
 ]
+
+
+class CommunityBilling(CommunityOwned, Base):
+    """What an HOA has paid, as Stripe's signed webhooks reported it (app/services/billing).
+    Card details never reach the portal: these are Stripe's ids and the plan's state."""
+
+    __tablename__ = "community_billing"
+    __table_args__ = (UniqueConstraint("community_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[str] = mapped_column(String(255), default="")
+    subscription_id: Mapped[str] = mapped_column(String(255), default="")
+    status: Mapped[str] = mapped_column(String(40), default="")
+    current_period_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    setup_paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    setup_paid_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = _ts(default=utcnow)

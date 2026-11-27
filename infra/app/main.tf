@@ -68,6 +68,11 @@ locals {
     SIGNUP_NOTIFY_EMAILS       = var.signup_notify_emails
     SIGNUPS_PER_DAY            = var.signups_per_day
     DROPBOX_CONNECT            = var.dropbox_connect
+    # Payments on Stripe's page (DEPLOY.md, step 17); its keys are in the secret.
+    STRIPE_PLAN_PRICE_ID  = var.stripe_plan_price_id
+    STRIPE_SETUP_PRICE_ID = var.stripe_setup_price_id
+    STRIPE_PLAN_WORDS     = var.stripe_plan_words
+    STRIPE_SETUP_WORDS    = var.stripe_setup_words
     # Documents HOAs keep with the portal (DEPLOY.md, step 15).
     STORAGE_BACKEND         = local.documents ? "s3" : ""
     S3_BUCKET               = local.documents ? var.document_bucket : ""

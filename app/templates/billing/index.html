@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Billing{% endblock %}
+{% block content %}
+<h1>Billing</h1>
+{% if test_mode %}<p class="notice">Test mode: no real money moves. Stripe's test card is 4242 4242 4242 4242.</p>{% endif %}
+{% if back_from and not (back_from == "plan" and is_paid) and not (back_from == "setup" and row and row.setup_paid_at) %}
+<p class="notice">Thanks. Stripe is confirming the payment; this page shows it once it has. Reload in a minute.</p>
+{% endif %}
+<p class="muted">You pay on Stripe's own page. We never see your card.</p>
+{% if plan %}
+<section class="card">
+  <h2>Monthly plan{% if plan_words %}: {{ plan_words }}{% endif %}</h2>
+  <p>{{ status }}{% if row and row.current_period_end and row.status != "canceled" %}. {% if is_paid %}Renews{% else %}Ends{% endif %} on {{ row.current_period_end.strftime("%b") }} {{ row.current_period_end.day }}, {{ row.current_period_end.year }}{% endif %}.</p>
+  {% if not is_paid %}
+  <form method="post" action="/billing/plan" class="inline">{{ csrf_input(request) }}<button class="primary">Start the monthly plan</button></form>
+  {% endif %}
+</section>
+{% endif %}
+{% if setup %}
+<section class="card">
+  <h2>Setup help{% if setup_words %}: {{ setup_words }}{% endif %}</h2>
+  {% if row and row.setup_paid_at %}
+  <p>Paid on {{ row.setup_paid_at.strftime("%b") }} {{ row.setup_paid_at.day }}. We'll be in touch by email; you can tell us what you need on the <a href="/setup">Setup page</a>.</p>
+  {% else %}
+  <p class="muted">We gather your documents, scan paper records, sort everything into folders and invite your board and homeowners.</p>
+  <form method="post" action="/billing/setup" class="inline">{{ csrf_input(request) }}<button>Pay for setup help</button></form>
+  {% endif %}
+</section>
+{% endif %}
+{% if row and row.customer_id %}
+<form method="post" action="/billing/manage/open" class="inline">{{ csrf_input(request) }}<button class="link">Manage billing: card, invoices, cancelling</button></form>
+{% endif %}
+{% endblock %}

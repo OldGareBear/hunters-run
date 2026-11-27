@@ -210,6 +210,7 @@ SECURED_BY = (
     "0027_duty_instances",
     "0029_setup_answers",
     "0030_stored_files",
+    "0031_community_billing",
 )
 
 
