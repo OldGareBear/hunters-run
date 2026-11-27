@@ -629,3 +629,41 @@ def test_a_web_address_on_route53_needs_no_certificate_arn():
     assert "TF_VAR_web_certificate_arn=" in wf
     # The deploy role may list certificates, which is all the lookup needs.
     assert '"acm:ListCertificates"' in boot
+
+
+def test_email_from_the_web_domain_puts_its_records_in_the_zone():
+    """DEPLOY.md, step 6: with email_domain in web_domain's zone, bootstrap adds SES's DKIM
+    records, a mail. sender with its MX and SPF records, and a DMARC record that rejects
+    nothing; with DNS elsewhere it adds the SES identity only."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    boot = (root / "infra/bootstrap/main.tf").read_text()
+    section = boot.split("# --- Optional: email from the portal's own domain", 1)[1].split(
+        "# --- Optional:", 1
+    )[0]
+    records = re.findall(
+        r'resource "aws_route53_record" "(\w+)" \{\n  count   = local\.email_in_zone \? (\d)',
+        section,
+    )
+    assert dict(records) == {
+        "ses_dkim": "3",
+        "ses_mail_from_mx": "1",
+        "ses_mail_from_spf": "1",
+        "dmarc": "1",
+    }
+    assert 'endswith(var.email_domain, ".${var.web_domain}")' in section
+    assert section.count("zone_id = aws_route53_zone.web[0].zone_id") == 4
+    assert (
+        '"${aws_sesv2_email_identity.domain[0].dkim_signing_attributes[0].tokens[count.index]}.dkim.amazonses.com"'
+        in section
+    )
+    assert 'records = ["10 feedback-smtp.${var.region}.amazonses.com"]' in section
+    assert 'records = ["v=spf1 include:amazonses.com ~all"]' in section
+    assert 'records = ["v=DMARC1; p=none;"]' in section
+    assert 'behavior_on_mx_failure = "USE_DEFAULT_VALUE"' in section
+    guide = (root / "DEPLOY.md").read_text().split("### 6.", 1)[1].split("### 7.", 1)[0]
+    assert "./scripts/bootstrap.sh apply email_domain=your-domain.com" in guide
+    assert "**8 to add, 0 to change, 0 to destroy**" in guide
+    assert "Request production access" in guide
