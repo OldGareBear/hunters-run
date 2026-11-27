@@ -667,7 +667,7 @@ def test_the_platform_alone_can_send_through_ses():
 
     root = Path(__file__).resolve().parent.parent
     app = (root / "infra/app/main.tf").read_text()
-    assert 'ses            = !local.smtp || var.platform_email_provider == "ses"' in app
+    assert 'ses       = !local.smtp || var.platform_email_provider == "ses"' in app
     assert 'SES_REGION                 = local.ses ? local.region : ""' in app
     assert "local.ses ? [" in app and '"ses:SendRawEmail"' in app
     guide = (root / "DEPLOY.md").read_text()

@@ -29,8 +29,8 @@ locals {
   email_provider = var.email_provider != "" ? var.email_provider : "smtp"
   smtp           = local.email_provider == "smtp"
   # SES is needed when either the HOAs' mail or the platform's own address uses it.
-  ses            = !local.smtp || var.platform_email_provider == "ses"
-  documents      = var.document_bucket != "" && var.document_kms_key_arn != ""
+  ses       = !local.smtp || var.platform_email_provider == "ses"
+  documents = var.document_bucket != "" && var.document_kms_key_arn != ""
 
   # Non-secret settings. The secrets (database URL, API keys, Dropbox) come from the
   # Secrets Manager secret at start-up; see DEPLOY.md for its contents.
