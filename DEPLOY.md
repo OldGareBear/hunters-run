@@ -399,6 +399,16 @@ cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/portal.sh -
 
 To stop offering it, delete the two variables and run the Deploy workflow. Files already kept stay in the bucket.
 
+### 16. Optional: let HOAs connect their own Dropbox
+
+For an HOA that already keeps its documents in Dropbox. Its administrator presses **Connect Dropbox** on the Setup page, approves the portal in Dropbox, picks the folder that holds the HOA's documents, and says who sees each folder inside it: **the board and management**, **everyone**, or **not shared** (not read at all). The portal reads those folders as it reads yours, and can add files to them from the Documents page if they tick that box. It never moves, replaces or deletes their files. Each HOA uses your Dropbox app (the one in the secret, step 4) with its own account, so this costs nothing. Dropbox lets an app in development connect up to 500 accounts; once 50 have connected, you have two weeks to apply for production in the App Console. This needs step 9's `WEB_DOMAIN` first. Each step below works on its own.
+
+1. Open the [Dropbox App Console](https://www.dropbox.com/developers/apps), pick the portal's app, and on the **Settings** tab, under **OAuth 2** → **Redirect URIs**, add `https://your-domain.com/dropbox/callback` (your domain itself, no HOA name in front) and press **Add**.
+2. On the same app's **Permissions** tab, make sure **account_info.read**, **files.metadata.read**, **files.content.read** and **files.content.write** are ticked, and press **Submit** if you ticked any. This doesn't change your own HOA's connection.
+3. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, add `DROPBOX_CONNECT` with the value `true`, and run the **Deploy** workflow from the Actions tab. The Setup page then offers **Connect Dropbox**.
+
+To stop offering it, delete the variable and run the Deploy workflow. HOAs that already connected keep their connection; an HOA's administrator can press **Disconnect Dropbox** on its folder page.
+
 ## Day to day
 
 - **Deploys** happen on every merge to `main`. A failed test stops the deploy before anything changes. After the image is built, the tasks function moves to the new code and runs the migrations; only then does the web function move. So a failed migration leaves the web pages on the previous code and the workflow fails; fix it and merge again. Until then the tasks function runs the new code against the old schema, and on Lambda it does all the email and Dropbox work: if the release touches a table the migration was meant to change, password resets, invitations, notifications and syncs may fail until the fix deploys.

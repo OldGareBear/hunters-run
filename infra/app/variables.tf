@@ -77,6 +77,12 @@ variable "signup_notify_emails" {
   default     = ""
 }
 
+variable "dropbox_connect" {
+  description = "Optional: true lets each HOA connect its own Dropbox from the Setup page (DEPLOY.md, step 16)."
+  type        = string
+  default     = ""
+}
+
 variable "signups_per_day" {
   description = "Optional: how many new HOAs may start signing up in any 24 hours; 0 closes sign-up. Empty means 10."
   type        = string

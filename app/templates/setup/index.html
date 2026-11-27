@@ -42,6 +42,20 @@
     {% endif %}
   </div>
   {% endif %}
+  {% if s.key == "documents" and (can_connect or dropbox) %}
+  <div class="keep-here">
+    {% if dropbox and dropbox.enabled %}
+    <p>We read your Dropbox, {{ dropbox.name }}, in {{ dropbox.config.get("root", "/") }}. <a href="/setup/dropbox?path={{ dropbox.config.get("root", "/")|urlencode }}">Change folders</a>.</p>
+    {% elif dropbox %}
+    <p>Dropbox is connected. <a href="/setup/dropbox">Pick the folder we read</a>.</p>
+    {% else %}
+    <p class="muted small">Already in Dropbox? Connect it, pick the folder that holds your documents, and say who sees each folder inside it. We only read; we never move or delete your files.</p>
+    {% endif %}
+    {% if can_connect and not (dropbox and dropbox.enabled) %}
+    <form method="post" action="/setup/dropbox/connect" class="inline">{{ csrf_input(request) }}<button>Connect Dropbox</button></form>
+    {% endif %}
+  </div>
+  {% endif %}
   {% if help_offered %}
   {% if a and a.help_requested_at %}
   <p class="muted small">You asked us for help with this on {{ a.help_requested_at.strftime("%b") }} {{ a.help_requested_at.day }}.</p>
