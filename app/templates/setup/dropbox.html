@@ -9,6 +9,7 @@
 <form method="post" action="/setup/dropbox" class="stack">
   {{ csrf_input(request) }}
   <input type="hidden" name="root" value="{{ path }}">
+  <div class="table-scroll">
   <table class="list">
     <thead><tr><th>Folder</th><th>Who sees its files</th></tr></thead>
     <tbody>
@@ -17,7 +18,7 @@
     <tr>
       <td><a href="/setup/dropbox?path={{ full|urlencode }}">{{ name }}</a>
         <input type="hidden" name="folder" value="{{ name }}"></td>
-      <td><select name="audience-{{ loop.index0 }}">
+      <td><select name="audience-{{ loop.index0 }}" aria-label="Who sees the files in {{ name }}">
         {% set picked = audiences.get(name, "") %}
         <option value="" {% if not picked %}selected{% endif %}>Not shared</option>
         <option value="board" {% if picked == "board" %}selected{% endif %}>The board and management</option>
@@ -27,6 +28,7 @@
     {% endfor %}
     </tbody>
   </table>
+  </div>
   <label class="check"><input type="checkbox" name="can_add" value="1" {% if record.config.get("can_add") == "true" %}checked{% endif %}>
     Let the board add files to these folders from the Documents page</label>
   <button class="primary">Read these folders</button>
