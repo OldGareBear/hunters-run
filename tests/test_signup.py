@@ -68,6 +68,22 @@ def test_the_platform_address_offers_sign_up(platform):
     assert _at("https://typo.example.org").get("/").status_code == 404
 
 
+def test_the_landing_page_wakes_the_database_from_its_script(platform, monkeypatch):
+    from app import main as app_main
+    from app import wake
+
+    c = _at("https://example.org")
+    monkeypatch.setattr(app_main, "community_for", lambda scope: pytest.fail("looked up"))
+    page = c.get("/").text
+    assert '<script src="/static/wake.js?v=' in page and "data:image/png;base64," in page
+    assert "/wake" in c.get("/static/wake.js").text
+    wake.reset()
+    assert c.post("/wake").status_code == 204
+    assert c.get("/favicon.ico").headers["content-type"] == "image/png"
+    wake.reset()
+    assert "wake.js" not in c.get("/start").text  # sign-up's own pages read the database
+
+
 def test_sign_up_is_closed_without_the_platforms_address(monkeypatch):
     monkeypatch.setenv("WEB_DOMAIN", "example.org")
     base_settings.cache_clear()

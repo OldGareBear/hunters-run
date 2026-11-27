@@ -8,6 +8,12 @@ A duty has a first due date and a repeat rule (none, weekly, monthly, quarterly,
 a year or yearly), and may be a hard deadline. Owners are optional: a hint (email
 addresses and/or roles) for the weekly review in app/services/weekly_review.py, which
 decides who needs to act and emails them.
+
+A duty is a schedule, and each due date it produces is an instance. Someone can mark an
+instance done, early or late (a DutyInstance row records who and when). An instance that
+comes due and isn't marked stays overdue: later instances come up as usual, but that one
+doesn't drop away until someone marks it. This counts only from `tracked_from`, so adding
+a duty or changing its schedule never makes earlier dates overdue.
 """
 
 from __future__ import annotations
@@ -25,7 +31,8 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Duty, User
+from app.db import utcnow
+from app.models import Duty, DutyInstance, User
 from app.permissions import Role
 from app.services import offices as office_service
 from app.services.reservations import tz
@@ -505,9 +512,12 @@ def _apply(duty: Duty, f: DutyFields, *, keep_owners: bool = False) -> None:
     if not keep_owners:
         duty.details = f.details
         duty.owners = list(f.owners)
+    new_schedule = (duty.first_due, duty.repeat) != (f.first_due, f.repeat)
     duty.first_due = f.first_due
     duty.repeat = f.repeat
     duty.hard_deadline = f.hard_deadline
+    if new_schedule or duty.tracked_from is None:
+        start_tracking(duty, local_today())
 
 
 def import_rows(db: Session, rows: list[DutyFields], *, by: User) -> tuple[int, int]:
@@ -625,23 +635,113 @@ def occurrences(duty: Duty, start: date, end: date) -> Iterator[date]:
         n += 1
 
 
-def next_due(duty: Duty, today: date) -> date | None:
-    return next(occurrences(duty, today, today + timedelta(days=366 * 2)), None)
-
-
 def local_today() -> date:
     return datetime.now(tz()).date()
+
+
+# --- Instances ----------------------------------------------------------------------
+
+
+def start_tracking(duty: Duty, today: date) -> None:
+    """Count this duty's instances from today: earlier ones are never overdue. A one-time
+    duty dated in the past counts from its date, since that's the one instance it has."""
+    duty.tracked_from = min(duty.first_due, today) if duty.repeat == "none" else today
+
+
+def tracking_start(duty: Duty, today: date) -> date:
+    # A duty the previous release added has none: nothing of it is overdue until it's saved.
+    return duty.tracked_from or today
+
+
+Marked = dict[date, DutyInstance]
+
+
+def marked(db: Session) -> dict[int, Marked]:
+    """Every instance someone marked done, by duty and due date."""
+    out: dict[int, Marked] = {}
+    for row in db.scalars(select(DutyInstance)):
+        out.setdefault(row.duty_id, {})[row.due] = row
+    return out
+
+
+def open_dates(duty: Duty, done: Marked, start: date, end: date, today: date) -> Iterator[date]:
+    """Due dates from `start` to `end` that count and nobody has marked done."""
+    for due in occurrences(duty, max(start, tracking_start(duty, today)), end):
+        if due not in done:
+            yield due
+
+
+def overdue_dates(duty: Duty, done: Marked, today: date) -> list[date]:
+    start = tracking_start(duty, today)
+    if start >= today:
+        return []
+    return list(open_dates(duty, done, start, today - timedelta(days=1), today))
+
+
+def next_due(duty: Duty, today: date, done: Marked | None = None) -> date | None:
+    """The earliest instance not marked done: an overdue one, or else the next one due."""
+    start = tracking_start(duty, today)
+    return next(open_dates(duty, done or {}, start, today + timedelta(days=366 * 2), today), None)
+
+
+MARK_AHEAD_DAYS = 366 * 2
+
+
+def can_mark(duty: Duty, due: date, today: date) -> bool:
+    """A due date of this duty that counts: on its schedule, not before tracking started,
+    and not more than two years out."""
+    if not tracking_start(duty, today) <= due <= today + timedelta(days=MARK_AHEAD_DAYS):
+        return False
+    return next(occurrences(duty, due, due), None) == due
+
+
+def mark_done(db: Session, duty: Duty, due: date, *, by: User, today: date) -> DutyInstance:
+    if not can_mark(duty, due, today):
+        raise DutyError("That isn't one of this duty's due dates.")
+    row = db.scalar(select(DutyInstance).where(DutyInstance.duty_id == duty.id,
+                                               DutyInstance.due == due))  # fmt: skip
+    if row is None:
+        row = DutyInstance(duty_id=duty.id, due=due, completed_by_id=by.id)
+        db.add(row)
+    return row
+
+
+def mark_not_done(db: Session, duty: Duty, due: date) -> bool:
+    """Undo: the instance is open again (and overdue, if its date has passed)."""
+    row = db.scalar(select(DutyInstance).where(DutyInstance.duty_id == duty.id,
+                                               DutyInstance.due == due))  # fmt: skip
+    if row is None:
+        return False
+    db.delete(row)
+    return True
+
+
+def recently_done(db: Session, days: int = 60) -> list[DutyInstance]:
+    """Instances marked done in the last `days` days, newest first, for the Undo list."""
+    since = utcnow() - timedelta(days=days)
+    rows = db.scalars(
+        select(DutyInstance)
+        .where(DutyInstance.completed_at >= since)
+        .order_by(DutyInstance.completed_at.desc(), DutyInstance.id.desc())
+        .limit(50)
+    )
+    return list(rows)
 
 
 @dataclass
 class Upcoming:
     duty: Duty
     due: date
+    overdue: bool = False
 
 
 def upcoming(db: Session, today: date, days: int = 90) -> list[Upcoming]:
+    """Overdue instances, then the ones due in the next `days` days, none marked done."""
     end = today + timedelta(days=days)
-    items = [
-        Upcoming(d, due) for d in db.scalars(select(Duty)) for due in occurrences(d, today, end)
-    ]
+    done = marked(db)
+    items: list[Upcoming] = []
+    for d in db.scalars(select(Duty)):
+        mine = done.get(d.id, {})
+        items += [Upcoming(d, due, overdue=True) for due in overdue_dates(d, mine, today)]
+        items += [Upcoming(d, due) for due in open_dates(d, mine, today, end, today)]
     return sorted(items, key=lambda u: (u.due, u.duty.title.lower()))

@@ -1,38 +1,48 @@
+{%- macro navlink(href, label) -%}
+<a href="{{ href }}"{% if request.url.path == href or request.url.path.startswith(href ~ "/") %} aria-current="page"{% endif %}>{{ label }}</a>
+{%- endmacro -%}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ settings().hoa_name }}{% endblock %} · {{ settings().hoa_name }}</title>
+  <link rel="icon" type="image/png" href="{{ icon_data() }}">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="{{ asset('app.css') }}">
+  <noscript><link rel="stylesheet" href="{{ asset('nojs.css') }}"></noscript>
   <script src="{{ asset('app.js') }}" defer></script>
 </head>
 <body>
+<a class="skip" href="#main">Skip to main content</a>
 <header class="topbar">
   <a class="brand" href="/">{{ settings().hoa_name }}</a>
   {% if user %}
-  <nav>
-    {% if has_perm(user, Perm.CHAT) %}<a href="/chat">Ask Hunter</a>{% endif %}
-    <a href="/documents">Documents</a>
-    <a href="/calendar">Calendar</a>
-    {% if has_perm(user, Perm.RESERVATIONS_BOOK) or has_perm(user, Perm.RESERVATIONS_MANAGE) %}<a href="/reservations">Book</a>{% endif %}
-    {% if has_perm(user, Perm.FORMS_FILL) or has_perm(user, Perm.FORMS_MANAGE) %}<a href="/forms">Forms</a>{% endif %}
-    {% if has_perm(user, Perm.ASK_MANAGEMENT) %}<a href="/ask-management">Ask management</a>{% endif %}
-    {% if has_perm(user, Perm.DUTIES_MANAGE) %}<a href="/duties">Duties</a>{% endif %}
-    {% if has_perm(user, Perm.HUNTER_NOTES_MANAGE) %}<a href="/hunter-notes">Notes for Hunter</a>{% endif %}
-    {% if has_perm(user, Perm.INBOX_VIEW) %}<a href="/inbox">Inbox</a>{% endif %}
-    {% if has_perm(user, Perm.BLASTS_SEND) %}<a href="/blasts">Announcements</a>{% endif %}
-    {% if has_perm(user, Perm.USERS_VIEW) %}<a href="/admin/users">People</a>{% endif %}
-    {% if has_perm(user, Perm.AUDIT_VIEW) %}<a href="/admin/audit">Audit log</a>{% endif %}
+  <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="site-menu"><span class="bars" aria-hidden="true"></span>Menu</button>
+  <div class="site-menu" id="site-menu">
+  <nav aria-label="Main">
+    {% if has_perm(user, Perm.CHAT) %}{{ navlink("/chat", "Ask Hunter") }}{% endif %}
+    {{ navlink("/documents", "Documents") }}
+    {{ navlink("/calendar", "Calendar") }}
+    {% if has_perm(user, Perm.RESERVATIONS_BOOK) or has_perm(user, Perm.RESERVATIONS_MANAGE) %}{{ navlink("/reservations", "Book") }}{% endif %}
+    {% if has_perm(user, Perm.FORMS_FILL) or has_perm(user, Perm.FORMS_MANAGE) %}{{ navlink("/forms", "Forms") }}{% endif %}
+    {% if has_perm(user, Perm.ASK_MANAGEMENT) %}{{ navlink("/ask-management", "Ask management") }}{% endif %}
+    {% if has_perm(user, Perm.DUTIES_MANAGE) %}{{ navlink("/duties", "Duties") }}{% endif %}
+    {% if has_perm(user, Perm.HUNTER_NOTES_MANAGE) %}{{ navlink("/hunter-notes", "Notes for Hunter") }}{% endif %}
+    {% if has_perm(user, Perm.INBOX_VIEW) %}{{ navlink("/inbox", "Inbox") }}{% endif %}
+    {% if has_perm(user, Perm.BLASTS_SEND) %}{{ navlink("/blasts", "Announcements") }}{% endif %}
+    {% if has_perm(user, Perm.USERS_VIEW) %}{{ navlink("/admin/users", "People") }}{% endif %}
+    {% if has_perm(user, Perm.AUDIT_VIEW) %}{{ navlink("/admin/audit", "Audit log") }}{% endif %}
   </nav>
   <div class="who">
     <a href="/account">{{ user.display_name }}</a>
     <span class="pill">{{ role_label(user.role) }}</span>
     <form method="post" action="/logout" class="inline">{{ csrf_input(request) }}<button class="link">Sign out</button></form>
   </div>
+  </div>
   {% endif %}
 </header>
-<main class="{% block main_class %}page{% endblock %}">
+<main id="main" tabindex="-1" class="{% block main_class %}page{% endblock %}">
   {% if flash %}<div class="flash {{ flash.kind }}" role="status">{{ flash.text }}</div>{% endif %}
   {% block content %}{% endblock %}
 </main>

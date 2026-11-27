@@ -10,7 +10,8 @@
 <p class="muted">The inbox isn't set up yet. DEPLOY.md says how.</p>
 {% endif %}
 
-<table>
+<div class="table-scroll">
+<table class="table">
   <thead><tr><th>Subject</th><th>From</th><th>Sent</th><th>Seen by</th></tr></thead>
   <tbody>
   {% for e in emails %}
@@ -26,4 +27,5 @@
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% endblock %}

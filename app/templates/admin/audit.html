@@ -2,6 +2,7 @@
 {% block title %}Audit log{% endblock %}
 {% block content %}
 <h1>Audit log</h1>
+<div class="table-scroll">
 <table class="table small">
   <thead><tr><th>When (UTC)</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
   <tbody>{% for r in rows %}
@@ -10,5 +11,6 @@
     <td><code>{{ r.details | tojson }}</code></td></tr>
   {% else %}<tr><td colspan="5" class="muted">Nothing yet.</td></tr>{% endfor %}</tbody>
 </table>
+</div>
 <p class="row">{% if page > 1 %}<a href="?page={{ page - 1 }}">Newer</a>{% endif %}{% if has_more %}<a href="?page={{ page + 1 }}">Older</a>{% endif %}</p>
 {% endblock %}
