@@ -18,7 +18,6 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import forms_pdf
 from app.config import get_settings
 from app.db import utcnow
 from app.email.outbox import enqueue
@@ -287,6 +286,8 @@ def submit(db: Session, sub: FormSubmission, user: User, now: datetime | None = 
     to = recipients(db, form)
     if not to:
         raise FormsError("This form has nobody to send submissions to yet. Tell the board.")
+
+    from app import forms_pdf  # PDF libraries load only when a PDF is made
 
     s = get_settings()
     now = now or utcnow()

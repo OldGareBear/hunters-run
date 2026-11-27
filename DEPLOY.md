@@ -174,21 +174,35 @@ gh variable set MANAGEMENT_NOTIFY_EMAILS --body "office@yourmanagementcompany.co
 
 ### 6. Optional: send through Amazon SES with your own domain
 
-Skip this unless the HOA has a domain and outgrows Gmail's daily limit. SES costs $0.10 per 1,000 emails.
+Skip this unless you have a domain and want email to come from it (say `no-reply@your-domain.com`) instead of Gmail. SES has no monthly fee: it costs $0.10 per 1,000 emails, and the DNS records cost nothing. Each step below works in a fresh CloudShell session (us-east-1). It sets the domain up for sending only; mail sent to the address isn't received anywhere.
 
-1. In CloudShell, add the domain (type **yes** when asked), then print the three CNAME records SES needs:
+1. Add the domain to SES, with yours in place of `your-domain.com`:
    ```
-   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply email_domain=yourhoa.org
-   ./scripts/bootstrap.sh output ses_dkim_records
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply email_domain=your-domain.com
    ```
-   Add them at your DNS host. SES shows the domain as verified within a few hours.
-2. Add an SPF record if you don't have one (`v=spf1 include:amazonses.com ~all` on the domain) and a DMARC record (`_dmarc.yourhoa.org`, `v=DMARC1; p=none;`).
-3. New SES accounts are in a **sandbox** that only sends to addresses you've verified. In the SES console, choose **Request production access**, and describe it as transactional email for an HOA portal (invitations, password resets, homeowners' questions to management and board announcements to members who signed up). Approval usually takes a day. Until then, you can verify your own address in SES to test.
-4. Switch the portal over and redeploy:
+   - **If it's the domain from step 9** (or a name under it), the plan should say **8 to add, 0 to change, 0 to destroy**: the SES identity, its `mail.` sender setting, and six records in the domain's Route 53 zone (three DKIM records, the `mail.` subdomain's MX and SPF records, and a DMARC record that asks for nothing to be rejected). Type **yes**. Nothing to copy by hand.
+   - **If its DNS is somewhere else**, the plan says **1 to add**. Type **yes**, then print the three DKIM records and add them at your DNS host, with an SPF record on the domain (`v=spf1 include:amazonses.com ~all`) and a DMARC record (`_dmarc.your-domain.com`, `v=DMARC1; p=none;`):
+     ```
+     cd ~/hunters-run && ./scripts/bootstrap.sh output ses_dkim_records
+     ```
+   - If the plan would change or remove anything that already exists, type **no**: a setting from an earlier step is missing (step 1 says how to add it back).
+2. Check that SES sees the records. Usually within an hour, this says `SUCCESS` and `true` (and, for the step 9 case, `SUCCESS` for the `mail.` sender):
+   ```
+   aws sesv2 get-email-identity --region us-east-1 --email-identity your-domain.com --output text --query "[DkimAttributes.Status, VerifiedForSendingStatus, MailFromAttributes.MailFromDomainStatus]"
+   ```
+3. New SES accounts are in a **sandbox** that only sends to addresses verified in SES, at most 200 a day. Check whether yours still is (`false` means sandbox):
+   ```
+   aws sesv2 get-account --region us-east-1 --query ProductionAccessEnabled
+   ```
+   To leave it, open the SES console in us-east-1, choose **Get set up** → **Request production access**, pick **Transactional**, give the portal's address as the website, and describe it as email for an HOA portal: invitations, password resets, homeowners' questions to management and board announcements, only to people who signed up, with bounces and complaints handled by SES. AWS replies by email, usually within a day; sometimes it asks a follow-up question first. Until then, verify your own address to test with (SES emails it a link to click):
+   ```
+   aws sesv2 create-email-identity --region us-east-1 --email-identity you@example.com
+   ```
+4. Switch the portal over: in GitHub, under the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, set these three, then run the **Deploy** workflow from the Actions tab. Pick the sender's name and address; any address on the domain works, nothing has to be created for it. With the GitHub CLI:
    ```
    gh variable set EMAIL_PROVIDER --body ses
-   gh variable set EMAIL_DOMAIN --body yourhoa.org
-   gh variable set EMAIL_FROM --body "Your HOA <no-reply@yourhoa.org>"
+   gh variable set EMAIL_DOMAIN --body your-domain.com
+   gh variable set EMAIL_FROM --body "Your HOA <no-reply@your-domain.com>"
    ```
    The Gmail login can stay in the secret; it's not used for sending with SES.
 
@@ -255,7 +269,7 @@ To serve each HOA at its own name under a domain you own, say `oakhill.your-doma
 
 If you set `CUSTOM_DOMAIN` before `WEB_DOMAIN` existed, move over in this order so the address never stops answering: run step 5 for `default` with the same address, add `WEB_DOMAIN`, delete the `CUSTOM_DOMAIN` variable, then run the **Deploy** workflow once.
 
-Email still goes out from Gmail, so nothing about email changes. To send from the domain itself later (step 6), its DKIM, SPF and DMARC records go in the Route 53 zone instead of at the registrar.
+Email still goes out from Gmail, so nothing about email changes. To send from the domain itself later, step 6 puts its DKIM, SPF and DMARC records in this zone by itself.
 
 If the domain's DNS has to stay at another host, skip the steps above; this serves one address only. Request a certificate for the name in AWS Certificate Manager (us-east-1) and add the CNAME it shows at that host; once it's issued, set `CUSTOM_DOMAIN` and `CUSTOM_DOMAIN_CERTIFICATE_ARN` (the certificate's ARN), run the Deploy workflow, then add a CNAME from the name to the `custom_domain_target` output.
 

@@ -32,6 +32,7 @@
      <a class="button" href="/calendar/new?preset=annual_meeting">Add the annual meeting</a>
      <a class="button" href="/calendar/new?preset=special_event">Add a special event</a></p>
   {% if events %}
+  <div class="table-scroll">
   <table class="table">
     <thead><tr><th>Event</th><th>When</th><th></th></tr></thead>
     <tbody>{% for e in events %}
@@ -40,6 +41,7 @@
       <td><a href="/calendar/{{ e.id }}">Edit</a></td></tr>
     {% endfor %}</tbody>
   </table>
+  </div>
   {% endif %}
 </section>
 {% endif %}

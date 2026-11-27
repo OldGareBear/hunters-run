@@ -363,3 +363,27 @@ resource "aws_lambda_permission" "schedule" {
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.worker.arn
 }
+
+# --- Keep one copy of the web function loaded ------------------------------------------
+# Without traffic Lambda unloads the web function, and the next visitor waits seconds for
+# a copy to start. Every 5 minutes this sends it {"task": "ping"}, which loads nothing
+# new and never touches the database, so the database can still sleep. About 9,000 calls
+# a month: inside Lambda's free tier.
+resource "aws_cloudwatch_event_rule" "keep_warm" {
+  name                = "${var.name}-keep-warm"
+  schedule_expression = "rate(5 minutes)"
+}
+
+resource "aws_cloudwatch_event_target" "keep_warm" {
+  rule  = aws_cloudwatch_event_rule.keep_warm.name
+  arn   = aws_lambda_function.web.arn
+  input = jsonencode({ task = "ping" })
+}
+
+resource "aws_lambda_permission" "keep_warm" {
+  statement_id  = "AllowKeepWarm"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.web.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.keep_warm.arn
+}

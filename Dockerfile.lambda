@@ -10,4 +10,7 @@ RUN pip install --target . ".[lambda]" && rm -rf build *.egg-info
 COPY app ./app
 COPY migrations ./migrations
 COPY alembic.ini ./
+# Compile the app's Python now. Lambda's disk is read-only, so otherwise every new copy
+# of the function compiles the app again before it can answer its first request.
+RUN python -m compileall -q -f -j 0 --invalidation-mode unchecked-hash app migrations
 CMD ["app.lambda_handler.handler"]
