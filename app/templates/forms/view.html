@@ -17,7 +17,7 @@
     {% if f.type == "file" %}
       {% for x in files.get(f.key, []) %}{% if x.size <= max_download %}<a href="/forms/s/{{ sub.id }}/files/{{ x.id }}">{{ x.filename }}</a>{% else %}{{ x.filename }} <span class="muted small">(in the email)</span>{% endif %}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">None</span>{% endfor %}
     {% elif f.type == "signature" and answers.get(f.key) %}{{ answers[f.key] }} <span class="muted small">(typed as a signature)</span>
-    {% else %}<span style="white-space:pre-wrap">{{ display(f, answers.get(f.key)) or "-" }}</span>{% endif %}
+    {% else %}<span class="pre-wrap">{{ display(f, answers.get(f.key)) or "-" }}</span>{% endif %}
     </p>
     {% endif %}
   {% endfor %}

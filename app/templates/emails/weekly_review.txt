@@ -3,7 +3,7 @@
 {% endif %}Here's what needs you over the next few weeks.
 {% for i in items %}
 
-{{ loop.index }}. {{ i.title }}{% if i.due %} (due {{ i.due }}{% if i.hard %}, hard deadline{% endif %}){% endif %}
+{{ loop.index }}. {{ i.title }}{% if i.due %} ({% if i.overdue %}overdue, was due{% else %}due{% endif %} {{ i.due }}{% if i.hard %}, hard deadline{% endif %}){% endif %}
    {{ i.action }}
 {% if i.why %}   Why you: {{ i.why }}
 {% endif %}{% for d in i.documents %}   From: {{ d.title }} {{ d.link }}
@@ -17,4 +17,5 @@ Possibly missing from the duty calendar
 Add or dismiss them on the Duties page: {{ suggestions_link }}
 {% endif %}
 
+Done one already, early or late? Mark it done on the duty calendar and it won't come up again.
 This review goes out on {{ weekday }}s, and only when something needs you. See the duty calendar: {{ link }}

@@ -1,0 +1,5 @@
+/* Loaded only when scripts are off: the phone menu has no button to open it, so it stays open. */
+@media (max-width: 760px) {
+  .site-menu { display: flex; }
+  .menu-toggle { display: none; }
+}

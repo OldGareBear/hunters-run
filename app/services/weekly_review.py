@@ -9,9 +9,12 @@ week with nothing worth acting on.
 What is decided by code, and what by the assistant:
 
 - Dates come from code. Calendar duties due in the next WEEKLY_REVIEW_LOOKAHEAD_DAYS are
-  the candidates. Two kinds are required: hard deadlines in that window, and anything
-  due within a week. The assistant can't drop a required one; if it leaves one out,
-  the plain version below is added for the duty's usual owners.
+  the candidates, with any overdue ones (due before today and not marked done). Three
+  kinds are required: overdue duties, hard deadlines in that window, and anything due
+  within a week. A due date someone marked done is left out, and the assistant is told
+  so, so it doesn't raise it again from the minutes. The assistant can't drop a
+  required one; if it leaves one out, the plain version below is added for the duty's
+  usual owners.
 - The assistant ranks, writes each action, says why each person got it, picks who
   should act from the people it's given, and may add actions from the documents
   (open action items in minutes, deadlines in letters and contracts). It only emails
@@ -65,7 +68,7 @@ from app.models import (
 from app.permissions import Perm, Role, can_view_document, has_perm
 from app.services import chat_limits, inbound_email
 from app.services import offices as office_service
-from app.services.duties import OUTSIDE_ROLES, occurrences, owner_label
+from app.services.duties import OUTSIDE_ROLES, marked, open_dates, overdue_dates, owner_label
 from app.services.reservations import tz
 
 log = logging.getLogger(__name__)
@@ -109,6 +112,7 @@ class CalendarItem:
     duty: Duty
     due: date
     required: bool
+    overdue: bool = False
 
 
 @dataclass
@@ -146,6 +150,7 @@ class Action:
     due: date | None = None
     hard: bool = False
     calendar_key: str = ""
+    overdue: bool = False
     doc_ids: list[int] = field(default_factory=list)
     email_ids: list[int] = field(default_factory=list)
     audience: str = ""
@@ -171,24 +176,41 @@ def is_minutes(doc: Document) -> bool:
 
 
 def calendar_items(db: Session, today: date) -> list[CalendarItem]:
-    """Duties due from tomorrow to the look-ahead, soonest first, keyed c1, c2, ..."""
+    """Overdue duties, then those due from tomorrow to the look-ahead (last week's review
+    covered today), soonest first, keyed c1, c2, ... Due dates marked done are left out."""
     s = get_settings()
     start, end = today + timedelta(days=1), today + timedelta(days=s.weekly_review_lookahead_days)
-    found = [
-        (due, duty)
-        for duty in db.scalars(select(Duty).order_by(Duty.id))
-        for due in occurrences(duty, start, end)
-    ]
+    done = marked(db)
+    found = []
+    for duty in db.scalars(select(Duty).order_by(Duty.id)):
+        mine = done.get(duty.id, {})
+        found += [(due, duty, True) for due in overdue_dates(duty, mine, today)]
+        found += [(due, duty, False) for due in open_dates(duty, mine, start, end, today)]
     found.sort(key=lambda x: (x[0], x[1].title.lower()))
     return [
         CalendarItem(
             f"c{i}",
             duty,
             due,
-            required=duty.hard_deadline or (due - today).days <= REQUIRED_WITHIN_DAYS,
+            required=late or duty.hard_deadline or (due - today).days <= REQUIRED_WITHIN_DAYS,
+            overdue=late,
         )
-        for i, (due, duty) in enumerate(found, start=1)
+        for i, (due, duty, late) in enumerate(found, start=1)
     ]
+
+
+def done_items(db: Session, today: date) -> list[tuple[str, date]]:
+    """Due dates marked done from a month back to the look-ahead: (title, due), for the
+    assistant to leave out even when the minutes still mention them."""
+    s = get_settings()
+    start, end = today - timedelta(days=30), today + timedelta(days=s.weekly_review_lookahead_days)
+    titles = {d.id: d.title for d in db.scalars(select(Duty))}
+    return sorted(
+        (titles[duty_id], due)
+        for duty_id, rows in marked(db).items()
+        for due in rows
+        if start <= due <= end and duty_id in titles
+    )
 
 
 def _people(db: Session) -> tuple[list[Person], list[Person]]:
@@ -369,6 +391,10 @@ management company: an email that isn't worth acting on teaches them to ignore t
 
 What to include:
 - Every calendar item marked "required": include each one exactly once.
+- A calendar item marked "overdue" was due earlier and nobody has marked it done: say it's \
+overdue and ask the owner to do it or, if it's already done, to mark it done on the Duties page.
+- Anything listed under "Marked done" is done: leave it out, even if a document still \
+mentions it as open.
 - Other calendar items only when acting this week matters, for example something that has \
 to be scheduled or booked well ahead.
 - From meeting minutes: action items that were assigned or agreed and are still open, and \
@@ -450,7 +476,12 @@ def _body(text: str) -> str:
     return _TAG.sub(lambda m: m.group(1) + "doc-ument", text)
 
 
-def build_prompt(aud: Audience, items: list[CalendarItem], today: date) -> str:
+def build_prompt(
+    aud: Audience,
+    items: list[CalendarItem],
+    today: date,
+    done: list[tuple[str, date]] | None = None,
+) -> str:
     lines = [f"Today is {today:%A, %B} {today.day}, {today.year}.", "", "People:"]
     lines += [f"- {p.key}: {p.label}" for p in aud.people]
     lines += ["", "Calendar (ids, due dates, and who usually does it):"]
@@ -463,16 +494,27 @@ def build_prompt(aud: Audience, items: list[CalendarItem], today: date) -> str:
             or "not set"
         )
         tags = [
-            t for t, on in (("required", c.required), ("hard deadline", c.duty.hard_deadline)) if on
+            t
+            for t, on in (
+                ("overdue", c.overdue),
+                ("required", c.required),
+                ("hard deadline", c.duty.hard_deadline),
+            )
+            if on
         ]
+        days = (c.due - today).days
+        when = f"{-days} days overdue" if days < 0 else f"{days} days"
         lines.append(
-            f"- {c.key}: due {c.due.isoformat()} ({(c.due - today).days} days): "
+            f"- {c.key}: due {c.due.isoformat()} ({when}): "
             f"{_attr(c.duty.title)}; usually: {_attr(hint)}"
             + (f"; {', '.join(tags)}" if tags else "")
             + (f"; details: {_attr(c.duty.details)}" if c.duty.details else "")
         )
     if not items:
         lines.append("- (nothing due)")
+    if done:
+        lines += ["", "Marked done on the calendar (leave these out):"]
+        lines += [f"- {_attr(title)}, due {due.isoformat()}" for title, due in done]
     lines += ["", "Recent documents:"]
     if not aud.docs:
         lines.append("(none)")
@@ -629,8 +671,10 @@ def validate(data: dict, aud: Audience, items: list[CalendarItem], today: date) 
         if not owners:
             continue
         due = cal.due if cal else _date(a.get("due", ""))
-        if due is not None and not (
-            today - timedelta(days=30) <= due <= today + timedelta(days=366)
+        if (
+            cal is None
+            and due is not None
+            and not (today - timedelta(days=30) <= due <= today + timedelta(days=366))
         ):
             due = None
         title = clean(a.get("title", ""), 120) or (cal.duty.title if cal else "")
@@ -648,6 +692,7 @@ def validate(data: dict, aud: Audience, items: list[CalendarItem], today: date) 
                 due=due,
                 hard=bool(cal and cal.duty.hard_deadline),
                 calendar_key=cal.key if cal else "",
+                overdue=bool(cal and cal.overdue),
                 doc_ids=list(dict.fromkeys(doc_ids)),
                 email_ids=list(dict.fromkeys(email_ids)),
                 audience=aud.name,
@@ -662,21 +707,32 @@ def plain_action(c: CalendarItem, aud: Audience) -> Action | None:
     owners = usual_owners(c.duty, aud)
     if not owners:
         return None
-    if c.duty.hard_deadline:
+    if c.overdue:
+        why = "It's overdue on the duty calendar."
+    elif c.duty.hard_deadline:
         why = "It's a hard deadline on the duty calendar."
     else:
         why = "It's on the duty calendar for this week."
     return Action(
         title=c.duty.title,
-        action=f"Due {c.due:%A, %B} {c.due.day}."
-        + (f" {c.duty.details}" if c.duty.details else ""),
+        action=_due_line(c) + (f" {c.duty.details}" if c.duty.details else ""),
         why=why,
         owners=owners,
         due=c.due,
         hard=c.duty.hard_deadline,
         calendar_key=c.key,
+        overdue=c.overdue,
         audience=aud.name,
     )
+
+
+def _due_line(c: CalendarItem) -> str:
+    if c.overdue:
+        return (
+            f"Was due {c.due:%A, %B} {c.due.day} and isn't marked done. If it's done, mark it "
+            "done on the Duties page."
+        )
+    return f"Due {c.due:%A, %B} {c.due.day}."
 
 
 def _plain_for(c: CalendarItem, auds: list[Audience]) -> list[Action]:
@@ -691,12 +747,13 @@ def _plain_for(c: CalendarItem, auds: list[Audience]) -> list[Action]:
     if a is None:
         a = Action(
             title=c.duty.title,
-            action=f"Due {c.due:%A, %B} {c.due.day}.",
+            action=_due_line(c),
             why="It's on the duty calendar and no one else is set to do it.",
             owners=[p.key for p in board.people],
             due=c.due,
             hard=c.duty.hard_deadline,
             calendar_key=c.key,
+            overdue=c.overdue,
             audience=board.name,
         )
     return [a]
@@ -720,6 +777,7 @@ def plan(db: Session, *, now: datetime | None = None, use_model: bool = True) ->
     now = (now or datetime.now(tz())).astimezone(tz())
     today = now.date()
     items = calendar_items(db, today)
+    done = done_items(db, today)
     auds = audiences(db, now)
     actions: list[Action] = []
     notes: list[str] = []
@@ -732,7 +790,7 @@ def plan(db: Session, *, now: datetime | None = None, use_model: bool = True) ->
             break
         if not items and not aud.docs:
             continue
-        prompt = build_prompt(aud, items, today)
+        prompt = build_prompt(aud, items, today, done)
         budget = s.chat_monthly_budget_usd
         if budget and chat_limits.month_spend_usd(db, today) + _estimate_usd(prompt) > budget:
             notes.append(
@@ -846,6 +904,7 @@ def summary(p: Plan) -> list[dict]:
                     "why": a.why,
                     "due": a.due.isoformat() if a.due else "",
                     "hard": a.hard,
+                    "overdue": a.overdue,
                     "documents": _sources_of(p, a),
                 }
                 for a in acts
@@ -883,6 +942,7 @@ def send(db: Session, p: Plan, review: WeeklyReview) -> int:
                 "why": a.why,
                 "due": _due_text(a.due),
                 "hard": a.hard,
+                "overdue": a.overdue,
                 "documents": _sources_of(p, a, base),
             }
             for a in acts
