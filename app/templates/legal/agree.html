@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Please read and agree{% endblock %}
+{% block content %}
+<section class="card narrow legal">
+  <h1>Please read and agree</h1>
+  <p>{% if updated %}Our terms have changed since you last agreed.{% else %}Before you go on, please read the terms for using this portal.{% endif %} The full <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a> are on their own pages.</p>
+  {% include "legal/_user_terms.html" %}
+  {% include "_errors.html" %}
+  <form method="post" action="/agree">
+    {{ csrf_input(request) }}
+    <input type="hidden" name="next" value="{{ next or '/' }}">
+    <label class="check"><input type="checkbox" name="agree" value="1" required> I agree to the Terms of Service and Privacy Policy</label>
+    <button class="primary">Continue</button>
+  </form>
+  <form method="post" action="/logout" class="inline">{{ csrf_input(request) }}<button class="link">Sign out instead</button></form>
+</section>
+{% endblock %}

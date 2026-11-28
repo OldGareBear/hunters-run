@@ -230,3 +230,12 @@ img, video { max-width: 100%; height: auto; }
 }
 .topbar nav a[aria-current="page"] { font-weight: 650; text-decoration: underline; text-underline-offset: .3em; }
 .pre-wrap { white-space: pre-wrap; }
+/* The terms pages and the "I agree" step (app/services/terms.py). */
+.legal { max-width: 72ch; margin-left: auto; margin-right: auto; }
+.card.narrow.legal { max-width: 640px; }
+.legal h2 { font-size: 1.15rem; margin-top: 1.5rem; }
+.legal h3 { font-size: 1rem; margin-top: 1.25rem; }
+.legal table { width: 100%; border-collapse: collapse; display: block; overflow-x: auto; }
+.legal th, .legal td { text-align: left; vertical-align: top; padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
+label.check:has(a) { align-items: flex-start; }
+.legal-foot { text-align: center; padding: 1rem 1rem 2rem; }

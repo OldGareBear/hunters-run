@@ -82,6 +82,9 @@ class SignupRequest(Base):
     community_id: Mapped[int | None] = mapped_column(
         ForeignKey("communities.id", ondelete="SET NULL")
     )
+    # The terms the person agreed to for their HOA (app/services/terms.py), if any.
+    terms_version: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    terms_accepted_at: Mapped[datetime | None] = _ts(nullable=True)
 
 
 class User(CommunityOwned, Base):
@@ -102,6 +105,9 @@ class User(CommunityOwned, Base):
     offices: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     created_at: Mapped[datetime] = _ts(default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The version of the terms this person last agreed to, and when (app/services/terms.py).
+    terms_version: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     @property
     def display_name(self) -> str:

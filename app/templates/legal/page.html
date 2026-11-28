@@ -1,0 +1,14 @@
+{% extends layout %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<article class="card legal">
+  <h1>{{ title }}</h1>
+  <p class="muted small">Version {{ terms_version() }}</p>
+  {% if page == "terms" %}
+  {% include "legal/_terms.html" %}
+  <section id="user-terms">{% include "legal/_user_terms.html" %}</section>
+  {% else %}
+  {% include "legal/_privacy.html" %}
+  {% endif %}
+</article>
+{% endblock %}

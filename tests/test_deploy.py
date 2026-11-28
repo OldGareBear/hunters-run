@@ -655,6 +655,7 @@ def test_the_domain_itself_is_the_platforms_sign_up_address():
         "SIGNUP_NOTIFY_EMAILS",
         "SIGNUPS_PER_DAY",
         "TRIAL_DAYS",
+        "TERMS_VERSION",
     ):
         var = name.lower()
         assert f"TF_VAR_{var}: ${{{{ vars.{name} }}}}" in wf

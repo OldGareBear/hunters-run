@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import HTTPException as FastAPIHTTPException
@@ -33,6 +34,7 @@ from app.routes import (
     forms,
     hunter_notes,
     inbox,
+    legal,
     office_admin,
     reservations,
     setup,
@@ -44,6 +46,7 @@ from app.security.auth import (
     CSRFError,
     Forbidden,
     LoginRequired,
+    TermsRequired,
     csrf_protect,
     set_csrf_cookie,
 )
@@ -217,6 +220,7 @@ def create_app() -> FastAPI:
     protected = [Depends(csrf_protect)]
     modules = (
         auth,
+        legal,
         chat,
         documents,
         reservations,
@@ -258,6 +262,13 @@ def create_app() -> FastAPI:
             return JSONResponse({"detail": "Not signed in"}, status_code=401)
         nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
         return redirect(f"/login?next={nxt}" if request.method == "GET" else "/login")
+
+    @app.exception_handler(TermsRequired)
+    async def _terms_required(request: Request, exc: TermsRequired):
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"detail": "Agree to the terms first"}, status_code=403)
+        nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return redirect(f"/agree?next={quote(nxt)}" if request.method == "GET" else "/agree")
 
     @app.exception_handler(Forbidden)
     async def _forbidden(request: Request, exc: Forbidden):

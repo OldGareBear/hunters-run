@@ -53,5 +53,6 @@
   {% endif %}
   {% block content %}{% endblock %}
 </main>
+{% if terms_on() %}<footer class="legal-foot muted small"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></footer>{% endif %}
 </body>
 </html>

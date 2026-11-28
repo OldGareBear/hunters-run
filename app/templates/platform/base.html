@@ -24,5 +24,6 @@
   <a class="logo small" href="/"><img src="{{ asset('platform/mark.svg') }}" alt="" width="28" height="28"><span>{{ platform_name }}</span></a>
   <p class="muted small">Documents, answers and everyday work for HOA boards.</p>
 </footer>
+{% if terms_on() %}<footer class="legal-foot muted small"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></footer>{% endif %}
 </body>
 </html>

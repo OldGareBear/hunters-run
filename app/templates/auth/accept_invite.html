@@ -11,6 +11,7 @@
     <label>Password <input type="password" name="password" autocomplete="new-password" minlength="{{ settings().min_password_length }}" required></label>
     <label>Confirm password <input type="password" name="password_confirm" autocomplete="new-password" required></label>
     <p class="muted">At least {{ settings().min_password_length }} characters. A short phrase works well.</p>
+    {% include "legal/_checkbox.html" %}
     <button class="primary">Create account</button>
   </form>
 </section>

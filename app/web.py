@@ -137,6 +137,15 @@ def _reservation_helpers() -> None:
 _reservation_helpers()
 
 
+def _terms_helpers() -> None:
+    from app.services import terms
+
+    templates.env.globals.update(terms_on=terms.on, terms_version=terms.version)
+
+
+_terms_helpers()
+
+
 def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
     flash = None
     raw = request.cookies.get(FLASH_COOKIE)

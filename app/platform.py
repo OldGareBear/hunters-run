@@ -139,8 +139,10 @@ def start_signup(
     homes: str,
     wants: str,
     ip: str,
+    agreed: bool = False,
 ) -> None:
     """Check the request, record it and email its link. Raises SignupError."""
+    from app.services import terms
     from app.services.accounts import AccountError, normalise_email
 
     s = base_settings()
@@ -162,6 +164,8 @@ def start_signup(
             raise SignupError("Enter the number of homes as a number, or leave it empty.") from None
         if not 1 <= count <= 100_000:
             raise SignupError("Enter the number of homes as a number, or leave it empty.")
+    if terms.on() and not agreed:
+        raise SignupError("Tick the box to agree to the Terms of Service and Privacy Policy.")
     if (
         _count(db) >= s.signups_per_day
         or _count(db, SignupRequest.email == email) >= PER_EMAIL_PER_DAY
@@ -169,19 +173,20 @@ def start_signup(
     ):
         raise SignupError("We can't take more sign-ups today. Please try again tomorrow.")
     token = new_token()
-    db.add(
-        SignupRequest(
-            email=email,
-            full_name=_clean(full_name, 200),
-            hoa_name=hoa_name,
-            slug=slug,
-            homes=count,
-            wants=(wants or "").strip()[:2000],
-            ip=ip[:64],
-            token_hash=hash_token(token),
-            expires_at=utcnow() + timedelta(hours=LINK_HOURS),
-        )
+    req = SignupRequest(
+        email=email,
+        full_name=_clean(full_name, 200),
+        hoa_name=hoa_name,
+        slug=slug,
+        homes=count,
+        wants=(wants or "").strip()[:2000],
+        ip=ip[:64],
+        token_hash=hash_token(token),
+        expires_at=utcnow() + timedelta(hours=LINK_HOURS),
     )
+    if terms.on():
+        terms.record(req)
+    db.add(req)
     db.flush()
     try:
         _send(
@@ -311,11 +316,13 @@ templates.env.globals.update(
 )
 
 
-def _page(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
+def _platform_ctx() -> dict[str, str]:
     s = base_settings()
-    ctx.setdefault("platform_name", s.platform_name)
-    ctx.setdefault("domain", domain(s))
-    return render(request, f"platform/{name}", status_code, **ctx)
+    return {"platform_name": s.platform_name, "domain": domain(s)}
+
+
+def _page(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
+    return render(request, f"platform/{name}", status_code, **{**_platform_ctx(), **ctx})
 
 
 def create_platform_app() -> FastAPI:
@@ -343,6 +350,7 @@ def create_platform_app() -> FastAPI:
         slug: str = Form(""),
         homes: str = Form(""),
         wants: str = Form(""),
+        agree: str = Form(""),
         website: str = Form(""),  # hidden; people leave it empty
         db: Session = Depends(get_db),
     ):
@@ -359,10 +367,24 @@ def create_platform_app() -> FastAPI:
         if website.strip():
             return _page(request, "check_email.html", email=email)
         try:
-            start_signup(db, **form, ip=client_ip(request))
+            start_signup(db, **form, ip=client_ip(request), agreed=bool(agree))
         except SignupError as exc:
-            return _page(request, "start.html", 400, form=form, errors=[str(exc)])
+            return _page(
+                request, "start.html", 400, form=form, agreed=bool(agree), errors=[str(exc)]
+            )
         return _page(request, "check_email.html", email=email.strip())
+
+    @app.get("/terms")
+    def terms_page(request: Request):
+        from app.routes.legal import legal_page
+
+        return legal_page(request, "terms", "platform/base.html", **_platform_ctx())
+
+    @app.get("/privacy")
+    def privacy_page(request: Request):
+        from app.routes.legal import legal_page
+
+        return legal_page(request, "privacy", "platform/base.html", **_platform_ctx())
 
     @app.get("/start/confirm/{token}")
     def confirm_form(request: Request, token: str, db: Session = Depends(get_db)):

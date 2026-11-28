@@ -8,7 +8,7 @@ from app.db import get_db
 from app.models import User
 from app.security.auth import client_ip, current_user_optional, end_session, start_session
 from app.security.passwords import password_problems
-from app.services import accounts
+from app.services import accounts, terms
 from app.web import kick_outbox, redirect, render, safe_next
 
 router = APIRouter()
@@ -77,6 +77,7 @@ def accept_invite(
     full_name: str = Form(...),
     password: str = Form(...),
     password_confirm: str = Form(...),
+    agree: str = Form(""),
     db: Session = Depends(get_db),
 ):
     invite = accounts.find_invite(db, token)
@@ -87,6 +88,8 @@ def accept_invite(
         problems.append("The two passwords don't match.")
     if not full_name.strip():
         problems.append("Enter your name.")
+    if terms.on() and not agree:
+        problems.append("Tick the box to agree to the Terms of Service and Privacy Policy.")
     if problems:
         return render(
             request,
@@ -96,11 +99,14 @@ def accept_invite(
             token=token,
             errors=problems,
             full_name=full_name,
+            agreed=bool(agree),
         )
     try:
         user = accounts.accept_invite(db, invite, full_name=full_name, password=password)
     except accounts.AccountError as exc:
         return render(request, "auth/invalid_link.html", 400, what="invite", error=str(exc))
+    if terms.on():
+        terms.record(user)
     resp = redirect("/", f"Welcome, {user.display_name}! Your account is ready.")
     start_session(db, user, request, resp)
     audit(
@@ -111,6 +117,7 @@ def accept_invite(
         target_id=user.id,
         request=request,
         role=user.role,
+        terms_version=user.terms_version,
     )
     db.commit()
     return resp
