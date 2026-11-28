@@ -7,6 +7,8 @@
   {% endif %}
 </div>
 <p class="muted">A few questions about your HOA, so the portal starts with the right documents and people. Answer them here, or talk them through with Hunter, who saves your answers as you go. You can change any answer later.</p>
+{% set fm = free_month(user) %}
+{% if fm %}<p class="muted small">{% if fm.asked_at %}You told us you'd like to keep the portal; we'll be in touch.{% elif fm.ended %}Your free month has ended, and your portal keeps working.{% else %}Free until {{ fm.end_words }}. No card needed.{% endif %}</p>{% endif %}
 {% if finished %}<p class="notice">Setup is finished. You can still change any answer below.</p>{% endif %}
 <p class="muted small">{{ answered }} of {{ steps|length }} answered.</p>
 {% if help_offered %}

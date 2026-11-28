@@ -36,6 +36,7 @@ from app.routes import (
     office_admin,
     reservations,
     setup,
+    trial,
     weekly_review,
 )
 from app.security.auth import (
@@ -227,6 +228,7 @@ def create_app() -> FastAPI:
         hunter_notes,
         setup,
         billing,
+        trial,
         inbox,
         weekly_review,
         office_admin,

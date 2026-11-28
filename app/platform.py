@@ -211,6 +211,7 @@ def find_signup(db: Session, token: str) -> SignupRequest | None:
 def confirm_signup(db: Session, req: SignupRequest) -> str:
     """Create the HOA and its first administrator's invite. Returns the invite's link."""
     from app.communities import check, clear_cache
+    from app.services import trial
 
     s = base_settings()
     if slug_taken(db, req.slug):
@@ -244,6 +245,7 @@ def confirm_signup(db: Session, req: SignupRequest) -> str:
                 expires_at=utcnow() + timedelta(hours=LINK_HOURS),
             )
         )
+        trial.start(cdb)
         cdb.commit()
     log.info("signup: started community %s (%s)", community.id, req.slug)
     _tell_us(req)
@@ -299,7 +301,14 @@ def platform_icon_data() -> str:
     return f"data:image/svg+xml;base64,{data}"
 
 
-templates.env.globals.update(hero_photo=hero_photo, platform_icon_data=platform_icon_data)
+def free_days() -> int:
+    """How long a new HOA's free month is, in days (0: no free month)."""
+    return max(0, base_settings().trial_days)
+
+
+templates.env.globals.update(
+    hero_photo=hero_photo, platform_icon_data=platform_icon_data, free_days=free_days
+)
 
 
 def _page(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:

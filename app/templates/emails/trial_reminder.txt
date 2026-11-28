@@ -1,0 +1,9 @@
+{% if name %}Hi {{ name }},{% else %}Hello,{% endif %}
+
+{{ hoa_name }}'s free month on the portal ends {{ trial.end_words }}. Nothing stops working when it does.
+
+If you'd like to keep the portal, {% if stripe %}start the monthly plan{% else %}press "We'd like to keep it"{% endif %} at the top of any page when you're signed in:
+{{ base_url }}
+{% if can_reply %}
+Or just reply to this email.
+{% endif %}

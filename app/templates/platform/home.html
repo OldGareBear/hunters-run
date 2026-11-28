@@ -16,7 +16,7 @@
       <p class="lede">{{ platform_name }} gives your board a private portal: every governing document where people can find it, an assistant that answers homeowners' questions from those documents, and the routine work of running an association, handled.</p>
       {% if open %}
       <p class="ctas"><a class="button primary big" href="/start">Start your HOA's portal</a> <a class="button big" href="#how">See how it works</a></p>
-      <p class="muted small">Free to try while we're getting started. No card needed.</p>
+      <p class="muted small">{% if free_days() %}Free for your first {% if free_days() == 30 %}month{% else %}{{ free_days() }} days{% endif %}. No card needed.{% else %}No card needed.{% endif %}</p>
       {% else %}
       <p class="muted">We're not taking new HOAs just yet. Please check back soon.</p>
       {% endif %}
@@ -97,6 +97,7 @@
   <section class="closing">
     <h2>Spend less of your board's time on paperwork</h2>
     <p><a class="button primary big" href="/start">Start your HOA's portal</a></p>
+    <p class="muted small">{% if free_days() %}Free for your first {% if free_days() == 30 %}month{% else %}{{ free_days() }} days{% endif %}. No card needed.{% else %}No card needed.{% endif %}</p>
   </section>
   {% endif %}
 </div>

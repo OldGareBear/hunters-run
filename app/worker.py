@@ -200,6 +200,20 @@ def maybe_fingerprint(db) -> None:
         log.info("community %s, documents fingerprinted: %d", require_community(), done)
 
 
+def maybe_trial_emails(db) -> None:
+    """A new HOA's free month: remind its administrators near the end, then tell us."""
+    from app.services import trial
+
+    try:
+        done = trial.remind_due(db)
+    except Exception:
+        db.rollback()
+        log.exception("free month emails failed")
+        return
+    if done:
+        log.info("community %s, free month: %s", require_community(), done)
+
+
 def community_ids() -> list[int]:
     with get_engine().connect() as conn:  # communities has no row-level security
         return list(conn.scalars(select(Community.id).order_by(Community.id)))
@@ -224,6 +238,7 @@ def _run_once(*, force_sync: bool) -> int:
         maybe_read_inbox(db)
         maybe_index_email(db)
         maybe_run_weekly_review(db, time.monotonic(), force=force_sync)
+        maybe_trial_emails(db)
         sent = deliver_pending(db)
         try:
             maybe_sync(db, time.monotonic(), force=force_sync)

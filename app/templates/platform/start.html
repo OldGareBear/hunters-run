@@ -18,6 +18,6 @@
     <label class="hp" aria-hidden="true">Website <input name="website" tabindex="-1" autocomplete="off"></label>
     <button class="primary">Continue</button>
   </form>
-  <p class="muted small">We'll email you a link to confirm. Your portal is created when you follow it.</p>
+  <p class="muted small">We'll email you a link to confirm. Your portal is created when you follow it.{% if free_days() %} It's free for {% if free_days() == 30 %}the first month{% else %}the first {{ free_days() }} days{% endif %}, with no card needed, and nothing stops working when that ends.{% endif %}</p>
 </section>
 {% endblock %}

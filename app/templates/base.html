@@ -44,6 +44,13 @@
 </header>
 <main id="main" tabindex="-1" class="{% block main_class %}page{% endblock %}">
   {% if flash %}<div class="flash {{ flash.kind }}" role="status">{{ flash.text }}</div>{% endif %}
+  {% set fm = free_month(user) %}
+  {% if fm and fm.ending_soon and not fm.asked_at %}
+  <div class="free-month">
+    <p>{% if fm.ended %}Your free month has ended, and your portal keeps working.{% else %}Your free month ends {{ fm.end_words }}.{% endif %} Like the portal?</p>
+    {% if free_month_can_ask() %}<form method="post" action="/free-month/keep" class="inline">{{ csrf_input(request) }}<input type="hidden" name="next" value="{{ request.url.path }}"><button class="primary">We'd like to keep it</button></form>{% endif %}
+  </div>
+  {% endif %}
   {% block content %}{% endblock %}
 </main>
 </body>

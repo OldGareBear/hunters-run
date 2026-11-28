@@ -156,6 +156,8 @@ class Settings(BaseSettings):
     stripe_setup_price_id: str = ""
     stripe_plan_words: str = ""
     stripe_setup_words: str = ""
+    # A new HOA's free first month, in days (app/services/trial.py); 0 turns it off.
+    trial_days: int = Field(default=30, ge=0, le=365)
     # Who hears about each new sign-up, comma separated.
     signup_notify_emails: str = ""
     # At most this many sign-ups are started in any 24 hours; 0 closes sign-up.

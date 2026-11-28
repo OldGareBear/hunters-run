@@ -1,0 +1,7 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p>{{ who.display_name }} ({{ who.email }}) would like to keep {{ hoa_name }}'s portal.<br>
+Portal: <a href="{{ base_url }}">{{ base_url }}</a></p>
+{% if trial %}<p>Their free month {% if trial.ended %}ended{% else %}ends{% endif %} {{ trial.end_words }}.</p>{% endif %}
+<p>Reply to this email to answer them.</p>
+{% endblock %}

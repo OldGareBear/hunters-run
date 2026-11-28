@@ -289,6 +289,7 @@ def test_lambda_environment_passes_production_checks(monkeypatch):
     assert 'email_provider = var.email_provider != "" ? var.email_provider : "smtp"' in tf
     env.pop("SES_REGION", None)  # only with SES
     env["SIGNUPS_PER_DAY"] = "10"  # a number when set; unset it is left out
+    env["TRIAL_DAYS"] = "30"  # likewise
     env["STORAGE_BACKEND"] = "s3"  # with step 15's bucket; unset it is left out
     env["DROPBOX_CONNECT"] = "true"  # step 16; unset it is left out
     env["PLATFORM_EMAIL_PROVIDER"] = ""  # unset: the same as EMAIL_PROVIDER (step 14)
@@ -653,6 +654,7 @@ def test_the_domain_itself_is_the_platforms_sign_up_address():
         "PLATFORM_SMTP_USERNAME",
         "SIGNUP_NOTIFY_EMAILS",
         "SIGNUPS_PER_DAY",
+        "TRIAL_DAYS",
     ):
         var = name.lower()
         assert f"TF_VAR_{var}: ${{{{ vars.{name} }}}}" in wf

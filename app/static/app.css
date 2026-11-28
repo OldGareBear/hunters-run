@@ -50,6 +50,9 @@ form.inline { display: inline; }
 .pill { display: inline-block; font-size: .78rem; padding: .05rem .5rem; border-radius: 999px; background: var(--pill); }
 .flash { padding: .7rem 1rem; border-radius: 8px; margin-bottom: 1rem; background: var(--ok-bg); color: var(--ok); }
 .flash.error { background: var(--err-bg); color: var(--danger); }
+.free-month { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between;
+  padding: .7rem 1rem; border-radius: 8px; margin-bottom: 1rem; background: var(--surface); border: 1px solid var(--accent); }
+.free-month p { margin: 0; }
 .flash ul { margin: 0; padding-left: 1.1rem; }
 .notice { padding: .8rem 1rem; border-radius: 8px; background: var(--err-bg); color: var(--danger); }
 .table { width: 100%; border-collapse: collapse; background: var(--surface); }

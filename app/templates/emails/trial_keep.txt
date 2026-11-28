@@ -1,0 +1,6 @@
+{{ who.display_name }} ({{ who.email }}) would like to keep {{ hoa_name }}'s portal.
+Portal: {{ base_url }}
+{% if trial %}
+Their free month {% if trial.ended %}ended{% else %}ends{% endif %} {{ trial.end_words }}.
+{% endif %}
+Reply to this email to answer them.
