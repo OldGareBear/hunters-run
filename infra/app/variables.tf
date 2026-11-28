@@ -123,6 +123,12 @@ variable "signups_per_day" {
   default     = ""
 }
 
+variable "trial_days" {
+  description = "Optional: how many days a new HOA's free first month lasts; 0 turns it off. Empty means 30."
+  type        = string
+  default     = ""
+}
+
 variable "management_notify_emails" {
   description = "Extra addresses that get homeowners' questions to management, comma separated."
   type        = string

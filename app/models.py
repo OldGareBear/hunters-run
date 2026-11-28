@@ -988,4 +988,13 @@ class CommunityBilling(CommunityOwned, Base):
     )
     setup_paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     setup_paid_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The free first month of an HOA that signed up (app/services/trial.py).
+    trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    trial_reminded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    trial_end_noticed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    keep_asked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = _ts(default=utcnow)

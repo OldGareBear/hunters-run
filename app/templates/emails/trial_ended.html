@@ -1,0 +1,6 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p>{{ hoa_name }}'s free month ended {{ trial.end_words }}. The portal keeps working.<br>
+Portal: <a href="{{ base_url }}">{{ base_url }}</a></p>
+<p>{% if trial.asked_at %}An administrator said they'd like to keep it.{% else %}No one has said they'd like to keep it yet.{% endif %}</p>
+{% endblock %}

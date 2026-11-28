@@ -1,0 +1,8 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p>{% if name %}Hi {{ name }},{% else %}Hello,{% endif %}</p>
+<p>{{ hoa_name }}'s free month on the portal ends {{ trial.end_words }}. Nothing stops working when it does.</p>
+<p>If you'd like to keep the portal, {% if stripe %}start the monthly plan{% else %}press <strong>We'd like to keep it</strong>{% endif %} at the top of any page when you're signed in.</p>
+<p><a href="{{ base_url }}" style="display:inline-block;background:#1f5f99;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Open the portal</a></p>
+{% if can_reply %}<p style="font-size:13px;color:#5b6475">Or just reply to this email.</p>{% endif %}
+{% endblock %}
