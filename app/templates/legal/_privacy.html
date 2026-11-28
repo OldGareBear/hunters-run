@@ -1,3 +1,97 @@
-{# The Privacy Policy. Replace this whole file with the final text (plain HTML: h2, h3, p,
-   ul, ol, table), then set TERMS_VERSION. While the placeholder below is here, the terms stay off. #}
-<p data-placeholder>The Privacy Policy will appear here.</p>
+{# The Privacy Policy (plain HTML: h2, p, ul, table). Bump TERMS_VERSION whenever this
+   changes, so everyone is asked to agree again. #}
+<p>Effective November 28, 2026. This policy explains what personal information Zen Commons handles, why, who else touches it, and what choices you have.</p>
+
+<h2 id="in-charge">1. Who is in charge of your information</h2>
+<ul>
+  <li><strong>Inside a community's portal</strong>, the association (or its management company) decides what goes in and who sees it. It is the "controller" of that information. Zen Commons runs the portal on its behalf and is the "processor": we use the information only to provide the service to that community.</li>
+  <li><strong>For sign-ups, billing and our own website</strong>, Zen Commons is responsible for the information directly.</li>
+  <li>If you're a homeowner and want something corrected or removed from your community's portal, ask your board or manager first. You can also write to us at hellozencommons@gmail.com and we'll pass it on.</li>
+</ul>
+
+<h2 id="what-we-hold">2. What we hold</h2>
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Kind</th><th>Examples</th><th>Where it comes from</th></tr></thead>
+  <tbody>
+    <tr><td>Account details</td><td>Name, email, role, unit or address in the community, board office</td><td>The board or manager who invites you, or you</td></tr>
+    <tr><td>Sign-in and security</td><td>Hashed password (we never see the real one), session cookie, sign-in attempts and IP address, an audit log of admin actions</td><td>Your use of the portal</td></tr>
+    <tr><td>Community documents</td><td>Governing documents, minutes, budgets, forms, notices; these can name owners and residents</td><td>The board's Dropbox folder, or uploads</td></tr>
+    <tr><td>Board email</td><td>Email sent to the community's board inbox, including attachments; visible to board and management only</td><td>People who email that inbox</td></tr>
+    <tr><td>Activity</td><td>Questions asked to Hunter and its answers, amenity bookings, duties, form submissions, messages to management</td><td>Your use of the portal</td></tr>
+    <tr><td>Billing</td><td>Organisation name, billing contact, plan, payment status. Card details go straight to Stripe; we never see the full number</td><td>The person who pays</td></tr>
+    <tr><td>Sign-up requests</td><td>Name, email, community name, and what you tell us about it</td><td>The request form on zencommons.com</td></tr>
+  </tbody>
+</table>
+</div>
+<p>We don't use advertising or tracking cookies. The only cookies keep you signed in and protect forms from forgery.</p>
+
+<h2 id="how-we-use-it">3. How we use it</h2>
+<ul>
+  <li>To run the portal: show documents to the right roles, answer questions, take bookings, send invites, reminders, weekly reviews and community emails.</li>
+  <li>To keep it secure: stop break-ins, investigate errors, and keep logs.</li>
+  <li>To bill the Customer and handle support.</li>
+  <li>To tell admins about changes to the service. We don't send marketing to homeowners.</li>
+</ul>
+<p>We do <strong>not</strong> sell personal information, share it for advertising, or use community data to train AI models ourselves. One provider, Voyage AI, may use what we send it to improve its models; see section 4.</p>
+
+<h2 id="ai">4. How Hunter and the AI features work</h2>
+<p>When someone asks Hunter a question, we find the most relevant passages from that community's own documents and send the question and those passages to our AI provider, Anthropic, which writes the answer. Other AI features (weekly review, duty and action-item suggestions, document sorting) send the relevant documents or board email to Anthropic in the same way. Anthropic's commercial terms bar it from training on this data, and it deletes requests within 30 days, except content flagged for breaking its usage policy, which it may keep for up to 2 years.</p>
+<p>To make search work, the text of every document, including board email threads and their attachments, is sent in passages to Voyage AI, which turns them into "embeddings" (number fingerprints used for search). Each question asked to Hunter is also sent to Voyage, rewritten as one standalone sentence; Hunter's answers are not. <strong>Voyage's terms let it use the content we send to train and improve its own models.</strong></p>
+
+<h2 id="who-else">5. Who else handles it</h2>
+<p>We use a small set of service providers ("subprocessors"), listed under Subprocessors below. Each gets only what it needs and is bound by its own data-protection terms. We may also share information if the law requires it, to protect someone's safety, or if Zen Commons is sold or merged (the new owner would be bound by this policy). The community's board and managers can see what their roles allow; other communities can't see your community at all.</p>
+
+<h2 id="where">6. Where it is stored</h2>
+<p>In the United States. The portal runs on Amazon Web Services in us-east-1 (Northern Virginia), and the database is hosted by Neon on AWS in US East (Northern Virginia).</p>
+
+<h2 id="how-long">7. How long we keep it</h2>
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Information</th><th>Kept</th></tr></thead>
+  <tbody>
+    <tr><td>Account, documents, bookings, duties, Hunter conversations</td><td>While the community's subscription is active, or until an admin deletes them</td></tr>
+    <tr><td>Everything for a community that cancels</td><td>Deleted 30 days after the subscription ends; database restore history ends within 6 hours and server logs within 30 days after that</td></tr>
+    <tr><td>Copies of messages sent to management</td><td>Forgotten once the email is sent</td></tr>
+    <tr><td>Server logs</td><td>30 days</td></tr>
+    <tr><td>Billing records</td><td>As long as tax law requires (usually 7 years)</td></tr>
+    <tr><td>Sign-up requests that never became customers</td><td>12 months</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Documents that live in a community's own Dropbox stay there; we only keep the extracted text and search index, and delete those with the community.</p>
+
+<h2 id="security">8. Security</h2>
+<p>Traffic is encrypted with HTTPS. Data is encrypted at rest by our hosting providers, and each community's connection secrets are separately encrypted. Every database query is limited to one community. Passwords are hashed, sign-ins are rate-limited, and only the operator can reach production systems. No system is perfectly secure; if a breach affects your information, we'll tell the affected Customer without undue delay and as the law requires so it can notify its members.</p>
+
+<h2 id="children">9. Children</h2>
+<p>The portal is for adults. We don't knowingly collect information from children under 13, and users must be 18 or older. Community documents can mention residents' children (for example, a pool pass list); that information belongs to the community and is handled like the rest of its documents. If you believe a child has an account, tell us and we'll delete it.</p>
+
+<h2 id="your-rights">10. Your choices and rights</h2>
+<ul>
+  <li>See and correct your name and email on your Account page.</li>
+  <li>Ask your board or manager to change your role, unit, or remove you from the portal.</li>
+  <li>Ask us for a copy of, or deletion of, information we hold about you. We'll work with your community where it is the controller. Some records (like minutes naming you) belong to the association and may need to be kept.</li>
+  <li>Depending on where you live, you may have more rights under state privacy laws. We'll honour them where they apply.</li>
+</ul>
+
+<h2 id="changes">11. Changes and contact</h2>
+<p>We'll post changes here and email admins at least 30 days before a material change. Questions: Gary Bethea, operating Zen Commons, hellozencommons@gmail.com.</p>
+
+<h2 id="subprocessors">Subprocessors</h2>
+<p>These companies handle personal information to run Zen Commons, all in the United States. We'll update this list, and email admins, before adding a new one.</p>
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Provider</th><th>What it does</th><th>What it sees</th></tr></thead>
+  <tbody>
+    <tr><td>Amazon Web Services</td><td>Hosting (Lambda, API Gateway), file storage (S3), secrets, outgoing email (SES), logs</td><td>Everything the portal stores or sends</td></tr>
+    <tr><td>Neon</td><td>Database</td><td>Accounts, document text, bookings, duties, conversations</td></tr>
+    <tr><td>Anthropic</td><td>Hunter answers and other AI features</td><td>Questions, matching document passages, board email used for suggestions; not used for training</td></tr>
+    <tr><td>Voyage AI</td><td>Search embeddings</td><td>Document passages, including board email and attachments, and each question asked to Hunter; may be used to train its models</td></tr>
+    <tr><td>Google (Gmail)</td><td>Sending Zen Commons' own email, such as sign-up requests and approvals</td><td>Names, email addresses and what is in those messages</td></tr>
+    <tr><td>Stripe</td><td>Subscriptions and payments</td><td>Billing contact, payment details, amounts</td></tr>
+    <tr><td>Grafana Labs (Grafana Cloud)</td><td>Reading error logs for support</td><td>Log lines, which can include email addresses and IP addresses</td></tr>
+  </tbody>
+</table>
+</div>
+<p><strong>Services the community connects itself.</strong> A community can link its own Dropbox or Gmail account so the portal can read documents, read the board inbox or send mail. Those accounts belong to the community and follow that provider's terms with the community; we only use the access the community grants.</p>
