@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Logo">
+  <!-- The logo cut down for a browser tab: one home and the shared tree in the round badge. -->
+  <defs><clipPath id="badge"><circle cx="60" cy="60" r="54"/></clipPath></defs>
+  <circle cx="60" cy="60" r="54" fill="#e9efe3"/>
+  <rect x="0" y="84" width="120" height="40" fill="#2f6b4f" clip-path="url(#badge)"/>
+  <circle cx="60" cy="60" r="54" fill="none" stroke="#2f6b4f" stroke-width="10"/>
+  <path d="M84 84V58" stroke="#1f2a24" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="84" cy="46" r="19" fill="#2f6b4f"/>
+  <path d="M28 84V63l19-17 19 17v21z" fill="#fffdf8" stroke="#1f2a24" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M22 66 47 43l25 23" fill="none" stroke="#c0703f" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

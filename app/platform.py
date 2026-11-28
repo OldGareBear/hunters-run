@@ -292,10 +292,10 @@ def hero_photo() -> dict[str, str] | None:
 
 @lru_cache(maxsize=1)
 def platform_icon_data() -> str:
-    """The platform's logo as the tab icon, written into the page (see icon_data)."""
+    """The platform's tab icon, a simpler cut of its logo, written into the page (see icon_data)."""
     import base64
 
-    data = base64.b64encode((STATIC_DIR / "platform" / "mark.svg").read_bytes()).decode()
+    data = base64.b64encode((STATIC_DIR / "platform" / "icon.svg").read_bytes()).decode()
     return f"data:image/svg+xml;base64,{data}"
 
 

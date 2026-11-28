@@ -76,7 +76,12 @@ def test_the_landing_page_shows_the_logo_and_the_drawing_or_a_photo(
     page = _at("https://example.org").get("/").text
     assert "/static/platform/mark.svg?v=" in page and "/static/platform/hero.svg?v=" in page
     assert "/static/platform.css?v=" in page
-    for path in ("/static/platform/mark.svg", "/static/platform/hero.svg", "/static/platform.css"):
+    for path in (
+        "/static/platform/mark.svg",
+        "/static/platform/icon.svg",
+        "/static/platform/hero.svg",
+        "/static/platform.css",
+    ):
         assert _at("https://example.org").get(path).status_code == 200
 
     (tmp_path / "platform").mkdir()
@@ -100,6 +105,9 @@ def test_the_landing_page_wakes_the_database_from_its_script(platform, monkeypat
     monkeypatch.setattr(app_main, "community_for", lambda scope: pytest.fail("looked up"))
     page = c.get("/").text
     assert '<script src="/static/wake.js?v=' in page and "data:image/svg+xml;base64," in page
+    from app.platform import platform_icon_data
+
+    assert platform_icon_data() in page  # the tab gets the simpler cut of the logo
     assert "/wake" in c.get("/static/wake.js").text
     wake.reset()
     assert c.post("/wake").status_code == 204
