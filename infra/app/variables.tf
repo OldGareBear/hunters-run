@@ -129,6 +129,12 @@ variable "trial_days" {
   default     = ""
 }
 
+variable "terms_version" {
+  description = "Optional: the version of the Terms of Service and Privacy Policy everyone agrees to, like 2026-12-01. Empty keeps the agree step off."
+  type        = string
+  default     = ""
+}
+
 variable "management_notify_emails" {
   description = "Extra addresses that get homeowners' questions to management, comma separated."
   type        = string

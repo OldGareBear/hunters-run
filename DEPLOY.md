@@ -467,6 +467,15 @@ Start in Stripe's test mode (keys that begin `sk_test_`): no real money moves, t
 
 To stop taking payments, delete the price variables and run the Deploy workflow. Plans already paid keep running in Stripe until cancelled there.
 
+### 18. Optional: ask everyone to agree to your terms
+
+Once your Terms of Service and Privacy Policy are final, the portal can show them at `/terms` and `/privacy` and ask people to agree. The person who signs an HOA up ticks a box for their HOA, everyone who accepts an invite ticks one, and everyone already using a portal is asked once, on their next page after signing in, before they can go on. Each agreement is kept on the person's account, with the version and the time, and in the audit log. Nothing changes until you do both of these. Each step below works on its own.
+
+1. Replace the three files in `app/templates/legal/` with your final text: `_terms.html` (the Terms of Service), `_privacy.html` (the Privacy Policy) and `_user_terms.html` (the short terms everyone who signs in agrees to; it shows on the agree page and at the end of the Terms). Write them as plain HTML (`<h2>`, `<h3>`, `<p>`, `<ul>`, `<table>`), and remove the line marked `data-placeholder` from each. While any file still has that line, the terms stay off even with the variable set. Merge the change.
+2. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, add `TERMS_VERSION` with a name for this version, like `2026-12-01`, and run the **Deploy** workflow from the Actions tab.
+
+When you change the terms later, edit the files, merge, and set `TERMS_VERSION` to a new name: everyone is asked to agree again. To stop asking, delete the variable and run the Deploy workflow; what people already agreed to stays recorded.
+
 ## Day to day
 
 - **Deploys** happen on every merge to `main`. A failed test stops the deploy before anything changes. After the image is built, the tasks function moves to the new code and runs the migrations; only then does the web function move. So a failed migration leaves the web pages on the previous code and the workflow fails; fix it and merge again. Until then the tasks function runs the new code against the old schema, and on Lambda it does all the email and Dropbox work: if the release touches a table the migration was meant to change, password resets, invitations, notifications and syncs may fail until the fix deploys.

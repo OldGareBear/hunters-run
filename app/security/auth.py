@@ -32,6 +32,10 @@ class CSRFError(Exception):
     pass
 
 
+class TermsRequired(Exception):
+    """Signed in, but not yet agreed to the current terms (app/services/terms.py)."""
+
+
 def client_ip(request: Request) -> str:
     # Behind a proxy, run uvicorn with --proxy-headers --forwarded-allow-ips so
     # request.client reflects the real client address.
@@ -115,6 +119,10 @@ def require_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = current_user_optional(request, db)
     if user is None:
         raise LoginRequired()
+    from app.services import terms
+
+    if terms.needed(user):
+        raise TermsRequired()
     return user
 
 
