@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import timedelta
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -39,7 +40,7 @@ from app.permissions import Role
 from app.security.auth import CSRFError, client_ip, csrf_protect
 from app.security.tokens import hash_token, new_token
 from app.tenancy import for_community
-from app.web import render
+from app.web import STATIC_DIR, asset, render, templates
 
 log = logging.getLogger(__name__)
 
@@ -266,6 +267,39 @@ def _tell_us(req: SignupRequest) -> None:
 
 
 # --- Pages ----------------------------------------------------------------------------
+
+
+# The landing page shows app/static/platform/hero-photo.<ext> in place of its drawing when
+# that file exists. hero-photo.txt, if present, gives the photo's description on its first
+# line (read out by screen readers) and an optional credit on its second.
+HERO_PHOTO_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+
+
+@lru_cache(maxsize=1)
+def hero_photo() -> dict[str, str] | None:
+    folder = STATIC_DIR / "platform"
+    for ext in HERO_PHOTO_EXTS:
+        if (folder / f"hero-photo{ext}").is_file():
+            notes = folder / "hero-photo.txt"
+            lines = notes.read_text().strip().splitlines() if notes.is_file() else []
+            return {
+                "url": asset(f"platform/hero-photo{ext}"),
+                "alt": lines[0].strip() if lines else "",
+                "credit": lines[1].strip() if len(lines) > 1 else "",
+            }
+    return None
+
+
+@lru_cache(maxsize=1)
+def platform_icon_data() -> str:
+    """The platform's logo as the tab icon, written into the page (see icon_data)."""
+    import base64
+
+    data = base64.b64encode((STATIC_DIR / "platform" / "mark.svg").read_bytes()).decode()
+    return f"data:image/svg+xml;base64,{data}"
+
+
+templates.env.globals.update(hero_photo=hero_photo, platform_icon_data=platform_icon_data)
 
 
 def _page(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:

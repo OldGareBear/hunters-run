@@ -70,6 +70,20 @@ def test_text_and_edges_pass_contrast_in_both_themes(theme):
     assert low == []
 
 
+def test_the_platform_pages_are_light_and_pass_contrast():
+    """The sign-up and landing pages use the brand's own light colours (platform.css)."""
+    css = (ROOT / "app/static/platform.css").read_text()
+    root, rules = css.split(":root {", 1)[1].split("}", 1)
+    theme = {**LIGHT, **_theme(root)}
+    pairs = [*TEXT_PAIRS, ("text", "wash"), ("text", "sand"), ("muted", "wash"), ("muted", "sand")]
+    pairs += [("clay", "bg"), ("clay", "surface"), ("accent", "wash")]
+    low = [(f, b) for f, b in pairs if contrast(theme[f], theme[b]) < 4.5]
+    low += [(f, b) for f, b in EDGE_PAIRS if contrast(theme[f], theme[b]) < 3]
+    assert low == []
+    assert "color-scheme: light;" in root
+    assert re.findall(r"#[0-9a-fA-F]{3,6}\b", rules) == []
+
+
 def test_colours_come_only_from_the_theme():
     """A colour written straight into a rule can't follow the theme, so it fails in one of them."""
     rules = CSS.split("@media (prefers-color-scheme: dark)")[1].split("}\n}", 1)[1]

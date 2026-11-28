@@ -1,0 +1,76 @@
+/* The platform's own pages (sign-up and its landing page): always light, in the brand's
+   colours. Loaded after app.css, so these values win over its light and dark themes. */
+:root {
+  --bg: #f7f4ec; --surface: #fffdf8; --text: #1f2a24; --muted: #4f5b53; --line: #e2dccd;
+  --accent: #2f6b4f; --accent-ink: #ffffff; --field: #7b857d; --pill: #edf2ea;
+  --wash: #e9efe3; --clay: #a4552c; --sand: #f1e9d8;
+  color-scheme: light;
+}
+body.platform { background: var(--bg); color: var(--text); }
+.platform h1, .platform h2 { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  font-weight: 600; letter-spacing: -.01em; }
+
+.site-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  max-width: 1100px; margin: 0 auto; padding: 1rem 1.25rem; }
+.logo { display: inline-flex; align-items: center; gap: .6rem; color: var(--text); text-decoration: none;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; font-size: 1.35rem; font-weight: 600; }
+.logo img { width: 2.5rem; height: 2.5rem; flex: none; }
+.logo.small { font-size: 1.05rem; }
+.logo.small img { width: 1.75rem; height: 1.75rem; }
+.head-links { display: flex; align-items: center; gap: 1.25rem; }
+.head-links a:not(.button) { color: var(--text); text-decoration: none; }
+.head-links a:not(.button):hover { text-decoration: underline; }
+
+.platform .page { max-width: 1100px; }
+.button.big { padding: .75rem 1.35rem; font-size: 1.05rem; border-radius: 999px; }
+.platform .button.primary { border-radius: 999px; }
+
+.landing2 section { margin: 0 0 3.5rem; }
+.eyebrow { text-transform: uppercase; letter-spacing: .12em; font-size: .8rem; font-weight: 600; color: var(--clay); margin: 0 0 .5rem; }
+.hero2 { display: grid; grid-template-columns: 1.05fr 1fr; gap: 2.5rem; align-items: center; margin-top: 1.5rem; }
+.hero2 h1 { font-size: 2.6rem; font-size: clamp(2rem, 4.2vw, 3.1rem); line-height: 1.12; margin: 0 0 1rem; }
+.hero2 .lede { font-size: 1.15rem; color: var(--muted); margin: 0 0 1.5rem; }
+.ctas { display: flex; gap: .75rem; flex-wrap: wrap; }
+.hero-art { margin: 0; }
+.hero-art img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover;
+  border-radius: 28px; box-shadow: 0 24px 48px -28px var(--text); }
+.hero-art figcaption { text-align: right; margin-top: .35rem; }
+
+.features2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1.25rem; }
+.feature { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 1.5rem; }
+.feature h2 { font-size: 1.3rem; margin: .75rem 0 .75rem; }
+.feature ul { margin: 0; padding-left: 1.1rem; }
+.feature li { margin-bottom: .45rem; }
+.icon { width: 2.75rem; height: 2.75rem; padding: .55rem; border-radius: 14px; background: var(--wash); color: var(--accent); }
+
+.band { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: center;
+  background: var(--wash); border-radius: 28px; padding: 2.5rem; }
+.band.setup { grid-template-columns: 1fr; background: var(--sand); }
+.band h2 { font-size: 1.8rem; margin: 0 0 .75rem; }
+.band p { margin: 0; font-size: 1.05rem; }
+.band.setup p { max-width: 46rem; }
+.chat-sample { background: var(--surface); border-radius: 20px; padding: 1.25rem; border: 1px solid var(--line); }
+.bubble { margin: .5rem 0 0; padding: .75rem 1rem; border-radius: 16px; max-width: 90%; }
+.bubble.ask { margin-left: auto; background: var(--accent); color: var(--accent-ink); border-bottom-right-radius: 4px; }
+.bubble.answer { background: var(--pill); border-bottom-left-radius: 4px; }
+.bubble .source { display: block; margin-top: .4rem; font-size: .85rem; color: var(--muted); }
+
+.how h2, .closing h2 { font-size: 1.9rem; text-align: center; margin: 0 0 1.5rem; }
+.steps2 { list-style: none; counter-reset: step; padding: 0; margin: 0;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.25rem; }
+.steps2 li { counter-increment: step; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 1.25rem 1.25rem 1.4rem; }
+.steps2 li::before { content: counter(step); display: grid; place-items: center; width: 2.25rem; height: 2.25rem; margin-bottom: .75rem;
+  border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.steps2 strong { display: block; margin-bottom: .25rem; }
+.closing { text-align: center; padding: 1rem 0 0; }
+
+.site-foot { max-width: 1100px; margin: 0 auto; padding: 2rem 1.25rem 3rem; border-top: 1px solid var(--line);
+  display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; justify-content: space-between; }
+.site-foot p { margin: 0; }
+
+@media (max-width: 760px) {
+  .hero2, .band { grid-template-columns: 1fr; }
+  .hero2 { gap: 1.5rem; margin-top: .5rem; }
+  .band { padding: 1.5rem; border-radius: 20px; }
+  .head-links a:not(.button) { display: none; }
+}
