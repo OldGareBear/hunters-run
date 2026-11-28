@@ -469,14 +469,13 @@ Start in Stripe's test mode (keys that begin `sk_test_`): no real money moves, t
 
 To stop taking payments, delete the price variables and run the Deploy workflow. Plans already paid keep running in Stripe until cancelled there.
 
-### 18. Optional: ask everyone to agree to your terms
+### 18. Your terms and the agree step
 
-Once your Terms of Service and Privacy Policy are final, the portal can show them at `/terms` and `/privacy` and ask people to agree. The person who signs an HOA up ticks a box for their HOA, everyone who accepts an invite ticks one, and everyone already using a portal is asked once, on their next page after signing in, before they can go on. Each agreement is kept on the person's account, with the version and the time, and in the audit log. Nothing changes until you do both of these. Each step below works on its own.
+The portal shows the Terms of Service and Privacy Policy at `/terms` and `/privacy` and asks people to agree. The person who signs an HOA up ticks a box for their HOA, everyone who accepts an invite ticks one, and everyone already using a portal is asked once, on their next page after signing in, before they can go on. Each agreement is kept on the person's account, with the version and the time, and in the audit log. The text is in `app/templates/legal/`, and the version people agree to is `DEFAULT_VERSION` in `app/services/terms.py`. It is on as soon as it is deployed. Each step below works on its own.
 
-1. Replace the three files in `app/templates/legal/` with your final text: `_terms.html` (the Terms of Service), `_privacy.html` (the Privacy Policy) and `_user_terms.html` (the short terms everyone who signs in agrees to; it shows on the agree page and at the end of the Terms). Write them as plain HTML (`<h2>`, `<h3>`, `<p>`, `<ul>`, `<table>`), and remove the line marked `data-placeholder` from each. While any file still has that line, the terms stay off even with the variable set. Merge the change.
-2. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, add `TERMS_VERSION` with a name for this version, like `2026-12-01`, and run the **Deploy** workflow from the Actions tab.
-
-When you change the terms later, edit the files, merge, and set `TERMS_VERSION` to a new name: everyone is asked to agree again. To stop asking, delete the variable and run the Deploy workflow; what people already agreed to stays recorded.
+- **Change the text:** edit `_terms.html`, `_privacy.html` or `_user_terms.html` in `app/templates/legal/` as plain HTML (`<h2>`, `<p>`, `<ul>`, `<table>` inside `<div class="table-scroll">`), change `DEFAULT_VERSION` in `app/services/terms.py` to a new name such as today's date, and merge. Everyone is asked to agree again.
+- **Use another version name without a code change:** in GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, set `TERMS_VERSION` to the name, and run the **Deploy** workflow from the Actions tab. Deleting the variable and running Deploy goes back to the version in the code.
+- **Stop asking:** set the repository variable `TERMS_VERSION` to `off` the same way and run the **Deploy** workflow. What people already agreed to stays recorded.
 
 ## Day to day
 

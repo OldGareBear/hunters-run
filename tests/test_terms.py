@@ -27,7 +27,14 @@ def on(monkeypatch):
     base_settings.cache_clear()
 
 
-def test_off_until_a_version_is_set(client_for, client):
+def test_the_code_sets_the_version_and_off_turns_it_off(client_for, client, monkeypatch):
+    monkeypatch.setenv("TERMS_VERSION", "")
+    base_settings.cache_clear()
+    try:
+        assert terms.version() == terms.DEFAULT_VERSION
+    finally:
+        monkeypatch.setenv("TERMS_VERSION", "off")
+        base_settings.cache_clear()
     board = client_for(Role.BOARD)
     assert not terms.on()
     assert board.get("/documents").status_code == 200
@@ -35,12 +42,26 @@ def test_off_until_a_version_is_set(client_for, client):
     assert 'href="/terms"' not in board.get("/documents").text
 
 
-def test_the_placeholder_text_keeps_it_off(monkeypatch, client_for):
+def test_the_repository_ships_real_text(monkeypatch):
+    terms._text_ready.cache_clear()
+    try:
+        assert terms._text_ready()
+        for name in terms.PAGES:
+            text = (terms.LEGAL_DIR / name).read_text()
+            assert "[" not in text and "Lawyer" not in text, name  # no blanks or notes left
+    finally:
+        terms._text_ready.cache_clear()
+
+
+def test_placeholder_text_keeps_it_off(monkeypatch, tmp_path, client_for):
+    for name in terms.PAGES:
+        (tmp_path / name).write_text("<p data-placeholder>Coming soon.</p>")
+    monkeypatch.setattr(terms, "LEGAL_DIR", tmp_path)
     terms._text_ready.cache_clear()
     monkeypatch.setenv("TERMS_VERSION", "2026-12-01")
     base_settings.cache_clear()
     try:
-        assert not terms._text_ready()  # the repository ships placeholders
+        assert not terms._text_ready()
         assert not terms.on()
         assert client_for(Role.BOARD).get("/documents").status_code == 200
     finally:
@@ -91,6 +112,8 @@ def test_signed_out_people_can_read_the_terms(client, on):
     page = client.get("/terms")
     assert page.status_code == 200 and "Terms of Service" in page.text and "2026-12-01" in page.text
     assert 'id="user-terms"' in page.text
+    assert "Limitation of liability" in page.text and "14. User Terms" in page.text
+    assert "Subprocessors" in client.get("/privacy").text
     assert client.get("/privacy").status_code == 200
     assert client.get("/agree", follow_redirects=False).headers["location"].startswith("/login")
     assert 'href="/privacy"' in client.get("/login").text

@@ -25,12 +25,16 @@ log = logging.getLogger(__name__)
 LEGAL_DIR = Path(__file__).resolve().parent.parent / "templates" / "legal"
 PAGES = ("_terms.html", "_privacy.html", "_user_terms.html")
 PLACEHOLDER = "data-placeholder"  # marks the stand-in text the repository ships with
+# The version of the text in app/templates/legal/, used when TERMS_VERSION is empty. Change
+# it whenever that text changes, so everyone is asked to agree again. TERMS_VERSION set to
+# another name overrides it, and "off" turns the agree step off.
+DEFAULT_VERSION = "2026-11-28"
 
 
 @lru_cache
 def _text_ready() -> bool:
     waiting = [n for n in PAGES if PLACEHOLDER in (LEGAL_DIR / n).read_text()]
-    if waiting and base_settings().terms_version.strip():
+    if waiting and base_settings().terms_version.strip().lower() != "off":
         log.warning("TERMS_VERSION is set but %s still hold placeholder text", ", ".join(waiting))
     return not waiting
 
@@ -38,7 +42,9 @@ def _text_ready() -> bool:
 def version() -> str:
     """The version everyone must agree to, or "" while the step is off."""
     v = base_settings().terms_version.strip()
-    return v if v and _text_ready() else ""
+    if v.lower() == "off":
+        return ""
+    return (v or DEFAULT_VERSION) if _text_ready() else ""
 
 
 def on() -> bool:
