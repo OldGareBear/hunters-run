@@ -159,7 +159,8 @@ class Settings(BaseSettings):
     # A new HOA's free first month, in days (app/services/trial.py); 0 turns it off.
     trial_days: int = Field(default=30, ge=0, le=365)
     # The version of the Terms of Service and Privacy Policy (app/services/terms.py), like
-    # 2026-12-01. Empty keeps the "I agree" step off; changing it asks everyone again.
+    # 2026-12-01. Empty uses the version in app/services/terms.py, "off" turns the "I agree"
+    # step off, and a new name asks everyone again.
     terms_version: str = Field(default="", max_length=40)
     # Who hears about each new sign-up, comma separated.
     signup_notify_emails: str = ""

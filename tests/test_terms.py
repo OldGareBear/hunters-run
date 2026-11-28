@@ -27,7 +27,14 @@ def on(monkeypatch):
     base_settings.cache_clear()
 
 
-def test_off_until_a_version_is_set(client_for, client):
+def test_the_code_sets_the_version_and_off_turns_it_off(client_for, client, monkeypatch):
+    monkeypatch.setenv("TERMS_VERSION", "")
+    base_settings.cache_clear()
+    try:
+        assert terms.version() == terms.DEFAULT_VERSION
+    finally:
+        monkeypatch.setenv("TERMS_VERSION", "off")
+        base_settings.cache_clear()
     board = client_for(Role.BOARD)
     assert not terms.on()
     assert board.get("/documents").status_code == 200

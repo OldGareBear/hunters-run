@@ -136,7 +136,7 @@ variable "signup_by_request" {
 }
 
 variable "terms_version" {
-  description = "Optional: the version of the Terms of Service and Privacy Policy everyone agrees to, like 2026-12-01. Empty keeps the agree step off."
+  description = "Optional: the version of the Terms of Service and Privacy Policy everyone agrees to, like 2026-12-01. Empty uses the version in the code, and off turns the agree step off."
   type        = string
   default     = ""
 }
