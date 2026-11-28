@@ -3,18 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
   <title>{% block title %}{{ platform_name }}{% endblock %} · {{ platform_name }}</title>
-  <link rel="icon" type="image/png" href="{{ icon_data() }}">
+  <link rel="icon" type="image/svg+xml" href="{{ platform_icon_data() }}">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="{{ asset('app.css') }}">
+  <link rel="stylesheet" href="{{ asset('platform.css') }}">
   {% block head %}{% endblock %}
 </head>
-<body>
-<header class="topbar">
-  <a class="brand" href="/">{{ platform_name }}</a>
+<body class="platform">
+<a class="skip" href="#main">Skip to main content</a>
+<header class="site-head">
+  <a class="logo" href="/"><img src="{{ asset('platform/mark.svg') }}" alt="" width="40" height="40"><span>{{ platform_name }}</span></a>
+  {% block head_links %}{% endblock %}
 </header>
-<main class="page">
+<main class="page" id="main">
   {% block content %}{% endblock %}
 </main>
+<footer class="site-foot">
+  <a class="logo small" href="/"><img src="{{ asset('platform/mark.svg') }}" alt="" width="28" height="28"><span>{{ platform_name }}</span></a>
+  <p class="muted small">A calm home for your HOA's documents, answers and everyday work.</p>
+</footer>
 </body>
 </html>

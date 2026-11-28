@@ -1,21 +1,40 @@
 {% extends "platform/base.html" %}
-{% block title %}A portal for your HOA's board and homeowners{% endblock %}
+{% block title %}A calm home for your HOA{% endblock %}
 {% block head %}<script src="{{ asset('wake.js') }}" defer></script>{% endblock %}
+{% block head_links %}
+<nav class="head-links" aria-label="On this page">
+  <a href="#how">How it works</a>
+  {% if open %}<a class="button primary" href="/start">Start your portal</a>{% endif %}
+</nav>
+{% endblock %}
 {% block content %}
-<div class="landing">
-  <section class="hero">
-    <h1>Your HOA's documents, answers and paperwork, in one place</h1>
-    <p class="lede">{{ platform_name }} gives your board a private portal: every governing document where people can find it, an assistant that answers homeowners' questions from those documents, and the routine work of running an association, handled.</p>
-    {% if open %}
-    <p><a class="button primary" href="/start">Start your HOA's portal</a></p>
-    <p class="muted small">Free to try while we're getting started. No card needed.</p>
-    {% else %}
-    <p class="muted">We're not taking new HOAs just yet. Please check back soon.</p>
-    {% endif %}
+<div class="landing2">
+  <section class="hero2">
+    <div class="hero-text">
+      <p class="eyebrow">For HOA boards and homeowners</p>
+      <h1>Your HOA's documents, answers and paperwork, in one calm place</h1>
+      <p class="lede">{{ platform_name }} gives your board a private portal: every governing document where people can find it, an assistant that answers homeowners' questions from those documents, and the routine work of running an association, handled.</p>
+      {% if open %}
+      <p class="ctas"><a class="button primary big" href="/start">Start your HOA's portal</a> <a class="button big" href="#how">See how it works</a></p>
+      <p class="muted small">Free to try while we're getting started. No card needed.</p>
+      {% else %}
+      <p class="muted">We're not taking new HOAs just yet. Please check back soon.</p>
+      {% endif %}
+    </div>
+    <figure class="hero-art">
+      {% set photo = hero_photo() %}
+      {% if photo %}
+      <img src="{{ photo.url }}" alt="{{ photo.alt }}" width="640" height="480">
+      {% if photo.credit %}<figcaption class="muted small">{{ photo.credit }}</figcaption>{% endif %}
+      {% else %}
+      <img src="{{ asset('platform/hero.svg') }}" alt="" width="640" height="480">
+      {% endif %}
+    </figure>
   </section>
 
-  <section class="features">
-    <div class="card">
+  <section class="features2" aria-label="What it does">
+    <article class="feature">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10l2 2h6.5A1.5 1.5 0 0 1 20 7.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5Z"/><path d="M8 12h8M8 15.5h5"/></svg>
       <h2>For the board</h2>
       <ul>
         <li>Bylaws, rules, minutes and budgets in one library, filed by year.</li>
@@ -23,8 +42,9 @@
         <li>A weekly email with what's due, from your duty calendar and recent minutes.</li>
         <li>Announcements to every homeowner, and a shared board calendar.</li>
       </ul>
-    </div>
-    <div class="card">
+    </article>
+    <article class="feature">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z"/><path d="M8.5 9.5h7M8.5 12.5h4"/></svg>
       <h2>Hunter, your HOA's assistant</h2>
       <ul>
         <li>Homeowners ask in plain words: "Can I put up a fence?" "When is the pool open?"</li>
@@ -32,31 +52,52 @@
         <li>When it can't answer, it passes the question to management with the context.</li>
         <li>Only people with an account can use it.</li>
       </ul>
-    </div>
-    <div class="card">
+    </article>
+    <article class="feature">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11 12 4l8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/></svg>
       <h2>For homeowners</h2>
       <ul>
         <li>Book the clubhouse, courts and other amenities online.</li>
         <li>Fill in forms, like architectural requests, without printing anything.</li>
         <li>Find the document they need without emailing the board.</li>
       </ul>
+    </article>
+  </section>
+
+  <section class="band">
+    <div class="band-text">
+      <h2>Answers people can check</h2>
+      <p>Hunter reads your HOA's own documents and points to the passage behind every answer, so a homeowner can see it for themselves. Questions it can't answer go to management, with what was asked.</p>
+    </div>
+    <div class="chat-sample" aria-label="An example question and answer">
+      <p class="eyebrow">An example</p>
+      <p class="bubble ask">Can I paint my front door blue?</p>
+      <p class="bubble answer">Yes, if it's one of the approved colours. A colour change needs an architectural request first, and the form is on the Forms page.<span class="source">Architectural guidelines, section 3</span></p>
     </div>
   </section>
 
-  <section class="card">
-    <h2>Want us to do the setup?</h2>
-    <p>Most boards have decades of paper and scans spread across inboxes and drives. We can do the work for you: scan and read old documents so they're searchable, sort them into folders, and get your board and homeowners invited. Tell us what you have when you sign up and we'll quote it.</p>
+  <section class="band setup">
+    <div class="band-text">
+      <h2>Want us to do the setup?</h2>
+      <p>Most boards have decades of paper and scans spread across inboxes and drives. We can do the work for you: scan and read old documents so they're searchable, sort them into folders, and get your board and homeowners invited. Tell us what you have when you sign up and we'll quote it.</p>
+    </div>
   </section>
 
-  <section class="card">
+  <section class="how" id="how">
     <h2>How it works</h2>
-    <ol class="steps">
+    <ol class="steps2">
       <li><strong>Sign up</strong> with your HOA's name and the web address you'd like, such as yourhoa.{{ domain }}.</li>
       <li><strong>Confirm your email</strong> and choose your password. You're the portal's first administrator.</li>
       <li><strong>Bring in your documents.</strong> Tell us where they live and we'll help you move them in, or do it for you.</li>
       <li><strong>Invite your board and homeowners</strong> when you're ready.</li>
     </ol>
-    {% if open %}<p><a class="button primary" href="/start">Start your HOA's portal</a></p>{% endif %}
   </section>
+
+  {% if open %}
+  <section class="closing">
+    <h2>Give your board a calmer year</h2>
+    <p><a class="button primary big" href="/start">Start your HOA's portal</a></p>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}
