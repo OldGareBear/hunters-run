@@ -3,6 +3,10 @@
 {% block content %}
 <section class="card narrow">
   <h1>This link doesn't work anymore</h1>
+  {% if owner_link %}
+  <p>Request links work for 30 days. The newest request email has a fresh one.</p>
+  {% else %}
   <p>Sign-up links work once and expire after 2 days. <a href="/start">Start again</a>.</p>
+  {% endif %}
 </section>
 {% endblock %}

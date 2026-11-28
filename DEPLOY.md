@@ -355,7 +355,7 @@ To turn it off, set `"DROPBOX_CAN_ADD": "false"` in the secret the way step 12 a
 
 ### 14. Optional: let new HOAs sign up
 
-Your domain itself (and `www` under it) shows a page where a board member starts their own HOA's portal: they give its name, the name for its address and their email, follow the link they're emailed, and become its first administrator at `https://NAME.your-domain.com`. You get an email for each one. Hunter isn't on these pages, so nobody reaches it without an account; a new HOA starts with a $2 a month Hunter budget, which `set-community` changes with `CHAT_MONTHLY_BUDGET_USD`, and at most 10 sign-ups start in any 24 hours. A new HOA sends its invitations and resets from this address until it has its own mail. This needs step 9's `WEB_DOMAIN` first.
+Your domain itself (and `www` under it) shows a page where a board member asks to start their own HOA's portal. They give their name and email, the HOA's name, roughly how many homes it has, whether a management company runs it and how they heard about you. You get an email for each request, with a private link that opens it; pressing **Approve and send the link** there (with the web address you'd like them to have) emails them the sign-up link, and they become its first administrator at `https://NAME.your-domain.com` when they follow it. **Decline** sends nothing. Each email also links to a list of every request. These links work for 30 days and anyone holding one can approve, so don't forward them. If someone arrives from an ad, the request keeps the link's `utm_source`, `utm_campaign` and other `utm_` parts (and Google's `gclid`), so you can see which ad brought each one; the referring site is kept too when the browser sends it. Hunter isn't on these pages, so nobody reaches it without an account; a new HOA starts with a $2 a month Hunter budget, which `set-community` changes with `CHAT_MONTHLY_BUDGET_USD`, and at most 10 sign-ups start in any 24 hours. A new HOA sends its invitations and resets from this address until it has its own mail. This needs step 9's `WEB_DOMAIN` first.
 
 The platform sends from an address on your own domain through Amazon SES, or from a Gmail account of its own. Each HOA's own mail stays as it is either way: `EMAIL_PROVIDER` isn't touched. Use one of the two ways below.
 
@@ -372,7 +372,7 @@ Use this once your domain is in SES ([step 6](#6-optional-send-through-amazon-se
    aws sesv2 get-account --region us-east-1 --query ProductionAccessEnabled
    ```
    In the sandbox, sign-up emails reach only addresses verified in SES, so nobody else can sign up yet. Step 6's third step says how to ask for production access, and how to verify your own address to try sign-up with in the meantime.
-3. Set the platform's address, with the platform's name and any address on the domain (nothing has to be created for it), and where to tell you about each new HOA:
+3. Set the platform's address, with the platform's name and any address on the domain (nothing has to be created for it), and where to send each access request:
    ```
    cd ~/hunters-run && git checkout -q main && git pull -q
    gh variable set PLATFORM_EMAIL_PROVIDER --body ses
@@ -380,7 +380,7 @@ Use this once your domain is in SES ([step 6](#6-optional-send-through-amazon-se
    gh variable set SIGNUP_NOTIFY_EMAILS --body "you@example.com"
    ```
    The name is what the sign-up pages call the platform. Or set the same three in GitHub, under the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**. If you set `PLATFORM_SMTP_USERNAME` the Gmail way before, it isn't used now; `gh variable delete PLATFORM_SMTP_USERNAME` removes it.
-4. Run the **Deploy** workflow from the Actions tab. It adds the domain's own address (`your-domain.com`, at no cost); `www.your-domain.com` already reaches the portal. Open `https://your-domain.com`: it offers **Start your HOA's portal**.
+4. Run the **Deploy** workflow from the Actions tab. It adds the domain's own address (`your-domain.com`, at no cost); `www.your-domain.com` already reaches the portal. Open `https://your-domain.com`: it offers **Request access**.
 
 #### With a Gmail account of its own
 
@@ -401,8 +401,10 @@ Use this once your domain is in SES ([step 6](#6-optional-send-through-amazon-se
 3. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, and add three variables:
    - `PLATFORM_EMAIL_FROM`: the platform's name and the new Gmail address, like `Acme Commons <acmecommons@gmail.com>`. The name is what the sign-up pages call the platform.
    - `PLATFORM_SMTP_USERNAME`: the new Gmail address alone.
-   - `SIGNUP_NOTIFY_EMAILS`: where to tell you about each new HOA.
-4. Run the **Deploy** workflow from the Actions tab. It reads the new secret and adds the domain's own address (`your-domain.com`, at no cost); `www.your-domain.com` already reaches the portal. Open `https://your-domain.com`: it offers **Start your HOA's portal**.
+   - `SIGNUP_NOTIFY_EMAILS`: where to send each access request.
+4. Run the **Deploy** workflow from the Actions tab. It reads the new secret and adds the domain's own address (`your-domain.com`, at no cost); `www.your-domain.com` already reaches the portal. Open `https://your-domain.com`: it offers **Request access**.
+
+To let anyone sign up straight away without asking, add the variable `SIGNUP_BY_REQUEST` with the value `false` and run the Deploy workflow; the page then offers **Start your HOA's portal**, and you still get an email for each new HOA. Delete the variable to go back to requests.
 
 To close sign-up, add the variable `SIGNUPS_PER_DAY` with the value `0` and run the Deploy workflow; the page then says you're not taking new HOAs. Delete the variable to open it again (10 a day). HOAs that already signed up keep working and keep sending from the platform's address. `./scripts/portal.sh communities` lists them.
 

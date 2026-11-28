@@ -87,6 +87,32 @@ class SignupRequest(Base):
     terms_accepted_at: Mapped[datetime | None] = _ts(nullable=True)
 
 
+class AccessRequest(Base):
+    """Someone asking to try the portal for their HOA (app/access.py). The owner approves
+    it, which sends them the sign-up link. Belongs to no community."""
+
+    __tablename__ = "access_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    full_name: Mapped[str] = mapped_column(String(200), default="")
+    hoa_name: Mapped[str] = mapped_column(String(200))
+    slug: Mapped[str] = mapped_column(String(63), default="")  # the web address they'd like
+    homes: Mapped[int | None] = mapped_column(Integer)
+    managed: Mapped[str] = mapped_column(String(20), default="")  # self | company | unsure
+    heard: Mapped[str] = mapped_column(String(40), default="")  # how they found us
+    heard_other: Mapped[str] = mapped_column(String(200), default="")
+    wants: Mapped[str] = mapped_column(Text, default="")
+    # Where they came from: utm_* parameters and the referring site, if any.
+    source: Mapped[dict] = mapped_column(JSON, default=dict)
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    terms_version: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    terms_accepted_at: Mapped[datetime | None] = _ts(nullable=True)
+    created_at: Mapped[datetime] = _ts(default=utcnow, index=True)
+    decided_at: Mapped[datetime | None] = _ts(nullable=True)
+    decision: Mapped[str] = mapped_column(String(20), default="")  # approved | declined
+
+
 class User(CommunityOwned, Base):
     __tablename__ = "users"
     __table_args__ = (UniqueConstraint("community_id", "email"),)

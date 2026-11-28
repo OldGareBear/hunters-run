@@ -41,6 +41,7 @@ jobs:
       TF_VAR_signups_per_day: ${{ vars.SIGNUPS_PER_DAY }}
       TF_VAR_trial_days: ${{ vars.TRIAL_DAYS }}
       TF_VAR_terms_version: ${{ vars.TERMS_VERSION }}
+      TF_VAR_signup_by_request: ${{ vars.SIGNUP_BY_REQUEST }}
       TF_VAR_dropbox_connect: ${{ vars.DROPBOX_CONNECT }}
       TF_VAR_stripe_plan_price_id: ${{ vars.STRIPE_PLAN_PRICE_ID }}
       TF_VAR_stripe_setup_price_id: ${{ vars.STRIPE_SETUP_PRICE_ID }}

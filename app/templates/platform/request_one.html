@@ -1,0 +1,38 @@
+{% extends "platform/base.html" %}
+{% block title %}Request from {{ req.hoa_name }}{% endblock %}
+{% block head %}<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>{{ req.hoa_name }}</h1>
+  {% include "_errors.html" %}
+  {% if done == "approved" %}<p class="flash" role="status">Approved. We emailed {{ req.email }} the link to start their portal.</p>{% endif %}
+  {% if done == "declined" %}<p class="flash" role="status">Declined. Nothing was sent to {{ req.email }}.</p>{% endif %}
+  <dl class="facts">
+    <dt>From</dt><dd>{{ req.full_name }}, {{ req.email }}</dd>
+    <dt>Homes</dt><dd>{{ req.homes or "Not given" }}</dd>
+    <dt>Run by</dt><dd>{{ managed }}</dd>
+    <dt>Found us</dt><dd>{{ heard }}{% if req.heard_other %} ({{ req.heard_other }}){% endif %}</dd>
+    {% if req.source %}<dt>Came from</dt><dd>{% for k, v in req.source.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+    <dt>Asked</dt><dd>{{ req.created_at.strftime("%b %-d, %Y") }}</dd>
+    {% if req.wants %}<dt>What would help most</dt><dd>{{ req.wants }}</dd>{% endif %}
+  </dl>
+  {% if req.decision %}
+  <p class="muted">This request was {{ req.decision }}{% if req.decided_at %} on {{ req.decided_at.strftime("%b %-d, %Y") }}{% endif %}.</p>
+  {% else %}
+  <form method="post" action="/requests/{{ token }}/approve">
+    {{ csrf_input(request) }}
+    <label>Their web address
+      <span class="addr"><input name="slug" value="{{ slug }}" pattern="[a-z][a-z0-9\-]{1,28}[a-z0-9]" maxlength="30" autocapitalize="none" spellcheck="false" required><span class="muted">.{{ domain }}</span></span>
+    </label>
+    <p class="muted small">Approving emails {{ req.email }} a link to create their portal at this address. Their free month starts when they do.</p>
+    <button class="primary">Approve and send the link</button>
+  </form>
+  <form method="post" action="/requests/{{ token }}/decline">
+    {{ csrf_input(request) }}
+    <button>Decline</button>
+  </form>
+  <p class="muted small">Declining sends nothing. To tell them why, reply to the request email.</p>
+  {% endif %}
+  <p><a href="{{ all_link }}">Every request</a></p>
+</section>
+{% endblock %}
