@@ -4,7 +4,7 @@
 {% block head_links %}
 <nav class="head-links" aria-label="On this page">
   <a href="#how">How it works</a>
-  {% if open %}<a class="button primary" href="/start">Start your portal</a>{% endif %}
+  {% if open %}<a class="button primary" href="/start{{ carry }}">{{ cta_short }}</a>{% endif %}
 </nav>
 {% endblock %}
 {% block content %}
@@ -15,7 +15,7 @@
       <h1>Your HOA's documents, answers and paperwork, in one place</h1>
       <p class="lede">{{ platform_name }} gives your board a private portal: every governing document where people can find it, an assistant that answers homeowners' questions from those documents, and the routine work of running an association, handled.</p>
       {% if open %}
-      <p class="ctas"><a class="button primary big" href="/start">Start your HOA's portal</a> <a class="button big" href="#how">See how it works</a></p>
+      <p class="ctas"><a class="button primary big" href="/start{{ carry }}">{{ cta }}</a> <a class="button big" href="#how">See how it works</a></p>
       <p class="muted small">{% if free_days() %}Free for your first {% if free_days() == 30 %}month{% else %}{{ free_days() }} days{% endif %}. No card needed.{% else %}No card needed.{% endif %}</p>
       {% else %}
       <p class="muted">We're not taking new HOAs just yet. Please check back soon.</p>
@@ -79,14 +79,18 @@
   <section class="band setup">
     <div class="band-text">
       <h2>Want us to do the setup?</h2>
-      <p>Most boards have decades of paper and scans spread across inboxes and drives. We can do the work for you: scan and read old documents so they're searchable, sort them into folders, and get your board and homeowners invited. Tell us what you have when you sign up and we'll quote it.</p>
+      <p>Most boards have decades of paper and scans spread across inboxes and drives. We can do the work for you: scan and read old documents so they're searchable, sort them into folders, and get your board and homeowners invited. Tell us what you have when you {{ 'ask' if by_request else 'sign up' }} and we'll quote it.</p>
     </div>
   </section>
 
   <section class="how" id="how">
     <h2>How it works</h2>
     <ol class="steps2">
+      {% if by_request %}
+      <li><strong>Request access</strong> with your HOA's name and a little about it. We'll email you a link to start, with the web address you'd like, such as yourhoa.{{ domain }}.</li>
+      {% else %}
       <li><strong>Sign up</strong> with your HOA's name and the web address you'd like, such as yourhoa.{{ domain }}.</li>
+      {% endif %}
       <li><strong>Confirm your email</strong> and choose your password. You're the portal's first administrator.</li>
       <li><strong>Bring in your documents.</strong> Tell us where they live and we'll help you move them in, or do it for you.</li>
       <li><strong>Invite your board and homeowners</strong> when you're ready.</li>
@@ -96,7 +100,7 @@
   {% if open %}
   <section class="closing">
     <h2>Spend less of your board's time on paperwork</h2>
-    <p><a class="button primary big" href="/start">Start your HOA's portal</a></p>
+    <p><a class="button primary big" href="/start{{ carry }}">{{ cta }}</a></p>
     <p class="muted small">{% if free_days() %}Free for your first {% if free_days() == 30 %}month{% else %}{{ free_days() }} days{% endif %}. No card needed.{% else %}No card needed.{% endif %}</p>
   </section>
   {% endif %}

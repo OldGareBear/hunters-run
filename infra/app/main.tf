@@ -72,6 +72,7 @@ locals {
     SIGNUPS_PER_DAY            = var.signups_per_day
     TRIAL_DAYS                 = var.trial_days
     TERMS_VERSION              = var.terms_version
+    SIGNUP_BY_REQUEST          = var.signup_by_request
     DROPBOX_CONNECT            = var.dropbox_connect
     # Payments on Stripe's page (DEPLOY.md, step 17); its keys are in the secret.
     STRIPE_PLAN_PRICE_ID  = var.stripe_plan_price_id

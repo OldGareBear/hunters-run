@@ -22,7 +22,7 @@ import re
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 from fastapi import Depends, FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -32,6 +32,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app import access
 from app.config import Settings, base_settings
 from app.db import get_db, session_factory, utcnow
 from app.email.providers import EmailSendError, OutgoingEmail, provider_for
@@ -79,13 +80,15 @@ def platform_settings() -> Settings:
     return s.model_copy(update=s.platform_mail)
 
 
-def _send(to: str, subject: str, template: str, **ctx) -> None:
+def _send(to: str, subject: str, template: str, reply_to: str = "", **ctx) -> None:
     s = platform_settings()
     # The layout names the sender as hoa_name: here, the platform.
     ctx = {"platform_name": s.platform_name, "hoa_name": s.platform_name, **ctx}
     text = _mail.get_template(f"{template}.txt").render(**ctx)
     html = _mail.get_template(f"{template}.html").render(**ctx)
-    provider_for(s).send(OutgoingEmail(to=to, subject=subject, text=text, html=html))
+    provider_for(s).send(
+        OutgoingEmail(to=to, subject=subject, text=text, html=html, reply_to=reply_to)
+    )
 
 
 # --- What a sign-up checks ------------------------------------------------------------
@@ -109,6 +112,19 @@ def clean_slug(value: str) -> str:
     if slug in RESERVED:
         raise SignupError(f"{slug} is taken. Try another name.")
     return slug
+
+
+def parse_homes(homes: str) -> int | None:
+    """The number of homes someone typed, or None. Raises SignupError."""
+    if not (homes or "").strip():
+        return None
+    try:
+        count = int(homes.strip().replace(",", ""))
+    except ValueError:
+        raise SignupError("Enter the number of homes as a number, or leave it empty.") from None
+    if not 1 <= count <= 100_000:
+        raise SignupError("Enter the number of homes as a number, or leave it empty.")
+    return count
 
 
 def address_for(slug: str) -> str:
@@ -140,8 +156,10 @@ def start_signup(
     wants: str,
     ip: str,
     agreed: bool = False,
+    approved: bool = False,
 ) -> None:
-    """Check the request, record it and email its link. Raises SignupError."""
+    """Check the request, record it and email its link. Raises SignupError. approved: the
+    owner let this one in (app/access.py), so the day's limits don't apply."""
     from app.services import terms
     from app.services.accounts import AccountError, normalise_email
 
@@ -156,17 +174,11 @@ def start_signup(
     slug = clean_slug(slug)
     if slug_taken(db, slug):
         raise SignupError(f"{slug}.{domain()} is taken. Try another name.")
-    count = None
-    if (homes or "").strip():
-        try:
-            count = int(homes.strip().replace(",", ""))
-        except ValueError:
-            raise SignupError("Enter the number of homes as a number, or leave it empty.") from None
-        if not 1 <= count <= 100_000:
-            raise SignupError("Enter the number of homes as a number, or leave it empty.")
-    if terms.on() and not agreed:
+    count = parse_homes(homes)
+    if terms.on() and not agreed and not approved:
+        # Someone the owner let in agrees when they create their account instead.
         raise SignupError("Tick the box to agree to the Terms of Service and Privacy Policy.")
-    if (
+    if not approved and (
         _count(db) >= s.signups_per_day
         or _count(db, SignupRequest.email == email) >= PER_EMAIL_PER_DAY
         or (ip and _count(db, SignupRequest.ip == ip) >= PER_IP_PER_DAY)
@@ -184,15 +196,18 @@ def start_signup(
         token_hash=hash_token(token),
         expires_at=utcnow() + timedelta(hours=LINK_HOURS),
     )
-    if terms.on():
+    if terms.on() and agreed:
         terms.record(req)
     db.add(req)
     db.flush()
     try:
         _send(
             email,
-            f"Confirm your email to start {hoa_name}",
+            f"Start {hoa_name}'s portal" if approved else f"Confirm your email to start {hoa_name}",
             "signup_confirm",
+            # Someone the owner let in can write back to the owner.
+            reply_to=s.signup_notify_emails.strip() if approved else "",
+            approved=approved,
             name=_clean(full_name, 200),
             new_hoa=hoa_name,
             address=address_for(slug),
@@ -331,15 +346,50 @@ def create_platform_app() -> FastAPI:
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     protected = [Depends(csrf_protect)]
 
+    def _source(request: Request) -> dict[str, str]:
+        return access.source_from(request.query_params, request.headers.get("referer", ""))
+
     @app.get("/")
     def home(request: Request):
-        return _page(request, "home.html", open=base_settings().signup_open)
+        source = _source(request)
+        return _page(
+            request,
+            "home.html",
+            open=base_settings().signup_open,
+            by_request=access.by_request(),
+            carry=access.carry(source),
+            cta="Request access" if access.by_request() else "Start your HOA's portal",
+            cta_short="Request access" if access.by_request() else "Start your portal",
+        )
 
     @app.get("/start")
     def start_form(request: Request):
         if not base_settings().signup_open:
             return _page(request, "closed.html")
+        if access.by_request():
+            return _request_form(request, form={}, source=_source(request))
         return _page(request, "start.html", form={})
+
+    def _request_form(request, form, source, status_code=200, errors=(), agreed=False):
+        return _page(
+            request,
+            "request.html",
+            status_code,
+            form=form,
+            source=source,
+            agreed=agreed,
+            errors=list(errors),
+            managed_options=access.MANAGED,
+            heard_options=access.HEARD,
+        )
+
+    def _ask(request: Request, db: Session, form: dict, agree: str):
+        source = access.source_from(form.pop("source"))
+        try:
+            access.ask(db, **form, source=source, ip=client_ip(request), agreed=bool(agree))
+        except access.AccessError as exc:
+            return _request_form(request, form, source, 400, [str(exc)], bool(agree))
+        return _page(request, "request_sent.html", email=form["email"].strip())
 
     @app.post("/start", dependencies=protected)
     def start(
@@ -350,12 +400,31 @@ def create_platform_app() -> FastAPI:
         slug: str = Form(""),
         homes: str = Form(""),
         wants: str = Form(""),
+        managed: str = Form(""),
+        heard: str = Form(""),
+        heard_other: str = Form(""),
+        source: str = Form(""),  # hidden; where they came from, as a query string
         agree: str = Form(""),
         website: str = Form(""),  # hidden; people leave it empty
         db: Session = Depends(get_db),
     ):
         if not base_settings().signup_open:
             return _page(request, "closed.html")
+        if access.by_request():
+            if website.strip():
+                return _page(request, "request_sent.html", email=email)
+            form = {
+                "email": email,
+                "full_name": full_name,
+                "hoa_name": hoa_name,
+                "slug": slug,
+                "homes": homes,
+                "managed": managed,
+                "heard": heard,
+                "heard_other": heard_other,
+                "wants": wants,
+            }
+            return _ask(request, db, {**form, "source": dict(parse_qsl(source[:2000]))}, agree)
         form = {
             "email": email,
             "full_name": full_name,
@@ -403,6 +472,76 @@ def create_platform_app() -> FastAPI:
         except SignupError as exc:
             return _page(request, "start.html", 409, form={}, errors=[str(exc)])
         return RedirectResponse(link, status_code=303)
+
+    # --- The owner's private links (access requests) ----------------------------------
+
+    def _named(db: Session, token: str):
+        """The request a private link names, 0 for the list, or None when it doesn't work."""
+        from app.models import AccessRequest
+
+        try:
+            rid = access.read_link(token)
+        except access.AccessError:
+            return None
+        if rid == 0:
+            return 0
+        return db.get(AccessRequest, rid)
+
+    def _one(request, db, token, req, status_code=200, errors=(), done=""):
+        return _page(
+            request,
+            "request_one.html",
+            status_code,
+            req=req,
+            token=token,
+            errors=list(errors),
+            done=done,
+            slug=req.slug or access.suggest_slug(req.hoa_name),
+            managed=access.MANAGED.get(req.managed, "Not given"),
+            heard=access.HEARD.get(req.heard, "Not given"),
+            all_link=access.link_for(None),
+        )
+
+    @app.get("/requests/{token}")
+    def request_view(request: Request, token: str, db: Session = Depends(get_db)):
+        req = _named(db, token)
+        if req is None:
+            return _page(request, "invalid_link.html", 404, owner_link=True)
+        if req == 0:
+            rows = [(r, access.link_for(r)) for r in access.pending(db)]
+            return _page(
+                request,
+                "requests.html",
+                rows=rows,
+                managed=access.MANAGED,
+                heard=access.HEARD,
+            )
+        return _one(request, db, token, req)
+
+    @app.post("/requests/{token}/approve", dependencies=protected)
+    def request_approve(
+        request: Request, token: str, slug: str = Form(""), db: Session = Depends(get_db)
+    ):
+        req = _named(db, token)
+        if not req:
+            return _page(request, "invalid_link.html", 404, owner_link=True)
+        try:
+            access.approve(db, req, slug)
+        except access.AccessError as exc:
+            req = db.get(type(req), req.id)
+            return _one(request, db, token, req, 400, [str(exc)])
+        return _one(request, db, token, db.get(type(req), req.id), done="approved")
+
+    @app.post("/requests/{token}/decline", dependencies=protected)
+    def request_decline(request: Request, token: str, db: Session = Depends(get_db)):
+        req = _named(db, token)
+        if not req:
+            return _page(request, "invalid_link.html", 404, owner_link=True)
+        try:
+            access.decline(db, req)
+        except access.AccessError as exc:
+            return _one(request, db, token, req, 400, [str(exc)])
+        return _one(request, db, token, req, done="declined")
 
     @app.post("/stripe/webhook")
     async def stripe_webhook(request: Request):

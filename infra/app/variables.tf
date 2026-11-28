@@ -129,6 +129,12 @@ variable "trial_days" {
   default     = ""
 }
 
+variable "signup_by_request" {
+  description = "Optional: false lets new HOAs sign up straight away; empty or true has them request access, and you approve each one."
+  type        = string
+  default     = ""
+}
+
 variable "terms_version" {
   description = "Optional: the version of the Terms of Service and Privacy Policy everyone agrees to, like 2026-12-01. Empty keeps the agree step off."
   type        = string

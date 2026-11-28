@@ -1,0 +1,30 @@
+{% extends "platform/base.html" %}
+{% block title %}Access requests{% endblock %}
+{% block head %}<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Access requests</h1>
+  {% if rows %}
+  <div class="table-scroll">
+  <table>
+    <thead><tr><th>HOA</th><th>Homes</th><th>Run by</th><th>Found us</th><th>Came from</th><th>Asked</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for req, link in rows %}
+    <tr>
+      <td><a href="{{ link }}">{{ req.hoa_name }}</a><br><span class="muted small">{{ req.full_name }}</span></td>
+      <td>{{ req.homes or "" }}</td>
+      <td>{{ managed.get(req.managed, "") }}</td>
+      <td>{{ heard.get(req.heard, "") }}</td>
+      <td class="small">{{ req.source.get("utm_campaign") or req.source.get("utm_source") or req.source.get("referrer") or "" }}</td>
+      <td>{{ req.created_at.strftime("%b %-d") }}</td>
+      <td>{{ req.decision | capitalize if req.decision else "Waiting" }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No requests yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

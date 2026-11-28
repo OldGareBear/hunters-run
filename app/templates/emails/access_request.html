@@ -1,0 +1,15 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p><strong>{{ req.full_name }}</strong> asked to try {{ platform_name }}.</p>
+<p><strong>HOA:</strong> {{ req.hoa_name }}<br>
+<strong>Homes:</strong> {{ req.homes or "not given" }}<br>
+<strong>Run by:</strong> {{ managed }}<br>
+<strong>Web address they'd like:</strong> {{ req.slug or "not given" }}<br>
+<strong>Email:</strong> {{ req.email }}<br>
+<strong>Found us:</strong> {{ heard }}{% if req.heard_other %} ({{ req.heard_other }}){% endif %}
+{% if req.source %}<br><strong>Came from:</strong> {% for k, v in req.source.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</p>
+{% if req.wants %}<p><strong>What would help most:</strong><br>{{ req.wants }}</p>{% endif %}
+<p><a href="{{ link }}" style="display:inline-block;background:#1f5f99;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Approve or decline</a></p>
+<p>Approving emails them the sign-up link. <a href="{{ all_link }}">See every request</a>.</p>
+<p style="font-size:13px;color:#5b6475">Reply to this email to write to them. These links work for 30 days; don't forward them, since anyone with one can approve.</p>
+{% endblock %}

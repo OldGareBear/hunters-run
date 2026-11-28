@@ -163,6 +163,9 @@ class Settings(BaseSettings):
     terms_version: str = Field(default="", max_length=40)
     # Who hears about each new sign-up, comma separated.
     signup_notify_emails: str = ""
+    # New HOAs ask for access and the owner approves each one (app/access.py); false lets
+    # anyone sign up straight away.
+    signup_by_request: bool = True
     # At most this many sign-ups are started in any 24 hours; 0 closes sign-up.
     signups_per_day: int = Field(default=10, ge=0)
     # A new HOA's Hunter budget, USD a month, until it's changed with set-community.

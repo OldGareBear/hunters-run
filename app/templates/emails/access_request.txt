@@ -1,0 +1,22 @@
+{{ req.full_name }} asked to try {{ platform_name }}.
+
+HOA: {{ req.hoa_name }}
+Homes: {{ req.homes or "not given" }}
+Run by: {{ managed }}
+Web address they'd like: {{ req.slug or "not given" }}
+Email: {{ req.email }}
+Found us: {{ heard }}{% if req.heard_other %} ({{ req.heard_other }}){% endif %}
+{% if req.source %}Came from: {% for k, v in req.source.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% endfor %}
+{% endif %}
+{% if req.wants %}
+What would help most:
+{{ req.wants }}
+{% endif %}
+
+Approve or decline (approving emails them the sign-up link):
+{{ link }}
+
+Every request:
+{{ all_link }}
+
+Reply to this email to write to them. These links work for 30 days; don't forward them, since anyone with one can approve.

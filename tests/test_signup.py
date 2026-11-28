@@ -31,6 +31,7 @@ def platform(monkeypatch):
     monkeypatch.setenv("WEB_DOMAIN", "example.org")
     monkeypatch.setenv("PLATFORM_EMAIL_FROM", "Acme Commons <hello@acme.example>")
     monkeypatch.setenv("SIGNUP_NOTIFY_EMAILS", "owner@acme.example")
+    monkeypatch.setenv("SIGNUP_BY_REQUEST", "false")  # tests/test_access.py covers requests
     base_settings.cache_clear()
     communities.clear_cache()
     yield base_settings()

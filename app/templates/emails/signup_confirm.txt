@@ -1,6 +1,6 @@
 {% if name %}Hi {{ name }},{% else %}Hello,{% endif %}
 
-Confirm your email to start {{ new_hoa }}'s portal at {{ address }}:
+{% if approved %}Thanks for asking to try {{ platform_name }}. You can start {{ new_hoa }}'s portal at {{ address }} here:{% else %}Confirm your email to start {{ new_hoa }}'s portal at {{ address }}:{% endif %}
 {{ link }}
 
-The link works once and expires in {{ hours // 24 }} days. If you didn't ask for this, you can ignore this email.
+The link works once and expires in {{ hours // 24 }} days.{% if approved %} Reply to this email with any questions.{% else %} If you didn't ask for this, you can ignore this email.{% endif %}

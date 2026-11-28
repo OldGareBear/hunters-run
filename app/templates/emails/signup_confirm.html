@@ -1,7 +1,11 @@
 {% extends "_layout.html" %}
 {% block body %}
 <p>{% if name %}Hi {{ name }},{% else %}Hello,{% endif %}</p>
+{% if approved %}
+<p>Thanks for asking to try {{ platform_name }}. You can start {{ new_hoa }}'s portal at <strong>{{ address }}</strong>.</p>
+{% else %}
 <p>Confirm your email to start {{ new_hoa }}'s portal at <strong>{{ address }}</strong>.</p>
-<p><a href="{{ link }}" style="display:inline-block;background:#1f5f99;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Confirm and continue</a></p>
-<p style="font-size:13px;color:#5b6475">The link works once and expires in {{ hours // 24 }} days. If you didn't ask for this, you can ignore this email.</p>
+{% endif %}
+<p><a href="{{ link }}" style="display:inline-block;background:#1f5f99;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">{% if approved %}Start your portal{% else %}Confirm and continue{% endif %}</a></p>
+<p style="font-size:13px;color:#5b6475">The link works once and expires in {{ hours // 24 }} days.{% if approved %} Reply to this email with any questions.{% else %} If you didn't ask for this, you can ignore this email.{% endif %}</p>
 {% endblock %}

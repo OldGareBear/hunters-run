@@ -292,6 +292,7 @@ def test_lambda_environment_passes_production_checks(monkeypatch):
     env["TRIAL_DAYS"] = "30"  # likewise
     env["STORAGE_BACKEND"] = "s3"  # with step 15's bucket; unset it is left out
     env["DROPBOX_CONNECT"] = "true"  # step 16; unset it is left out
+    env["SIGNUP_BY_REQUEST"] = "false"  # step 14; unset it is left out (requests)
     env["PLATFORM_EMAIL_PROVIDER"] = ""  # unset: the same as EMAIL_PROVIDER (step 14)
     env.update(
         EMAIL_PROVIDER="smtp",  # the default: the HOA's Gmail account
@@ -656,6 +657,7 @@ def test_the_domain_itself_is_the_platforms_sign_up_address():
         "SIGNUPS_PER_DAY",
         "TRIAL_DAYS",
         "TERMS_VERSION",
+        "SIGNUP_BY_REQUEST",
     ):
         var = name.lower()
         assert f"TF_VAR_{var}: ${{{{ vars.{name} }}}}" in wf
