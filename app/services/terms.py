@@ -28,7 +28,7 @@ PLACEHOLDER = "data-placeholder"  # marks the stand-in text the repository ships
 # The version of the text in app/templates/legal/, used when TERMS_VERSION is empty. Change
 # it whenever that text changes, so everyone is asked to agree again. TERMS_VERSION set to
 # another name overrides it, and "off" turns the agree step off.
-DEFAULT_VERSION = "2026-11-28"
+DEFAULT_VERSION = "2026-11-29"
 
 
 @lru_cache

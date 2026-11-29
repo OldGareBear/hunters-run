@@ -100,3 +100,14 @@ variable "document_storage" {
     error_message = "document_storage is \"on\" or empty."
   }
 }
+
+variable "board_email_domain" {
+  description = <<-EOT
+    Optional: the name each association's board address is under, like
+    board.zencommons.com (DEPLOY.md, step 19). Mail sent to any address there is kept
+    for the portal to read, and handed to its tasks function, so set this only once the
+    portal is deployed. It must be email_domain or a name under it, in web_domain's zone.
+  EOT
+  type        = string
+  default     = ""
+}

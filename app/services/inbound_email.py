@@ -30,6 +30,14 @@ What it keeps, and what it never does:
   emails. Homeowners never (a thread the board shares is seen through Hunter and the
   Documents page).
 - Email text is data. The weekly review and Hunter treat it like any document.
+
+The board's own address (BOARD_EMAIL_DOMAIN) is the other way in, with no Gmail account
+to keep: every association has one, like birch-grove@board.example.org, made from its
+slug. SES receives the mail, keeps the raw message in BOARD_EMAIL_BUCKET and starts the
+tasks function with a note of who it was sent to (receive, below). Each association it
+was addressed to gets it, under the same checks as above (SES's Authentication-Results,
+or its DMARC verdict, in place of Gmail's), and the raw message is then deleted: only
+the same text is kept, for the same time. The files themselves aren't kept.
 """
 
 from __future__ import annotations
@@ -53,7 +61,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import base_settings, get_settings
 from app.db import utcnow
 from app.ingest.extract import ExtractionError, extract_pages, sniff_content_type
 from app.models import InboundAttachment, InboundEmail, InboxSkip, SyncState, User, as_utc
@@ -193,7 +201,7 @@ def auth_results(header: str) -> tuple[str, list[dict[str, str]]]:
     return serv, results
 
 
-def authenticated(msg: Mime, from_address: str) -> bool:
+def authenticated(msg: Mime, from_address: str, authserv: str | None = None) -> bool:
     """SPF or DKIM passed for the From domain, per the inbox's own mail server.
 
     Only the topmost Authentication-Results header counts, and only if the inbox's server
@@ -202,7 +210,7 @@ def authenticated(msg: Mime, from_address: str) -> bool:
     if not headers:
         return False
     serv, results = auth_results(str(headers[0]))
-    if serv != get_settings().inbox_authserv_id.lower():
+    if serv != (authserv or get_settings().inbox_authserv_id).lower():
         return False
     domain = _domain(from_address)
     for r in results:
@@ -388,8 +396,14 @@ def attachments(msg: Mime) -> tuple[list[Attachment], dict[str, int]]:
     return kept, skipped
 
 
-def check(raw: bytes, staff: dict[str, User]) -> Checked:
-    """Decide whether to keep one message, and what to keep of it."""
+def check(
+    raw: bytes, staff: dict[str, User], *, authserv: str | None = None, verified: bool = False
+) -> Checked:
+    """Decide whether to keep one message, and what to keep of it.
+
+    authserv is the mail server whose Authentication-Results header counts (the inbox's
+    by default). verified=True is the receiving server's own word, outside the message,
+    that the From address's domain checked out (SES's DMARC verdict)."""
     s = get_settings()
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     message_id = (msg.get("Message-ID") or "").strip()
@@ -402,7 +416,10 @@ def check(raw: bytes, staff: dict[str, User]) -> Checked:
     name, address = addresses[0][0], addresses[0][1].strip().lower()
     if (msg.get("Auto-Submitted") or "no").strip().lower() != "no":
         return Checked(False, "an automatic message", message_id)
-    if address == s.inbox_address.strip().lower():
+    board_domain = s.board_email_domain.strip().lower()
+    if address == s.inbox_address.strip().lower() or (
+        board_domain and _domain(address) == board_domain
+    ):
         return Checked(False, "the portal's own mail", message_id)
     on_chain = {
         a.strip().lower()
@@ -416,7 +433,7 @@ def check(raw: bytes, staff: dict[str, User]) -> Checked:
             return Checked(False, "a mailing list or newsletter", message_id)
         if not any(staff[a].role in BOARD_ROLES for a in on_chain if a in staff):
             return Checked(False, "no board member on it", message_id)
-    if not authenticated(msg, address):
+    if not verified and not authenticated(msg, address, authserv):
         return Checked(False, "the sender couldn't be verified", message_id)
     management = {e for e, u in staff.items() if u.role == Role.MANAGEMENT.value}
     management |= {e.lower() for e in s.management_notify_list}
@@ -476,6 +493,40 @@ class FetchResult:
         if self.left_for_next_read:
             out += f"; {self.left_for_next_read} left for the next read"
         return out
+
+
+def _keep(db: Session, checked: Checked) -> bool:
+    """Keep a message that passed the checks. False if it's already kept."""
+    try:
+        with db.begin_nested():
+            db.add(
+                InboundEmail(
+                    message_id=checked.message_id,
+                    from_email=checked.from_email,
+                    from_name=checked.from_name,
+                    sender_id=checked.sender.id if checked.sender else None,
+                    subject=checked.subject,
+                    body=checked.body,
+                    audience=checked.audience,
+                    sent_at=checked.sent_at,
+                    thread_key=checked.thread_key,
+                    from_staff=checked.from_staff,
+                    to_cc=checked.to_cc,
+                    attachments=[
+                        InboundAttachment(
+                            filename=a.filename,
+                            content_type=a.content_type,
+                            size_bytes=a.size_bytes,
+                            sha256=a.sha256,
+                            pages=a.pages,
+                        )
+                        for a in checked.attachments
+                    ],
+                )
+            )
+    except IntegrityError:
+        return False
+    return True
 
 
 def _claim(db: Session) -> bool:
@@ -591,34 +642,7 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
             ):
                 known.add(checked.message_id)
                 continue
-            try:
-                with db.begin_nested():
-                    db.add(
-                        InboundEmail(
-                            message_id=checked.message_id,
-                            from_email=checked.from_email,
-                            from_name=checked.from_name,
-                            sender_id=checked.sender.id if checked.sender else None,
-                            subject=checked.subject,
-                            body=checked.body,
-                            audience=checked.audience,
-                            sent_at=checked.sent_at,
-                            thread_key=checked.thread_key,
-                            from_staff=checked.from_staff,
-                            to_cc=checked.to_cc,
-                            attachments=[
-                                InboundAttachment(
-                                    filename=a.filename,
-                                    content_type=a.content_type,
-                                    size_bytes=a.size_bytes,
-                                    sha256=a.sha256,
-                                    pages=a.pages,
-                                )
-                                for a in checked.attachments
-                            ],
-                        )
-                    )
-            except IntegrityError:  # kept by another worker meanwhile
+            if not _keep(db, checked):  # kept by another worker meanwhile
                 continue
             known.add(checked.message_id)
             result.kept += 1
@@ -662,6 +686,186 @@ def prune(db: Session) -> None:
     # A skipped message drops out of the inbox's look-back window, so its note can go.
     gone = utcnow() - timedelta(days=get_settings().inbox_lookback_days + 2)
     db.execute(delete(InboxSkip).where(InboxSkip.skipped_at < gone))
+
+
+# --- The board's own address (BOARD_EMAIL_DOMAIN) ---------------------------------------
+
+
+def board_address(community_id: int | None = None) -> str:
+    """The association's own board address, or "" when board addresses are off."""
+    from app.communities import slug_of
+    from app.tenancy import current_community_id
+
+    s = base_settings()
+    if not s.board_email_enabled:
+        return ""
+    cid = community_id if community_id is not None else current_community_id()
+    slug = slug_of(cid) if cid is not None else ""
+    return f"{slug}@{s.board_email_domain.strip().lower()}" if slug else ""
+
+
+def community_for_address(address: str) -> int | None:
+    """The association a board address belongs to (a +tag after its name is allowed)."""
+    from app.communities import community_by_slug
+
+    s = base_settings()
+    domain = s.board_email_domain.strip().lower()
+    local, _, at = address.strip().lower().rpartition("@")
+    if not s.board_email_enabled or not local or at != domain:
+        return None
+    return community_by_slug(local.split("+", 1)[0])
+
+
+@dataclass
+class Delivery:
+    """SES's note of one message it received: what it's called in the bucket, who it was
+    sent to, and SES's own verdicts on it."""
+
+    key: str
+    recipients: list[str]
+    spam: str = ""
+    virus: str = ""
+    dmarc: str = ""
+
+
+def is_ses_event(event: object) -> bool:
+    records = event.get("Records") if isinstance(event, dict) else None
+    return bool(records) and all(
+        isinstance(r, dict) and r.get("eventSource") == "aws:ses" for r in records
+    )
+
+
+def _verdict(receipt: dict, name: str) -> str:
+    return str((receipt.get(name) or {}).get("status") or "").upper()
+
+
+def deliveries(event: dict) -> list[Delivery]:
+    s = base_settings()
+    out = []
+    for record in event.get("Records", []):
+        ses = record.get("ses") or {}
+        mail, receipt = ses.get("mail") or {}, ses.get("receipt") or {}
+        mid = str(mail.get("messageId") or "")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", mid):
+            log.warning("board address: a delivery without a usable message id")
+            continue
+
+        out.append(
+            Delivery(
+                key=s.board_email_prefix + mid,
+                recipients=[str(r) for r in receipt.get("recipients") or []],
+                spam=_verdict(receipt, "spamVerdict"),
+                virus=_verdict(receipt, "virusVerdict"),
+                dmarc=_verdict(receipt, "dmarcVerdict"),
+            )
+        )
+    return out
+
+
+class MailStore(Protocol):
+    def get(self, key: str, max_bytes: int) -> bytes | None: ...  # None: too big
+
+    def delete(self, key: str) -> None: ...
+
+
+class S3MailStore:
+    """The bucket SES keeps board mail in. The portal may only read and delete there."""
+
+    def __init__(self, client=None) -> None:
+        import boto3
+
+        self.bucket = base_settings().board_email_bucket
+        self.client = client or boto3.client("s3")
+
+    def get(self, key: str, max_bytes: int) -> bytes | None:
+        obj = self.client.get_object(Bucket=self.bucket, Key=key)
+        if int(obj.get("ContentLength") or 0) > max_bytes:
+            obj["Body"].close()
+            return None
+        return obj["Body"].read()
+
+    def delete(self, key: str) -> None:
+        self.client.delete_object(Bucket=self.bucket, Key=key)
+
+
+def _file(raw: bytes, delivery: Delivery) -> str:
+    """File one message with the current association. Returns what became of it."""
+    from app.db import session_factory
+
+    s = get_settings()
+    db = session_factory()()
+    try:
+        checked = check(
+            raw, _staff(db), authserv=s.board_email_authserv_id, verified=delivery.dmarc == "PASS"
+        )
+        if not checked.keep:
+            return f"skipped ({checked.reason})"
+        if not _keep(db, checked):
+            return "already kept"
+        db.commit()
+        try:  # Hunter knows of it straight away, not at the next hourly pass
+            from app.services import email_index
+
+            email_index.index_waiting(db)
+        except Exception:
+            db.rollback()
+            log.exception("board address: indexing for Hunter failed; the next pass will")
+        return "kept"
+    finally:
+        db.close()
+
+
+def receive(event: dict, *, store: MailStore | None = None) -> list[str]:
+    """File the mail SES received with each association it was addressed to, then delete
+    the raw message. A message that couldn't be read or filed is left for SES to hand over
+    again (Lambda tries twice more); the bucket deletes anything left after a few days."""
+    from app.tenancy import for_community
+
+    s = base_settings()
+    if not s.board_email_enabled:
+        log.warning("board address: mail arrived, but BOARD_EMAIL_DOMAIN or _BUCKET is unset")
+        return []
+    box = store or S3MailStore()
+    outcomes: list[str] = []
+    failed = False
+    for d in deliveries(event):
+        ids = {cid for r in d.recipients if (cid := community_for_address(r)) is not None}
+        if not ids:
+            outcome = "no association has that address"
+        elif d.virus == "FAIL":
+            outcome = "skipped (a virus)"
+        elif d.spam == "FAIL":
+            outcome = "skipped (spam)"
+        else:
+            outcome = ""
+        if outcome:
+            log.info("board address: %s", outcome)
+            outcomes.append(outcome)
+            box.delete(d.key)
+            continue
+        raw = box.get(d.key, s.inbox_max_message_mb * 1024 * 1024)
+        if raw is None:
+            log.info("board address: skipped (too big)")
+            outcomes.append("skipped (too big)")
+            box.delete(d.key)
+            continue
+        ok = True
+        for cid in sorted(ids):
+            with for_community(cid):
+                try:
+                    outcome = _file(raw, d)
+                except Exception:
+                    log.exception("board address: filing for community %s failed", cid)
+                    outcome, ok = "failed", False
+            log.info("board address: community %s, %s", cid, outcome)
+            outcomes.append(outcome)
+        if ok:
+            box.delete(d.key)
+        else:
+            failed = True
+    if failed:  # so Lambda hands it over again; what was kept is kept only once
+        raise RuntimeError("board address: a message couldn't be filed")
+    return outcomes
 
 
 # --- Who sees what ----------------------------------------------------------------------

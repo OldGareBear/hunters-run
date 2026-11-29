@@ -406,6 +406,19 @@ class Settings(BaseSettings):
     # minutes for the whole pass).
     inbox_read_seconds: int = Field(default=300, ge=30, le=600)
 
+    # --- Each association's own board address -------------------------------------
+    # An address for every association under this name (birch-grove@board.example.org,
+    # from its slug), for board members to copy on email chains instead of a Gmail
+    # account of its own (DEPLOY.md, step 19). SES receives the mail, keeps each message
+    # in BOARD_EMAIL_BUCKET and hands the tasks function a note of who it went to; the
+    # portal files it with each association it was addressed to, under the same checks
+    # as the inbox above, and deletes the message. Empty turns it off.
+    board_email_domain: str = ""
+    board_email_bucket: str = ""
+    board_email_prefix: str = "mail/"
+    # The server whose Authentication-Results header is trusted for this mail: SES.
+    board_email_authserv_id: str = "amazonses.com"
+
     # --- Reservations -------------------------------------------------------
     # Local time zone for opening hours and calendars (an IANA name).
     hoa_timezone: str = "America/New_York"
@@ -462,6 +475,15 @@ class Settings(BaseSettings):
     @property
     def inbox_enabled(self) -> bool:
         return bool(self.inbox_address.strip())
+
+    @property
+    def board_email_enabled(self) -> bool:
+        return bool(self.board_email_domain.strip() and self.board_email_bucket.strip())
+
+    @property
+    def email_kept(self) -> bool:
+        """Whether any board email reaches the portal: the inbox, the board address or both."""
+        return self.inbox_enabled or self.board_email_enabled
 
     @property
     def inbox_password(self) -> str:

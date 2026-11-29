@@ -290,6 +290,8 @@ To turn it on, use the same Gmail account the portal sends from:
    ```
    It uses the app password already in the secret (`SMTP_PASSWORD`). To use a separate Gmail account instead, give it its own app password as `INBOX_APP_PASSWORD` in the secret (step 4).
 
+To give each association an address of its own instead of one shared Gmail inbox, see step 19.
+
 Then tell the board and management the address. Mail that reaches the inbox before it's turned on is read too, back to 10 days. If it was already on before Hunter read email, the emails already kept are indexed on the next scheduled pass, each as a thread of its own (they were kept without the headers that tie replies together), and without attachments (they weren't kept before).
 
 To check it's on, open the **Inbox** page: it says when the inbox was last read, and whether that failed.
@@ -476,6 +478,29 @@ The portal shows the Terms of Service and Privacy Policy at `/terms` and `/priva
 - **Change the text:** edit `_terms.html`, `_privacy.html` or `_user_terms.html` in `app/templates/legal/` as plain HTML (`<h2>`, `<p>`, `<ul>`, `<table>` inside `<div class="table-scroll">`), change `DEFAULT_VERSION` in `app/services/terms.py` to a new name such as today's date, and merge. Everyone is asked to agree again.
 - **Use another version name without a code change:** in GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, set `TERMS_VERSION` to the name, and run the **Deploy** workflow from the Actions tab. Deleting the variable and running Deploy goes back to the version in the code.
 - **Stop asking:** set the repository variable `TERMS_VERSION` to `off` the same way and run the **Deploy** workflow. What people already agreed to stays recorded.
+
+### 19. Optional: an address for each association's board
+
+Each association gets an address of its own to copy on board email, like `birch-grove@board.your-domain.com`, made from its name in the portal's web address. A board member adds it as a recipient (To or Cc) on any chain about board business, and the portal files the message with that association only, so two associations never see each other's mail. An address with a tag after a plus sign, like `birch-grove+roof@board.your-domain.com`, reaches the same association. The address shows on the association's **Inbox** and **Setup** pages. It works alongside step 10's Gmail inbox, or without it.
+
+Amazon SES receives the mail, keeps each message in a private S3 bucket and tells the portal's tasks function who it was sent to. The portal reads the message, keeps it under the same rules as step 10 (the sender must check out, and must be a board, admin or management member, or have one on the email), then deletes it from the bucket. Mail that SES marks as a virus or spam is deleted unread, and so is mail for an address no association has. The bucket deletes anything left after 7 days in any case. Receiving costs about 10¢ per 1,000 messages, plus a little S3 storage for the few minutes each one is kept.
+
+This needs step 6's SES domain and step 9's web domain in Route 53, and the portal deployed (step 7), since SES hands mail to the function that deploy made. Use a name of its own under your domain, like `board.your-domain.com`, not the `mail.` name step 6 sends bounces through. Only one set of SES receiving rules can be active in a region, and this makes the portal's the active one; if you already receive mail with SES in us-east-1, those rules stop. Each step below works in a fresh CloudShell session (us-east-1).
+
+1. Make the bucket, the receiving rule and the DNS record:
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply board_email_domain=board.your-domain.com
+   ```
+   The plan should say **11 to add, 1 to change, 0 to destroy**: the bucket and five of its settings (private, owned by you, encrypted, emptied after 7 days, reachable only over HTTPS, with SES allowed to add mail), the MX record that sends the name's mail to SES, SES's rule set, making it active, and its rule (keep the message, then tell the portal), a permission for SES to start the tasks function from that rule only, and a change that lets the portal's functions read and delete mail in this one bucket. Type **yes**.
+2. Print the two values the deploy needs:
+   ```
+   cd ~/hunters-run && ./scripts/bootstrap.sh output github_variables
+   ```
+3. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, and add `BOARD_EMAIL_DOMAIN` and `BOARD_EMAIL_BUCKET` with the values step 2 printed. Then run the **Deploy** workflow from the Actions tab. The Inbox page then shows each association its address.
+
+To check it works, send an email from a board member's own address to the association's address, then open its **Inbox** page: the message shows within a minute or two.
+
+To stop it, delete the two variables and run the Deploy workflow, then run step 1's command with `board_email_domain=` (nothing after the `=`). Mail already filed stays in the portal on the usual 90-day schedule.
 
 ## Day to day
 

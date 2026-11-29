@@ -29,8 +29,9 @@ locals {
   email_provider = var.email_provider != "" ? var.email_provider : "smtp"
   smtp           = local.email_provider == "smtp"
   # SES is needed when either the HOAs' mail or the platform's own address uses it.
-  ses       = !local.smtp || var.platform_email_provider == "ses"
-  documents = var.document_bucket != "" && var.document_kms_key_arn != ""
+  ses         = !local.smtp || var.platform_email_provider == "ses"
+  documents   = var.document_bucket != "" && var.document_kms_key_arn != ""
+  board_email = var.board_email_domain != "" && var.board_email_bucket != ""
 
   # Non-secret settings. The secrets (database URL, API keys, Dropbox) come from the
   # Secrets Manager secret at start-up; see DEPLOY.md for its contents.
@@ -65,6 +66,8 @@ locals {
     EMAIL_SEND_INLINE          = "true"
     MANAGEMENT_NOTIFY_EMAILS   = var.management_notify_emails
     INBOX_ADDRESS              = var.inbox_address
+    BOARD_EMAIL_DOMAIN         = local.board_email ? var.board_email_domain : ""
+    BOARD_EMAIL_BUCKET         = local.board_email ? var.board_email_bucket : ""
     PLATFORM_EMAIL_FROM        = var.platform_email_from
     PLATFORM_EMAIL_PROVIDER    = var.platform_email_provider
     PLATFORM_SMTP_USERNAME     = var.platform_smtp_username
@@ -137,6 +140,13 @@ resource "aws_iam_role_policy" "lambda" {
         Effect   = "Allow"
         Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
         Resource = var.document_kms_key_arn
+      },
+      ] : [], local.board_email ? [
+      {
+        # Board mail SES received (DEPLOY.md, step 19): read each message once, then delete it.
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:DeleteObject"]
+        Resource = "arn:aws:s3:::${var.board_email_bucket}/mail/*"
       },
       ] : [], local.ses ? [
       {

@@ -284,7 +284,7 @@ ROLE_LABELS = {"admin": "admin", "board": "board member", "management": "managem
 def _emails(db: Session, role: Role, now: datetime, budget: int) -> list[Doc]:
     """Emails from the inbox people cc that this role may see, newest first."""
     s = get_settings()
-    if not s.inbox_enabled:
+    if not s.email_kept:
         return []
     since = now - timedelta(days=s.weekly_review_document_days)
     out: list[Doc] = []

@@ -281,7 +281,7 @@ def index_thread(db: Session, key: str, run: IndexRun | None = None) -> Document
 def index_waiting(db: Session) -> IndexRun:
     """Index threads with messages kept since their last indexing. Commits per thread."""
     run = IndexRun()
-    if not get_settings().inbox_enabled:
+    if not get_settings().email_kept:
         return run
     for key in waiting_threads(db):
         try:

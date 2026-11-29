@@ -672,7 +672,7 @@ def test_the_platform_alone_can_send_through_ses():
 
     root = Path(__file__).resolve().parent.parent
     app = (root / "infra/app/main.tf").read_text()
-    assert 'ses       = !local.smtp || var.platform_email_provider == "ses"' in app
+    assert 'ses         = !local.smtp || var.platform_email_provider == "ses"' in app
     assert 'SES_REGION                 = local.ses ? local.region : ""' in app
     assert "local.ses ? [" in app and '"ses:SendRawEmail"' in app
     guide = (root / "DEPLOY.md").read_text()
@@ -695,7 +695,8 @@ def test_the_functions_may_use_the_document_bucket_only_once_bootstrap_allows_it
         assert actions in app_tf and actions in boot
     granted = boot.split("local.documents ? [", 1)[1].split("] : []", 1)[0]
     assert "aws_s3_bucket.documents" in granted and "s3:DeleteObject" not in granted
-    assert "s3:DeleteObject" not in app_tf
+    documents = app_tf.split("local.documents ? [", 1)[1].split("] : []", 1)[0]
+    assert "var.document_bucket" in documents and "s3:DeleteObject" not in documents
     assert 'STORAGE_BACKEND         = local.documents ? "s3" : ""' in app_tf
     workflow = (root / ".github/workflows/deploy.yml").read_text()
     assert "TF_VAR_document_bucket: ${{ vars.DOCUMENT_BUCKET }}" in workflow
@@ -738,3 +739,37 @@ def test_email_from_the_web_domain_puts_its_records_in_the_zone():
     assert "./scripts/bootstrap.sh apply email_domain=your-domain.com" in guide
     assert "**8 to add, 0 to change, 0 to destroy**" in guide
     assert "Request production access" in guide
+
+
+def test_board_mail_is_received_only_once_bootstrap_sets_it_up():
+    """Step 19: the functions may read and delete board mail only in its bucket, inside
+    the boundary bootstrap adds with it; SES keeps it there first, then starts the tasks
+    function from this one rule."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    app_tf = (root / "infra/app/main.tf").read_text()
+    boot = (root / "infra/bootstrap/main.tf").read_text()
+    mail = app_tf.split("local.board_email ? [", 1)[1].split("] : []", 1)[0]
+    assert '["s3:GetObject", "s3:DeleteObject"]' in mail and "/mail/*" in mail
+    granted = boot.split("local.board_email ? [", 1)[1].split("] : []", 1)[0]
+    assert '["s3:GetObject", "s3:DeleteObject"]' in granted
+    assert "aws_s3_bucket.board_email[0].arn}/${local.board_email_prefix}*" in granted
+    rule = boot.split('resource "aws_ses_receipt_rule" "board_email"', 1)[1]
+    assert rule.index("s3_action") < rule.index("lambda_action")
+    assert re.search(r"scan_enabled\s*=\s*true", rule)
+    assert 'invocation_type = "Event"' in rule
+    permission = boot.split('resource "aws_lambda_permission" "board_email"', 1)[1].split("\n}", 1)[
+        0
+    ]
+    assert "source_arn     = local.board_email_rule_arn" in permission
+    assert "days = 7" in boot.split('"aws_s3_bucket_lifecycle_configuration" "board_email"', 1)[1]
+    assert 'board_email_prefix = "mail/"' in boot
+    workflow = (root / ".github/workflows/deploy.yml").read_text()
+    assert "TF_VAR_board_email_domain: ${{ vars.BOARD_EMAIL_DOMAIN }}" in workflow
+    assert "TF_VAR_board_email_bucket: ${{ vars.BOARD_EMAIL_BUCKET }}" in workflow
+    outputs = (root / "infra/bootstrap/outputs.tf").read_text()
+    assert "BOARD_EMAIL_DOMAIN" in outputs and "BOARD_EMAIL_BUCKET" in outputs
+    script = (root / "scripts/bootstrap.sh").read_text()
+    assert "board_email_domain" in script.split("SETTABLE=", 1)[1].split("\n", 1)[0]

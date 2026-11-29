@@ -5,7 +5,8 @@ The same container image backs two functions (see infra/app):
 - web: API Gateway sends HTTP requests here; Mangum runs them through the FastAPI app.
 - tasks: background work, started by the hourly schedule, by the web function
   (email right after an action, "Check Dropbox now") or by the deploy workflow
-  (database migrations). Its events look like {"task": "worker"}.
+  (database migrations). Its events look like {"task": "worker"}. SES also starts it
+  with mail for the boards' own addresses (app/services/inbound_email.receive).
 
 A schedule also sends the web function {"task": "ping"} every five minutes, so a copy
 of it stays loaded and a visitor rarely waits for one to start. The ping touches
@@ -164,7 +165,19 @@ def _community_task(task: str | None, event: dict) -> str:
     return result
 
 
+def _board_mail(event: dict) -> dict:
+    """Mail SES received for the boards' own addresses (DEPLOY.md, step 19)."""
+    from app.services.inbound_email import receive
+
+    outcomes = receive(event)
+    return {"task": "board-mail", "result": ", ".join(outcomes) or "nothing"}
+
+
 def handler(event: Any, context: Any) -> Any:
+    from app.services.inbound_email import is_ses_event
+
     if isinstance(event, dict) and "task" in event:
         return run_task(event)
+    if is_ses_event(event):
+        return _board_mail(event)
     return _web(event, context)
