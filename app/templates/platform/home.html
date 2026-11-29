@@ -4,7 +4,6 @@
 {% block head_links %}
 <nav class="head-links" aria-label="On this page">
   <a href="#how">How it works</a>
-  {% if open %}<a class="button primary" href="/start{{ carry }}">{{ cta_short }}</a>{% endif %}
 </nav>
 {% endblock %}
 {% block content %}
@@ -102,15 +101,61 @@
 
   <section class="how" id="how">
     <h2>How it works</h2>
-    <ol class="steps2">
-      {% if by_request %}
-      <li><strong>Request access</strong> with your association's name and a little about it. We'll email you a link to start.</li>
-      {% else %}
-      <li><strong>Sign up</strong> with your association's name.</li>
-      {% endif %}
-      <li><strong>Confirm your email</strong> and choose your password. You're the portal's first administrator.</li>
-      <li><strong>Bring in your documents.</strong> Tell us where they live and we'll help you move them in, or do it for you.</li>
-      <li><strong>Invite your board and owners</strong> when you're ready.</li>
+    <p class="how-lede">You bring your documents and, if you like, your board's email. From then on the portal does the reading, and tells you what needs doing.</p>
+    <ol class="steps3">
+      <li>
+        <div class="step-do">
+          <h3>{% if by_request %}Request access{% else %}Sign up{% endif %}</h3>
+          <p>{% if by_request %}Tell us your association's name and a little about it. We'll email you a link to start{% else %}Give us your association's name and confirm your email{% endif %}, and you're the portal's first administrator.</p>
+        </div>
+      </li>
+      <li>
+        <div class="step-do">
+          <h3>Bring in your documents</h3>
+          <p>Connect the board's Dropbox or upload files. The portal reads each one, sorts it (bylaws, rules, minutes, budgets, contracts), notices when a newer edition replaces an older one, and keeps up as files are added or moved. Scanned paper needs to be read first, and we can do that for you.</p>
+        </div>
+        <div class="step-get">
+          <p class="eyebrow">What you get</p>
+          <ul>
+            <li><strong>Answers to anything your documents cover</strong>, each with the passage to check. Owners get answers only from what they're allowed to see.</li>
+            <li><strong>A calendar of what your documents require</strong>, like the annual meeting notice, suggested along with the routines most associations have.</li>
+            <li><strong>To-dos from your minutes.</strong> "Management to get two more gutter quotes" becomes a suggested to-do with an owner and a due date.</li>
+          </ul>
+        </div>
+      </li>
+      <li>
+        <div class="step-do">
+          <h3>Copy the board's portal address on email</h3>
+          <p>We set up an email address for your board. Copy it on any chain worth remembering: a vendor's bid, a dispute with an owner, a decision made between meetings. The portal only reads that inbox. It never sends from it or changes anything in it.</p>
+        </div>
+        <div class="step-get">
+          <p class="eyebrow">What you get</p>
+          <ul>
+            <li><strong>Email becomes part of the record</strong>, with its attachments, searchable and cited like any document. Only the board sees it, unless you share a thread.</li>
+            <li><strong>Suggestions that keep up.</strong> When a later email or document shows a suggested to-do is already settled, it comes off the list, with the line that shows it, and a board member can put it back.</li>
+          </ul>
+        </div>
+      </li>
+      <li>
+        <div class="step-do">
+          <h3>Get the week's next moves</h3>
+          <p>Once a week, each board member and your manager gets a short email with the few things worth acting on, and why each one is theirs. A week with nothing worth acting on sends nothing.</p>
+        </div>
+        <div class="step-get">
+          <p class="eyebrow">What it looks at</p>
+          <ul>
+            <li>Duties coming due and anything overdue, which stays on the list until someone marks it done.</li>
+            <li>Open items from recent minutes, and deadlines in letters and contracts.</li>
+            <li>Board-only matters go to the board alone, never to management.</li>
+          </ul>
+        </div>
+      </li>
+      <li>
+        <div class="step-do">
+          <h3>Invite your board, manager and owners</h3>
+          <p>When you're ready. Each person sees only the folders meant for them. Board members can leave notes for Hunter, like who's covering while the manager is away, and Hunter uses them right away.</p>
+        </div>
+      </li>
     </ol>
   </section>
 

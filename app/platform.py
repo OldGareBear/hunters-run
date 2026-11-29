@@ -371,7 +371,6 @@ def create_platform_app() -> FastAPI:
             by_request=access.by_request(),
             carry=access.carry(source),
             cta="Request access" if access.by_request() else "Start your association's portal",
-            cta_short="Request access" if access.by_request() else "Start your portal",
         )
 
     @app.get("/start")
