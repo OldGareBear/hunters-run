@@ -108,6 +108,6 @@ variable "board_email_domain" {
     for the portal to read, and handed to its tasks function, so set this only once the
     portal is deployed. It must be email_domain or a name under it, in web_domain's zone.
   EOT
-  type    = string
-  default = ""
+  type        = string
+  default     = ""
 }
