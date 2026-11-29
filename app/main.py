@@ -51,7 +51,7 @@ from app.security.auth import (
     set_csrf_cookie,
 )
 from app.tenancy import for_community
-from app.web import FLASH_COOKIE, redirect, render
+from app.web import FLASH_COOKIE, PREFIX_KEY, redirect, render
 
 log = logging.getLogger(__name__)
 
@@ -79,11 +79,12 @@ class CommunityMiddleware:
             return await _icon(scope, send)
         if scope["type"] == "http" and path == wake.PATH:  # the platform's page calls it
             return await _wake(scope, send)
-        if _platform_host(scope):
+        at_path = scope.get(COMMUNITY_KEY)  # served at a path (PathMiddleware)
+        if at_path is None and _platform_host(scope):
             return await _platform()(scope, receive, send)
         if path.startswith("/static/"):  # the same files for every community
             return await self.app(scope, receive, send)
-        cid = community_for(scope)
+        cid = community_for(scope) if at_path is None else at_path
         if cid is None:
             return await _no_community(scope, send)
         with for_community(cid):
@@ -111,6 +112,136 @@ async def _no_community(scope, send) -> None:
         }
     )
     await send({"type": "http.response.body", "body": body})
+
+
+class PathMiddleware:
+    """A community whose address is a path on the platform's domain, like
+    https://WEB_DOMAIN/birch, runs as if at its own host: everything inside sees its
+    pages at /, /login and so on, and what it sends back has the path put back on. It
+    runs outside everything else, so the cookies and redirects added there get it too."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket") or not _platform_host(scope):
+            return await self.app(scope, receive, send)
+        found = community_at_path(scope)
+        if found is None:
+            return await self.app(scope, receive, send)
+        cid, prefix = found
+        if scope["type"] == "http" and scope.get("path", "").lower() == prefix:
+            return await _moved(scope, send, prefix + "/")  # its address: its home page
+        scope = {**_under(scope, prefix), COMMUNITY_KEY: cid}
+        head = scope.get("method") == "HEAD"
+        await self.app(scope, receive, _prefixed(send, prefix, head=head))
+
+
+COMMUNITY_KEY = "hoa.community"
+
+
+def community_at_path(scope) -> tuple[int, str] | None:
+    """A community whose address is a path on the platform's domain, and that path."""
+    from app.communities import community_at
+
+    for name, value in scope.get("headers") or ():
+        if name == b"host":
+            return community_at(value.decode("latin-1"), scope.get("path", ""))
+    return None
+
+
+# Its links, redirects and cookies name paths from /, so those are rewritten on the way out.
+_LINK = re.compile(rb'(\s(?:href|src|action|formaction)=["\'])/(?![/\\])')
+
+
+def _under(scope, prefix: str):
+    path = scope["path"][len(prefix) :] or "/"
+    raw = scope.get("raw_path")
+    headers = [(n, _own_cookies(v) if n == b"cookie" else v) for n, v in scope["headers"]]
+    scope = {**scope, "path": path, "headers": headers, PREFIX_KEY: prefix}
+    if raw is not None:
+        scope["raw_path"] = raw[len(prefix.encode()) :] or b"/"
+    return scope
+
+
+def _own_cookies(header: bytes) -> bytes:
+    """The community's own cookie of each name. A browser sends the platform's too (its
+    path is /), after the community's (whose path is longer): keep the first of each."""
+    seen, kept = set(), []
+    for part in header.split(b";"):
+        name = part.split(b"=", 1)[0].strip()
+        if name not in seen:
+            seen.add(name)
+            kept.append(part.strip())
+    return b"; ".join(kept)
+
+
+def _location(value: bytes, prefix: bytes) -> bytes:
+    if value.startswith(b"/") and not value.startswith((b"//", b"/\\")):
+        return prefix + value
+    return value
+
+
+def _cookie(value: bytes, prefix: bytes) -> bytes:
+    parts = value.split(b";")
+    seen = False
+    for i, part in enumerate(parts[1:], 1):
+        key, _, path = part.strip().partition(b"=")
+        if key.lower() == b"path":
+            seen = True
+            parts[i] = b" Path=" + prefix + (path if path != b"/" else b"")
+    if not seen:
+        parts.append(b" Path=" + prefix)
+    return b";".join(parts)
+
+
+def _prefixed(send, prefix: str, head: bool = False):
+    """send, with the community's path put back on what the response names from /."""
+    pre = prefix.encode()
+    held: dict = {}
+
+    def link(match: re.Match) -> bytes:
+        return match.group(1) + pre + b"/"
+
+    async def wrapped(message):
+        if message["type"] == "http.response.start":
+            headers, page, file = [], False, False
+            for name, value in message.get("headers") or ():
+                if name == b"location":
+                    value = _location(value, pre)
+                elif name == b"set-cookie":
+                    value = _cookie(value, pre)
+                elif name == b"content-type":
+                    page = value.startswith(b"text/html")
+                elif name == b"content-disposition":  # a file: sent as it is
+                    file = True
+                headers.append((name, value))
+            message = {**message, "headers": headers}
+            if page and not file and not head:
+                held["start"], held["body"] = message, []
+                return None
+            return await send(message)
+        if message["type"] == "http.response.body" and "start" in held:
+            held["body"].append(message.get("body", b""))
+            if message.get("more_body"):
+                return None
+            body = _LINK.sub(link, b"".join(held.pop("body")))
+            start = held.pop("start")
+            start["headers"] = [
+                (n, str(len(body)).encode() if n == b"content-length" else v)
+                for n, v in start["headers"]
+            ]
+            await send(start)
+            return await send({"type": "http.response.body", "body": body})
+        return await send(message)
+
+    return wrapped
+
+
+async def _moved(scope, send, location: str) -> None:
+    query = scope.get("query_string") or b""
+    target = location.encode() + (b"?" + query if query else b"")
+    await _empty(send, 308, [(b"location", target), (b"cache-control", b"no-store")])
 
 
 def _platform_host(scope) -> bool:
@@ -255,6 +386,8 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         return finish_response(request, await call_next(request))
+
+    app.add_middleware(PathMiddleware)  # outermost: added last
 
     @app.exception_handler(LoginRequired)
     async def _login_required(request: Request, exc: LoginRequired):
