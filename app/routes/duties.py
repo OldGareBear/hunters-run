@@ -18,7 +18,7 @@ from app.services import action_items, suggestion_checks
 from app.services import duties as duty_service
 from app.services import duty_suggestions as suggestions
 from app.services import offices as office_service
-from app.web import redirect, render
+from app.web import path_for, redirect, render
 
 router = APIRouter(prefix="/duties")
 manager = require_perm(Perm.DUTIES_MANAGE)
@@ -384,7 +384,8 @@ def mark_done(
     if duty.repeat != "none" and nxt:
         message += f" Next due {nxt:%b} {nxt.day}, {nxt.year}."
     return _done(request, "/duties#done", message,
-                 undo={"action": f"/duties/{duty.id}/not-done", "label": "Undo"})  # fmt: skip
+                 undo={"action": path_for(request, f"/duties/{duty.id}/not-done"),
+                       "label": "Undo"})  # fmt: skip
 
 
 @router.post("/{duty_id}/not-done")

@@ -84,6 +84,24 @@ def suggest_slug(hoa_name: str) -> str:
     return slug if len(slug) >= 3 and slug[0].isalpha() else ""
 
 
+def free_slug(db: Session, hoa_name: str) -> str:
+    """The suggested web address for this HOA that nobody has yet, or "" if none is."""
+    from app.platform import SignupError, clean_slug, slug_taken
+
+    base = suggest_slug(hoa_name)
+    if not base:
+        return ""
+    for n in range(1, 10):
+        slug = base if n == 1 else f"{base[:27].rstrip('-')}-{n}"
+        try:
+            slug = clean_slug(slug)
+        except SignupError:
+            continue
+        if not slug_taken(db, slug):
+            return slug
+    return ""
+
+
 def carry(source: dict[str, str]) -> str:
     """A query string that carries what's kept from one page to the next."""
     return f"?{urlencode(source)}" if source else ""

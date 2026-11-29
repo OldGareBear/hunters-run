@@ -8,7 +8,7 @@
     {{ csrf_input(request) }}
     <label>Your HOA's name <input name="hoa_name" value="{{ form.hoa_name or '' }}" maxlength="200" required></label>
     <label>Web address
-      <span class="addr"><input name="slug" value="{{ form.slug or '' }}" pattern="[a-z][a-z0-9\-]{1,28}[a-z0-9]" maxlength="30" autocapitalize="none" spellcheck="false" required><span class="muted">.{{ domain }}</span></span>
+      <span class="addr"><span class="muted">{{ domain }}/</span><input name="slug" value="{{ form.slug or '' }}" pattern="[a-z][a-z0-9\-]{1,28}[a-z0-9]" maxlength="30" autocapitalize="none" spellcheck="false" required></span>
     </label>
     <p class="muted small">Lower-case letters, digits and hyphens, like oakhill.</p>
     <label>Number of homes (optional) <input name="homes" value="{{ form.homes or '' }}" inputmode="numeric" maxlength="7"></label>

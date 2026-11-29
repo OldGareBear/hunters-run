@@ -5,10 +5,12 @@ only what it sets in communities.settings, a whitelist (COMMUNITY_FIELDS), and i
 passwords, sealed in communities.secrets (COMMUNITY_SECRETS). Any community but the first
 never inherits who it is, its address, its contacts or its mail credentials
 (NOT_INHERITED): an unset one is off, never the first community's. Its name, if set, is
-its HOA_NAME, and its BASE_URL is its web address: a request whose host matches it is for
-that community. A host under the deployment's WEB_DOMAIN that matches no community is
-found nowhere (None). Any other host is for the first community, so the deployment's own
-address keeps working.
+its HOA_NAME, and its BASE_URL is its web address. That is either a name of its own
+(https://NAME.WEB_DOMAIN, or any host), so a request whose host matches it is for that
+community, or one path on WEB_DOMAIN itself (https://WEB_DOMAIN/NAME), so a request to
+that path or under it is (app/main.py serves it there). A host under the deployment's
+WEB_DOMAIN that matches no community is found nowhere (None). Any other host is for the
+first community, so the deployment's own address keeps working.
 
 Both are read from the database at most once a minute per process; changes made here
 clear this process's copy straight away.
@@ -113,6 +115,16 @@ def _host(url: str) -> str:
     return (urlparse(url).hostname or "").lower()
 
 
+def _address(url: str) -> tuple[str, str]:
+    """A web address as (host, path): the path is "" for a whole host, else like "/birch"."""
+    parsed = urlparse(url)
+    return (parsed.hostname or "").lower(), parsed.path.rstrip("/").lower()
+
+
+def _where(address: tuple[str, str]) -> str:
+    return address[0] + address[1]
+
+
 def _under_web_domain(host: str) -> bool:
     domain = base_settings().web_domain.strip().strip(".").lower()
     return bool(domain) and (host == domain or host.endswith("." + domain))
@@ -123,11 +135,25 @@ def community_for_host(host: str) -> int | None:
     host = host.split(":")[0].strip().lower()
     if host:
         for cid in sorted(_rows()):
-            if _host(settings_for(cid).base_url) == host:
+            if _address(settings_for(cid).base_url) == (host, ""):
                 return cid
         if _under_web_domain(host):
             return None
     return DEFAULT_COMMUNITY_ID
+
+
+def community_at(host: str, path: str) -> tuple[int, str] | None:
+    """The community whose address is this path on this host (or a path above it), and
+    that path as the community's address spells it, like "/birch". None: no one's."""
+    host = host.split(":")[0].strip().lower()
+    path = path.lower()
+    found = None
+    for cid in sorted(_rows()):
+        theirs, prefix = _address(settings_for(cid).base_url)
+        if theirs == host and prefix and (path == prefix or path.startswith(prefix + "/")):
+            if found is None or len(prefix) > len(found[1]):
+                found = (cid, prefix)
+    return found
 
 
 def community_for_scope(scope) -> int | None:
@@ -156,20 +182,34 @@ def check(db, community, overrides: dict[str, Any]) -> Settings:
 
     row = _Row(community.id or 0, community.slug, community.name, overrides, community.secrets)
     settings = _settings(row)  # validates the values
-    host = _host(settings.base_url)
+    host, path = address = _address(settings.base_url)
     if community.id != DEFAULT_COMMUNITY_ID:
         if not overrides.get("base_url"):
             raise ValueError("BASE_URL is required: the community's own web address")
-        if host == _host(base_settings().base_url):
+        if address == (_host(base_settings().base_url), ""):
             raise ValueError("BASE_URL must differ from the deployment's own address")
     domain = base_settings().web_domain.strip().strip(".").lower()
-    if overrides.get("base_url") and _under_web_domain(host):
-        # The certificate covers one name under the domain, and only https is served.
+    if overrides.get("base_url") and (path or _under_web_domain(host)):
+        # The certificate covers the domain and one name under it, and only https is
+        # served. A path is served on the domain itself, one name deep.
         name = host[: -len(domain) - 1] if host != domain else ""
-        if not name or "." in name or not settings.base_url.lower().startswith("https://"):
-            raise ValueError(f"BASE_URL must look like https://NAME.{domain}, one name deep")
+        https = settings.base_url.lower().startswith("https://")
+        as_name = bool(name) and "." not in name and not path
+        as_path = host == domain and _path_name_ok(path[1:])
+        if not domain or not https or not (as_name or as_path):
+            raise ValueError(
+                f"BASE_URL must look like https://NAME.{domain or 'WEB_DOMAIN'} or "
+                f"https://{domain or 'WEB_DOMAIN'}/NAME, one name deep"
+            )
     for other in db.scalars(select(Community).where(Community.id != community.id)):
         theirs = _settings(_Row(other.id, other.slug, other.name, dict(other.settings or {})))
-        if _host(theirs.base_url) == host:
-            raise ValueError(f"community {other.slug!r} already uses {host}")
+        if _address(theirs.base_url) == address:
+            raise ValueError(f"community {other.slug!r} already uses {_where(address)}")
     return settings
+
+
+def _path_name_ok(name: str) -> bool:
+    """A name the domain can give a community as a path: not one of its own pages."""
+    from app.platform import RESERVED, SLUG_RE
+
+    return bool(SLUG_RE.fullmatch(name)) and "--" not in name and name not in RESERVED

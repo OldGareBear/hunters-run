@@ -3,7 +3,7 @@
 Signing up asks for the HOA's name, the name its address will use, and who is starting
 it. Nothing is created yet: the person gets a link by email, and following it (and
 pressing the button there, so a mail scanner opening the link creates nothing) creates
-the HOA at https://NAME.WEB_DOMAIN with them as its first administrator. They then set
+the HOA at https://WEB_DOMAIN/NAME with them as its first administrator. They then set
 their password at their new address, on the usual invite page. Whoever is in
 SIGNUP_NOTIFY_EMAILS hears about each new HOA.
 
@@ -49,11 +49,13 @@ LINK_HOURS = 48
 PER_EMAIL_PER_DAY = 3
 PER_IP_PER_DAY = 5
 SLUG_RE = re.compile(r"[a-z][a-z0-9-]{1,28}[a-z0-9]")
-# Names a community can't take: the platform's own, and ones people would take for it.
+# Names a community can't take: the platform's own (its pages are paths on the domain,
+# like a community's address), and ones people would take for it.
 RESERVED = frozenset(
     "www start signup sign-up login app api admin mail email smtp imap static assets help "
     "support status docs blog news about pricing billing account accounts portal hoa test "
-    "demo staging dev".split()
+    "demo staging dev requests terms privacy stripe dropbox wake healthz robots sitemap "
+    "favicon icons".split()
 )
 
 _mail = Environment(
@@ -128,13 +130,21 @@ def parse_homes(homes: str) -> int | None:
 
 
 def address_for(slug: str) -> str:
-    return f"https://{slug}.{domain()}"
+    """A new HOA's web address: a path on the domain, named by its slug."""
+    return f"https://{domain()}/{slug}"
+
+
+def shown_address(slug: str) -> str:
+    return f"{domain()}/{slug}"
 
 
 def slug_taken(db: Session, slug: str) -> bool:
-    from app.communities import community_for_host
+    from app.communities import community_at, community_for_host
 
     if db.scalar(select(Community.id).where(Community.slug == slug)):
+        return True
+    # Someone may already answer there: at the path, or (set by hand) as a name.
+    if community_at(domain(), f"/{slug}") is not None:
         return True
     return community_for_host(f"{slug}.{domain()}") is not None
 
@@ -173,7 +183,7 @@ def start_signup(
         raise SignupError("Enter your HOA's name.")
     slug = clean_slug(slug)
     if slug_taken(db, slug):
-        raise SignupError(f"{slug}.{domain()} is taken. Try another name.")
+        raise SignupError(f"{shown_address(slug)} is taken. Try another name.")
     count = parse_homes(homes)
     if terms.on() and not agreed and not approved:
         # Someone the owner let in agrees when they create their account instead.
@@ -235,7 +245,7 @@ def confirm_signup(db: Session, req: SignupRequest) -> str:
 
     s = base_settings()
     if slug_taken(db, req.slug):
-        raise SignupError(f"{req.slug}.{domain()} was taken in the meantime. Sign up again.")
+        raise SignupError(f"{shown_address(req.slug)} was taken in the meantime. Sign up again.")
     overrides = {
         "base_url": address_for(req.slug),
         "chat_monthly_budget_usd": s.signup_hunter_budget_usd,
@@ -496,7 +506,7 @@ def create_platform_app() -> FastAPI:
             token=token,
             errors=list(errors),
             done=done,
-            slug=req.slug or access.suggest_slug(req.hoa_name),
+            slug=req.slug or access.free_slug(db, req.hoa_name),
             managed=access.MANAGED.get(req.managed, "Not given"),
             heard=access.HEARD.get(req.heard, "Not given"),
             all_link=access.link_for(None),

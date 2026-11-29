@@ -25,9 +25,6 @@
       </select>
     </label>
     <label>Where, if you'd like to say (optional) <input name="heard_other" value="{{ form.heard_other or '' }}" maxlength="200"></label>
-    <label>Web address you'd like (optional)
-      <span class="addr"><input name="slug" value="{{ form.slug or '' }}" pattern="[a-z][a-z0-9\-]{1,28}[a-z0-9]" maxlength="30" autocapitalize="none" spellcheck="false"><span class="muted">.{{ domain }}</span></span>
-    </label>
     <label>What would help your board most? (optional) <textarea name="wants" rows="3" maxlength="2000">{{ form.wants or '' }}</textarea></label>
     {% with terms_words = "For my HOA, I agree to the" %}{% include "legal/_checkbox.html" %}{% endwith %}
     <label class="hp" aria-hidden="true">Website <input name="website" tabindex="-1" autocomplete="off"></label>

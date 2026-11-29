@@ -139,7 +139,7 @@ def test_signing_up_creates_the_hoa_only_once_the_email_is_confirmed(platform, d
     resp = _post(c, "/start", FORM)
     assert resp.status_code == 200 and "Check your email" in resp.text
     assert outbox[-1].to == "pat@example.com"
-    assert "https://birch.example.org" in outbox[-1].text
+    assert "https://example.org/birch" in outbox[-1].text
     assert db.scalar(select(Community).where(Community.slug == "birch")) is None
 
     link = _link(outbox).removeprefix("https://example.org")
@@ -150,10 +150,10 @@ def test_signing_up_creates_the_hoa_only_once_the_email_is_confirmed(platform, d
     done = _post(c, link)
     assert done.status_code == 303
     invite_url = done.headers["location"]
-    assert invite_url.startswith("https://birch.example.org/invite/")
+    assert invite_url.startswith("https://example.org/birch/invite/")
     birch = db.scalar(select(Community).where(Community.slug == "birch"))
     assert birch.name == "Birch Grove HOA"
-    assert birch.settings["base_url"] == "https://birch.example.org"
+    assert birch.settings["base_url"] == "https://example.org/birch"
     assert float(birch.settings["chat_monthly_budget_usd"]) == 2.0
     notice = outbox[-1]
     assert notice.to == "owner@acme.example" and "Birch Grove HOA" in notice.subject
@@ -163,14 +163,21 @@ def test_signing_up_creates_the_hoa_only_once_the_email_is_confirmed(platform, d
     assert _post(c, link).status_code == 404
 
     # They set their password at their new address and are its first administrator.
-    hoa = _at("https://birch.example.org")
+    hoa = _at("https://example.org")
     token = invite_url.rsplit("/", 1)[1]
-    assert "Birch Grove HOA" in hoa.get(f"/invite/{token}").text
-    accepted = hoa.post_form(
-        f"/invite/{token}",
-        {"full_name": "Pat Doe", "password": PASSWORD, "password_confirm": PASSWORD},
+    assert "Birch Grove HOA" in hoa.get(f"/birch/invite/{token}").text
+    accepted = hoa.post(
+        f"/birch/invite/{token}",
+        data={
+            "full_name": "Pat Doe",
+            "password": PASSWORD,
+            "password_confirm": PASSWORD,
+            "csrf_token": hoa.cookies.get("hoa_csrf", path="/birch"),
+        },
+        follow_redirects=False,
     )
     assert accepted.status_code == 303
+    assert accepted.headers["location"].startswith("/birch/")
     with for_community(birch.id), session_factory()() as bdb:
         pat = bdb.scalar(select(User))
         assert (pat.email, pat.role) == ("pat@example.com", "admin")

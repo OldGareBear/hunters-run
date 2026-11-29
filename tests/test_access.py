@@ -117,7 +117,7 @@ def test_approving_sends_the_sign_up_link_and_the_free_month_starts_with_the_por
     assert "Create Birch Grove HOA" in pat.get(confirm).text
     made = _post(pat, confirm)
     assert made.status_code == 303
-    assert made.headers["location"].startswith("https://birch.example.org/invite/")
+    assert made.headers["location"].startswith("https://example.org/birch/invite/")
     birch = db.scalar(select(Community).where(Community.slug == "birch"))
     with for_community(birch.id), session_factory()() as bdb:
         assert billing.account(bdb).trial_ends_at is not None
