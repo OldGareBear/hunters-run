@@ -111,6 +111,21 @@ def settings_for(community_id: int) -> Settings:
     return settings
 
 
+def slug_of(community_id: int) -> str:
+    """A community's slug, its name in addresses ("" if there's no such community)."""
+    row = _rows().get(community_id)
+    return row.slug if row else ""
+
+
+def community_by_slug(slug: str) -> int | None:
+    """The community with this slug, matched without regard to case."""
+    slug = slug.strip().lower()
+    for cid, row in sorted(_rows().items()):
+        if slug and row.slug.lower() == slug:
+            return cid
+    return None
+
+
 def _host(url: str) -> str:
     return (urlparse(url).hostname or "").lower()
 

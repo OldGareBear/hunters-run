@@ -123,8 +123,17 @@ templates.env.globals.update(
     role_label=role_label,
     category_label=category_label,
     settings=get_settings,
+    board_address=lambda: _board_address(),
 )
 templates.env.filters["nl2p"] = nl2p
+
+
+def _board_address() -> str:
+    from app.services.inbound_email import board_address
+
+    return board_address()
+
+
 templates.env.filters["answer"] = answer_format.render
 
 

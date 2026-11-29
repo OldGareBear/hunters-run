@@ -46,6 +46,11 @@
     {% endif %}
   </div>
   {% endif %}
+  {% if s.key == "email" and board_address() %}
+  <div class="keep-here">
+    <p>Your board's portal address is <strong>{{ board_address() }}</strong>. Copy it on any email chain worth keeping, like a vendor's bid or a decision made between meetings, and Hunter and the weekly review know about it. Only the board sees what it gets. <a href="/inbox">Inbox page</a>.</p>
+  </div>
+  {% endif %}
   {% if s.key == "documents" and (can_connect or dropbox) %}
   <div class="keep-here">
     {% if dropbox and dropbox.enabled %}

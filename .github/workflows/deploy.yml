@@ -50,6 +50,8 @@ jobs:
       TF_VAR_web_domain: ${{ vars.WEB_DOMAIN }}
       TF_VAR_document_bucket: ${{ vars.DOCUMENT_BUCKET }}
       TF_VAR_document_kms_key_arn: ${{ vars.DOCUMENT_KMS_KEY_ARN }}
+      TF_VAR_board_email_domain: ${{ vars.BOARD_EMAIL_DOMAIN }}
+      TF_VAR_board_email_bucket: ${{ vars.BOARD_EMAIL_BUCKET }}
       TF_VAR_custom_domain: ${{ vars.CUSTOM_DOMAIN }}
       TF_VAR_custom_domain_certificate_arn: ${{ vars.CUSTOM_DOMAIN_CERTIFICATE_ARN }}
     steps:

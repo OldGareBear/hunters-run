@@ -243,3 +243,15 @@ variable "document_kms_key_arn" {
   default     = ""
 }
 
+
+variable "board_email_domain" {
+  description = "Optional: the name each association's board address is under, like board.zencommons.com (bootstrap output, DEPLOY.md step 19)."
+  type        = string
+  default     = ""
+}
+
+variable "board_email_bucket" {
+  description = "The bucket SES keeps board mail in (bootstrap output). Needed with board_email_domain."
+  type        = string
+  default     = ""
+}

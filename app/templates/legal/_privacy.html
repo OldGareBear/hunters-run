@@ -1,6 +1,6 @@
 {# The Privacy Policy (plain HTML: h2, p, ul, table). Bump TERMS_VERSION whenever this
    changes, so everyone is asked to agree again. #}
-<p>Effective November 28, 2026. This policy explains what personal information Zen Commons handles, why, who else touches it, and what choices you have.</p>
+<p>Effective November 29, 2026. This policy explains what personal information Zen Commons handles, why, who else touches it, and what choices you have.</p>
 
 <h2 id="in-charge">1. Who is in charge of your information</h2>
 <ul>
@@ -17,7 +17,7 @@
     <tr><td>Account details</td><td>Name, email, role, unit or address in the community, board office</td><td>The board or manager who invites you, or you</td></tr>
     <tr><td>Sign-in and security</td><td>Hashed password (we never see the real one), session cookie, sign-in attempts and IP address, an audit log of admin actions</td><td>Your use of the portal</td></tr>
     <tr><td>Community documents</td><td>Governing documents, minutes, budgets, forms, notices; these can name owners and residents</td><td>The board's Dropbox folder, or uploads</td></tr>
-    <tr><td>Board email</td><td>Email sent to the community's board inbox, including attachments; visible to board and management only</td><td>People who email that inbox</td></tr>
+    <tr><td>Board email</td><td>Email sent to the community's board address or board inbox, including the text of attachments; visible to board and management only</td><td>People who email that address or inbox</td></tr>
     <tr><td>Activity</td><td>Questions asked to Hunter and its answers, amenity bookings, duties, form submissions, messages to management</td><td>Your use of the portal</td></tr>
     <tr><td>Billing</td><td>Organisation name, billing contact, plan, payment status. Card details go straight to Stripe; we never see the full number</td><td>The person who pays</td></tr>
     <tr><td>Sign-up requests</td><td>Name, email, community name, and what you tell us about it</td><td>The request form on zencommons.com</td></tr>
@@ -53,6 +53,8 @@
     <tr><td>Account, documents, bookings, duties, Hunter conversations</td><td>While the community's subscription is active, or until an admin deletes them</td></tr>
     <tr><td>Everything for a community that cancels</td><td>Deleted 30 days after the subscription ends; database restore history ends within 6 hours and server logs within 30 days after that</td></tr>
     <tr><td>Copies of messages sent to management</td><td>Forgotten once the email is sent</td></tr>
+    <tr><td>Email as it arrives at a community's board address</td><td>Deleted once the portal has read it in, and within 7 days in any case</td></tr>
+    <tr><td>Board email read in for the weekly review and Hunter</td><td>90 days, except threads the board keeps in Hunter</td></tr>
     <tr><td>Server logs</td><td>30 days</td></tr>
     <tr><td>Billing records</td><td>As long as tax law requires (usually 7 years)</td></tr>
     <tr><td>Sign-up requests that never became customers</td><td>12 months</td></tr>
@@ -84,7 +86,7 @@
 <table>
   <thead><tr><th>Provider</th><th>What it does</th><th>What it sees</th></tr></thead>
   <tbody>
-    <tr><td>Amazon Web Services</td><td>Hosting (Lambda, API Gateway), file storage (S3), secrets, outgoing email (SES), logs</td><td>Everything the portal stores or sends</td></tr>
+    <tr><td>Amazon Web Services</td><td>Hosting (Lambda, API Gateway), file storage (S3), secrets, outgoing email and email to board addresses (SES), logs</td><td>Everything the portal stores or sends</td></tr>
     <tr><td>Neon</td><td>Database</td><td>Accounts, document text, bookings, duties, conversations</td></tr>
     <tr><td>Anthropic</td><td>Hunter answers and other AI features</td><td>Questions, matching document passages, board email used for suggestions; not used for training</td></tr>
     <tr><td>Voyage AI</td><td>Search embeddings</td><td>Document passages, including board email and attachments, and each question asked to Hunter; may be used to train its models</td></tr>

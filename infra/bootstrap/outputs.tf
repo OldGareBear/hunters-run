@@ -6,6 +6,8 @@ output "github_variables" {
     TF_STATE_BUCKET      = aws_s3_bucket.state.bucket
     DOCUMENT_BUCKET      = local.documents ? aws_s3_bucket.documents[0].bucket : ""
     DOCUMENT_KMS_KEY_ARN = local.documents ? aws_kms_key.documents[0].arn : ""
+    BOARD_EMAIL_DOMAIN   = var.board_email_domain
+    BOARD_EMAIL_BUCKET   = local.board_email ? aws_s3_bucket.board_email[0].bucket : ""
   } : k => v if v != "" }
 }
 

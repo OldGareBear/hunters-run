@@ -180,6 +180,13 @@ resource "aws_iam_policy" "lambda_boundary" {
         Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
         Resource = aws_kms_key.documents[0].arn
       },
+      ] : [], local.board_email ? [
+      {
+        # Board mail SES received: read each message once, then delete it.
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:DeleteObject"]
+        Resource = "${aws_s3_bucket.board_email[0].arn}/${local.board_email_prefix}*"
+      },
     ] : [])
   })
 }
@@ -581,3 +588,158 @@ resource "aws_s3_bucket_policy" "documents" {
   depends_on = [aws_s3_bucket_public_access_block.documents]
 }
 
+
+# --- Optional: each association's own board address (DEPLOY.md, step 19) ------------
+# Every association gets an address like birch-grove@board.zencommons.com, made from its
+# name in the portal's web address. SES receives mail for every address under
+# board_email_domain, keeps each message in a private bucket and hands the tasks function
+# a note of who it was sent to; the portal reads the message, files it with each
+# association it was addressed to (if the sender checks out) and deletes it. The bucket
+# also deletes anything left after a few days. Only one SES rule set can be active in a
+# region: this one becomes it.
+locals {
+  board_email        = var.board_email_domain != ""
+  board_email_prefix = "mail/"
+  board_email_rule   = "${var.name}-board-email"
+  board_email_rule_arn = (
+    "arn:aws:ses:${var.region}:${local.account}:receipt-rule-set/${var.name}:receipt-rule/${local.board_email_rule}"
+  )
+  board_email_in_zone = local.board_email && local.email_in_zone && (
+    var.board_email_domain == var.email_domain || endswith(var.board_email_domain, ".${var.email_domain}")
+  )
+}
+
+resource "aws_s3_bucket" "board_email" {
+  count  = local.board_email ? 1 : 0
+  bucket = "${var.name}-board-email-${local.account}"
+}
+
+resource "aws_s3_bucket_public_access_block" "board_email" {
+  count                   = local.board_email ? 1 : 0
+  bucket                  = aws_s3_bucket.board_email[0].id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_ownership_controls" "board_email" {
+  count  = local.board_email ? 1 : 0
+  bucket = aws_s3_bucket.board_email[0].id
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "board_email" {
+  count  = local.board_email ? 1 : 0
+  bucket = aws_s3_bucket.board_email[0].id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "board_email" {
+  count  = local.board_email ? 1 : 0
+  bucket = aws_s3_bucket.board_email[0].id
+  rule {
+    id     = "delete-unread-mail"
+    status = "Enabled"
+    filter {}
+    expiration {
+      days = 7
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "board_email" {
+  count  = local.board_email ? 1 : 0
+  bucket = aws_s3_bucket.board_email[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "TlsOnly"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = [aws_s3_bucket.board_email[0].arn, "${aws_s3_bucket.board_email[0].arn}/*"]
+        Condition = { Bool = { "aws:SecureTransport" = "false" } }
+      },
+      {
+        Sid       = "SesKeepsMail"
+        Effect    = "Allow"
+        Principal = { Service = "ses.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.board_email[0].arn}/${local.board_email_prefix}*"
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = local.account }
+          ArnLike      = { "aws:SourceArn" = local.board_email_rule_arn }
+        }
+      },
+    ]
+  })
+  depends_on = [aws_s3_bucket_public_access_block.board_email]
+}
+
+# SES may start the tasks function (made by the first deploy), from this rule only.
+resource "aws_lambda_permission" "board_email" {
+  count          = local.board_email ? 1 : 0
+  statement_id   = "board-email-from-ses"
+  action         = "lambda:InvokeFunction"
+  function_name  = "${var.name}-tasks"
+  principal      = "ses.amazonaws.com"
+  source_account = local.account
+  source_arn     = local.board_email_rule_arn
+}
+
+resource "aws_route53_record" "board_email_mx" {
+  count   = local.board_email ? 1 : 0
+  zone_id = one(aws_route53_zone.web[*].zone_id) # the precondition says why it's missing
+  name    = var.board_email_domain
+  type    = "MX"
+  records = ["10 inbound-smtp.${var.region}.amazonaws.com"]
+  ttl     = 1800
+  lifecycle {
+    precondition {
+      condition     = local.board_email_in_zone
+      error_message = "board_email_domain must be email_domain or a name under it, and email_domain must be in web_domain's zone."
+    }
+  }
+}
+
+resource "aws_ses_receipt_rule_set" "main" {
+  count         = local.board_email ? 1 : 0
+  rule_set_name = var.name
+}
+
+resource "aws_ses_active_receipt_rule_set" "main" {
+  count         = local.board_email ? 1 : 0
+  rule_set_name = aws_ses_receipt_rule_set.main[0].rule_set_name
+}
+
+resource "aws_ses_receipt_rule" "board_email" {
+  count         = local.board_email ? 1 : 0
+  name          = local.board_email_rule
+  rule_set_name = aws_ses_receipt_rule_set.main[0].rule_set_name
+  recipients    = [var.board_email_domain] # every address under it
+  enabled       = true
+  scan_enabled  = true # spam and virus verdicts for the portal to act on
+  tls_policy    = "Optional"
+
+  s3_action {
+    bucket_name       = aws_s3_bucket.board_email[0].id
+    object_key_prefix = local.board_email_prefix
+    position          = 1
+  }
+
+  lambda_action {
+    function_arn    = "arn:aws:lambda:${var.region}:${local.account}:function:${var.name}-tasks"
+    invocation_type = "Event"
+    position        = 2
+  }
+
+  depends_on = [aws_s3_bucket_policy.board_email, aws_lambda_permission.board_email]
+}
