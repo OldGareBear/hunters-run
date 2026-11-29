@@ -59,12 +59,17 @@ body.platform { background: var(--bg); color: var(--text); }
 .bubble .source { display: block; margin-top: .4rem; font-size: .85rem; color: var(--muted); }
 
 .how h2, .closing h2 { font-size: 1.9rem; text-align: center; margin: 0 0 1.5rem; }
-.steps2 { list-style: none; counter-reset: step; padding: 0; margin: 0;
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.25rem; }
-.steps2 li { counter-increment: step; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 1.25rem 1.25rem 1.4rem; }
-.steps2 li::before { content: counter(step); display: grid; place-items: center; width: 2.25rem; height: 2.25rem; margin-bottom: .75rem;
+.how-lede { max-width: 640px; margin: -0.5rem auto 1.75rem; text-align: center; font-size: 1.1rem; }
+.steps3 { list-style: none; counter-reset: step; padding: 0; margin: 0; display: grid; gap: 1.25rem; }
+.steps3 > li { counter-increment: step; background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+  padding: 1.25rem 1.5rem 1.4rem; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .5rem 2rem; }
+.steps3 > li:not(:has(.step-get)) { grid-template-columns: minmax(0, 1fr); }
+.steps3 > li::before { content: counter(step); grid-column: 1 / -1; display: grid; place-items: center; width: 2.25rem; height: 2.25rem;
   border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
-.steps2 strong { display: block; margin-bottom: .25rem; }
+.step-do h3 { margin: .25rem 0 .4rem; font-size: 1.2rem; }
+.step-do p { margin: 0; }
+.step-get .eyebrow { margin: .25rem 0 .4rem; }
+.step-get ul { margin: 0; padding-left: 1.1rem; display: grid; gap: .45rem; }
 .closing { text-align: center; padding: 1rem 0 0; }
 
 .site-foot { max-width: 1100px; margin: 0 auto; padding: 2rem 1.25rem 3rem; border-top: 1px solid var(--line);
@@ -73,6 +78,7 @@ body.platform { background: var(--bg); color: var(--text); }
 
 @media (max-width: 760px) {
   .hero2, .band { grid-template-columns: 1fr; }
+  .steps3 > li { grid-template-columns: minmax(0, 1fr); }
   .hero2 { gap: 1.5rem; margin-top: .5rem; }
   .band { padding: 1.5rem; border-radius: 20px; }
   .head-links a:not(.button) { display: none; }

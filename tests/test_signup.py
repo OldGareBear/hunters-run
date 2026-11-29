@@ -77,6 +77,25 @@ def test_the_platform_address_offers_sign_up(platform):
     assert _at("https://typo.example.org").get("/").status_code == 404
 
 
+def test_how_it_works_says_what_each_step_gets_the_board(platform):
+    page = _at("https://example.org").get("/").text
+    head, rest = page.split("</header>", 1)
+    # The top bar points to the steps and asks nothing of anyone yet.
+    assert 'href="#how"' in head and 'href="/start' not in head
+    how = rest.split('id="how"', 1)[1].split("</section>", 1)[0]
+    for part in (
+        "Bring in your documents",
+        "Answers to anything your documents cover",
+        "To-dos from your minutes",
+        "Copy the board's portal address on email",
+        "never sends from it",
+        "next moves",
+        "never to management",
+        "Invite your board, manager and owners",
+    ):
+        assert part in how, part
+
+
 def test_the_landing_page_shows_the_logo_and_the_drawing_or_a_photo(
     platform, tmp_path, monkeypatch
 ):
