@@ -1,5 +1,5 @@
 {% extends "platform/base.html" %}
-{% block title %}A portal for your HOA{% endblock %}
+{% block title %}A portal for your HOA or condo board{% endblock %}
 {% block head %}<script src="{{ asset('wake.js') }}" defer></script>{% endblock %}
 {% block head_links %}
 <nav class="head-links" aria-label="On this page">
@@ -11,14 +11,14 @@
 <div class="landing2">
   <section class="hero2">
     <div class="hero-text">
-      <p class="eyebrow">For HOA boards and the homeowners they serve</p>
+      <p class="eyebrow">For HOA and condo boards and the owners they serve</p>
       <h1>Every decision your board has made, and the rules behind it, in one place</h1>
       <p class="lede">{{ platform_name }} keeps your governing documents, minutes and board email together, with an assistant that knows them by heart. New board members start with the whole history, your property manager knows what's expected, and nothing depends on one person remembering.</p>
       {% if open %}
       <p class="ctas"><a class="button primary big" href="/start{{ carry }}">{{ cta }}</a> <a class="button big" href="#how">See how it works</a></p>
       <p class="muted small">{% if free_days() %}Free for your first {% if free_days() == 30 %}month{% else %}{{ free_days() }} days{% endif %}. No card needed.{% else %}No card needed.{% endif %}</p>
       {% else %}
-      <p class="muted">We're not taking new HOAs just yet. Please check back soon.</p>
+      <p class="muted">We're not taking new associations just yet. Please check back soon.</p>
       {% endif %}
     </div>
     <figure class="hero-art">
@@ -40,7 +40,7 @@
         <li>Bylaws, rules, minutes, budgets and board email in one library, filed by year.</li>
         <li>Ask what the board decided about pool hours in 2019 and see the minutes it came from.</li>
         <li>The duties your documents call for, like the annual meeting notice, suggested for your calendar.</li>
-        <li>Each folder shows only to the people it's meant for: board, management or homeowners.</li>
+        <li>Each folder shows only to the people it's meant for: board, management or owners.</li>
       </ul>
     </article>
     <article class="feature">
@@ -49,7 +49,7 @@
       <ul>
         <li>Who agreed to do what, pulled from your minutes with a due date and an owner.</li>
         <li>A weekly email to the board with what's due and what's overdue.</li>
-        <li>Homeowners' questions that need management go to them with the context.</li>
+        <li>Owners' questions that need management go to them with the context.</li>
       </ul>
     </article>
     <article class="feature">
@@ -57,14 +57,14 @@
       <h2>Hunter, a board member who knows the documents by heart</h2>
       <p class="muted">And has no life outside the board.</p>
       <ul>
-        <li>Homeowners ask in plain words: "Can I put up a fence?" "When is the pool open?"</li>
+        <li>Owners ask in plain words: "Can I put up a fence?" "When is the pool open?"</li>
         <li>Board members ask about past decisions, and Hunter reads the minutes and board email for them.</li>
         <li>Every answer shows the passage it came from. Only people with an account can use it.</li>
       </ul>
     </article>
     <article class="feature">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11 12 4l8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/></svg>
-      <h2>For homeowners</h2>
+      <h2>For owners and residents</h2>
       <ul>
         <li>Find out who's responsible for what, straight from your governing documents.</li>
         <li>Book the clubhouse, courts and other amenities online.</li>
@@ -77,7 +77,7 @@
   <section class="band">
     <div class="band-text">
       <h2>Answers people can check</h2>
-      <p>Hunter reads your HOA's own documents and points to the passage behind every answer, so a homeowner can see it for themselves instead of taking the board's word for it. Questions it can't answer go to management, with what was asked.</p>
+      <p>Hunter reads your association's own documents and points to the passage behind every answer, so an owner can see it for themselves instead of taking the board's word for it. Questions it can't answer go to management, with what was asked.</p>
     </div>
     <div class="chat-sample" aria-label="An example question and answer">
       <p class="eyebrow">An example</p>
@@ -96,7 +96,7 @@
   <section class="band setup">
     <div class="band-text">
       <h2>Want us to do the setup?</h2>
-      <p>Most boards have decades of paper and scans spread across inboxes and drives. We can do the work for you: scan and read old documents so they're searchable, sort them into folders, and get your board and homeowners invited. Tell us what you have when you {{ 'ask' if by_request else 'sign up' }} and we'll quote it.</p>
+      <p>Most boards have decades of paper and scans spread across inboxes and drives. We can do the work for you: scan and read old documents so they're searchable, sort them into folders, and get your board and owners invited. Tell us what you have when you {{ 'ask' if by_request else 'sign up' }} and we'll quote it.</p>
     </div>
   </section>
 
@@ -104,13 +104,13 @@
     <h2>How it works</h2>
     <ol class="steps2">
       {% if by_request %}
-      <li><strong>Request access</strong> with your HOA's name and a little about it. We'll email you a link to start.</li>
+      <li><strong>Request access</strong> with your association's name and a little about it. We'll email you a link to start.</li>
       {% else %}
-      <li><strong>Sign up</strong> with your HOA's name.</li>
+      <li><strong>Sign up</strong> with your association's name.</li>
       {% endif %}
       <li><strong>Confirm your email</strong> and choose your password. You're the portal's first administrator.</li>
       <li><strong>Bring in your documents.</strong> Tell us where they live and we'll help you move them in, or do it for you.</li>
-      <li><strong>Invite your board and homeowners</strong> when you're ready.</li>
+      <li><strong>Invite your board and owners</strong> when you're ready.</li>
     </ol>
   </section>
 

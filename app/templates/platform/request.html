@@ -3,16 +3,16 @@
 {% block content %}
 <section class="card narrow">
   <h1>Request access</h1>
-  <p>Tell us a little about your HOA. We read every request and will email you a link to start your portal.</p>
+  <p>Tell us a little about your HOA or condo association. We read every request and will email you a link to start your portal.</p>
   {% include "_errors.html" %}
   <form method="post" action="/start">
     {{ csrf_input(request) }}
     <input type="hidden" name="source" value="{{ source | urlencode }}">
     <label>Your name <input name="full_name" value="{{ form.full_name or '' }}" autocomplete="name" maxlength="200" required></label>
     <label>Your email <input type="email" name="email" value="{{ form.email or '' }}" autocomplete="email" maxlength="320" required></label>
-    <label>Your HOA's name <input name="hoa_name" value="{{ form.hoa_name or '' }}" maxlength="200" required></label>
-    <label>Number of homes (a rough count is fine) <input name="homes" value="{{ form.homes or '' }}" inputmode="numeric" maxlength="7"></label>
-    <label>Who runs your HOA day to day?
+    <label>Your association's name <input name="hoa_name" value="{{ form.hoa_name or '' }}" maxlength="200" required></label>
+    <label>Number of homes or units (a rough count is fine) <input name="homes" value="{{ form.homes or '' }}" inputmode="numeric" maxlength="7"></label>
+    <label>Who runs your association day to day?
       <select name="managed">
         <option value="">Choose one</option>
         {% for key, words in managed_options.items() %}<option value="{{ key }}"{% if form.managed == key %} selected{% endif %}>{{ words }}</option>{% endfor %}
@@ -26,7 +26,7 @@
     </label>
     <label>Where, if you'd like to say (optional) <input name="heard_other" value="{{ form.heard_other or '' }}" maxlength="200"></label>
     <label>What would help your board most? (optional) <textarea name="wants" rows="3" maxlength="2000">{{ form.wants or '' }}</textarea></label>
-    {% with terms_words = "For my HOA, I agree to the" %}{% include "legal/_checkbox.html" %}{% endwith %}
+    {% with terms_words = "For my association, I agree to the" %}{% include "legal/_checkbox.html" %}{% endwith %}
     <label class="hp" aria-hidden="true">Website <input name="website" tabindex="-1" autocomplete="off"></label>
     <button class="primary">Request access</button>
   </form>

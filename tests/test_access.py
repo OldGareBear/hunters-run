@@ -58,11 +58,16 @@ def _ask(c, outbox, **change):
 def test_requests_are_the_default_and_the_home_page_asks_for_them(asking):
     assert asking.signup_by_request is True
     page = _at("https://example.org").get("/?utm_source=google&utm_campaign=boards-ny").text
-    assert "Request access" in page and "Start your HOA" not in page
+    assert "Request access" in page and "Start your association" not in page
     # The ad's tags ride along to the form, so the request can say where it came from.
     assert 'href="/start?utm_source=google&amp;utm_campaign=boards-ny"' in page
     form = _at("https://example.org").get("/start").text
-    for part in ("Who runs your HOA", "How did you hear", "Number of homes", 'name="source"'):
+    for part in (
+        "Who runs your association",
+        "How did you hear",
+        "Number of homes",
+        'name="source"',
+    ):
         assert part in form
     assert "Choose your password" not in form
 
@@ -187,7 +192,7 @@ def test_requests_check_what_they_are_given(asking, db, outbox):
     c = _at("https://example.org")
     for change, error in (
         ({"email": "nope"}, "email"),
-        ({"hoa_name": ""}, "HOA"),
+        ({"hoa_name": ""}, "association"),
         ({"full_name": ""}, "name"),
         ({"homes": "lots"}, "homes"),
     ):
@@ -219,5 +224,5 @@ def test_open_sign_up_still_works_when_requests_are_off(asking, monkeypatch):
     monkeypatch.setenv("SIGNUP_BY_REQUEST", "false")
     base_settings.cache_clear()
     page = _at("https://example.org").get("/").text
-    assert "Start your HOA" in page and "Request access" not in page
+    assert "Start your association" in page and "Request access" not in page
     assert "Web address" in _at("https://example.org").get("/start").text

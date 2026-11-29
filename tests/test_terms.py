@@ -137,7 +137,7 @@ def test_accepting_an_invite_means_ticking_the_box(client_for, client, outbox, d
 def test_signing_up_an_hoa_means_ticking_the_box(platform, db, outbox, on):
     c = _at("https://example.org")
     page = c.get("/start").text
-    assert 'name="agree"' in page and "For my HOA, I agree" in page
+    assert 'name="agree"' in page and "For my association, I agree" in page
     resp = _post(c, "/start", FORM)
     assert resp.status_code == 400 and "Tick the box" in resp.text
     assert 'value="Birch Grove HOA"' in resp.text  # what they typed stays
