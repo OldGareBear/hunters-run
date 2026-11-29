@@ -174,7 +174,7 @@ def ask(
         raise AccessError(str(exc)) from exc
     hoa_name = _clean(hoa_name, 200)
     if len(hoa_name) < 2:
-        raise AccessError("Enter your HOA's name.")
+        raise AccessError("Enter your association's name.")
     if not _clean(full_name, 200):
         raise AccessError("Enter your name.")
     try:

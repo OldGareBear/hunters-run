@@ -123,9 +123,11 @@ def parse_homes(homes: str) -> int | None:
     try:
         count = int(homes.strip().replace(",", ""))
     except ValueError:
-        raise SignupError("Enter the number of homes as a number, or leave it empty.") from None
+        raise SignupError(
+            "Enter the number of homes or units as a number, or leave it empty."
+        ) from None
     if not 1 <= count <= 100_000:
-        raise SignupError("Enter the number of homes as a number, or leave it empty.")
+        raise SignupError("Enter the number of homes or units as a number, or leave it empty.")
     return count
 
 
@@ -180,7 +182,7 @@ def start_signup(
         raise SignupError(str(exc)) from exc
     hoa_name = _clean(hoa_name, 200)
     if len(hoa_name) < 2:
-        raise SignupError("Enter your HOA's name.")
+        raise SignupError("Enter your association's name.")
     slug = clean_slug(slug)
     if slug_taken(db, slug):
         raise SignupError(f"{shown_address(slug)} is taken. Try another name.")
@@ -368,7 +370,7 @@ def create_platform_app() -> FastAPI:
             open=base_settings().signup_open,
             by_request=access.by_request(),
             carry=access.carry(source),
-            cta="Request access" if access.by_request() else "Start your HOA's portal",
+            cta="Request access" if access.by_request() else "Start your association's portal",
             cta_short="Request access" if access.by_request() else "Start your portal",
         )
 

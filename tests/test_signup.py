@@ -68,9 +68,11 @@ def test_the_platform_address_offers_sign_up(platform):
             "When it's time to hand off",
             "Want us to do the setup?",
             "How it works",
+            "HOA and condo boards",  # condo associations are just as welcome
         ):
             assert part in page.text
-    assert "Your HOA's name" in _at("https://example.org").get("/start").text
+        assert "homeowner" not in page.text.lower()
+    assert "Your association's name" in _at("https://example.org").get("/start").text
     # Other names under the domain are still no one's.
     assert _at("https://typo.example.org").get("/").status_code == 404
 
@@ -128,8 +130,8 @@ def test_sign_up_is_closed_without_the_platforms_address(monkeypatch):
     base_settings.cache_clear()
     try:
         c = _at("https://example.org")
-        assert "not taking new HOAs" in c.get("/").text
-        assert "not taking new HOAs" in c.get("/start").text
+        assert "not taking new associations" in c.get("/").text
+        assert "not taking new associations" in c.get("/start").text
     finally:
         base_settings.cache_clear()
 
@@ -261,7 +263,7 @@ def test_sign_up_through_gmail_still_needs_the_platforms_login(platform, monkeyp
         ({"slug": "www"}, "is taken"),
         ({"slug": "default"}, "is taken"),  # the first community's short name
         ({"email": "nope"}, "valid email"),
-        ({"hoa_name": " "}, "HOA's name"),
+        ({"hoa_name": " "}, "association's name"),
         ({"homes": "lots"}, "number of homes"),
     ],
 )
