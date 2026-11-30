@@ -366,6 +366,42 @@ def test_validate_drops_bad_dates_and_unknown_people():
     assert wr.validate({"actions": "nope"}, aud, [item], TODAY) == []
 
 
+def test_years_come_only_from_the_records():
+    budget = Duty(title="Distr. final budget to all", owners=["board"], first_due=TODAY)
+    item = wr.CalendarItem("c1", budget, date(2026, 12, 1), required=True)
+    plan = wr.Doc("d1", "document", "Proposed_Budget_2027.pdf", datetime.now(UTC), "Budget")
+    aud = wr.Audience("board", [wr.Person("u1", "a@example.com", "A", "board")], [plan])
+    data = {
+        "actions": [
+            _act(
+                calendar_item="c1",
+                owners=["u1"],
+                title="Distribute final 2026 budget",
+                action="Send the final 2026 budget to all owners by Tuesday, December 1, 2026.",
+                why_you="The 2026 calendar lists it for the board.",
+            )
+        ]
+    }
+    [a] = wr.validate(data, aud, [item], TODAY)
+    assert a.title == "Distribute final budget"  # the due date's year isn't the budget's
+    assert a.action == "Send the final budget to all owners by Tuesday, December 1, 2026."
+    assert a.why == "The calendar lists it for the board."
+    # A year a cited document gives stays.
+    data["actions"][0].update(documents=["d1"], title="Distribute the 2027 budget")
+    [a] = wr.validate(data, aud, [item], TODAY)
+    assert a.title == "Distribute the 2027 budget"
+
+
+def test_unsourced_years_leave_amounts_and_dates_alone():
+    f = wr.drop_unsourced_years
+    assert f("Pay $2026 for the 2025 audit.", []) == "Pay $2026 for the audit."
+    assert f("Budget for 2026.", []) == "Budget."
+    assert f("Due March 9, 2027, for the 2027 season.", ["2027 schedule"]) == (
+        "Due March 9, 2027, for the 2027 season."
+    )
+    assert f("Renew by June 1, 2027.", []) == "Renew by June 1, 2027."
+
+
 # --- the page and the worker --------------------------------------------------------
 
 
