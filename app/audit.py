@@ -18,6 +18,7 @@ def audit(
     target_type: str = "",
     target_id: Any = "",
     request: Request | None = None,
+    ip: str = "",
     **details: Any,
 ) -> AuditLog:
     entry = AuditLog(
@@ -26,7 +27,7 @@ def audit(
         target_type=target_type,
         target_id=str(target_id) if target_id != "" else "",
         details=details,
-        ip=(request.client.host if request is not None and request.client else ""),
+        ip=(request.client.host if request is not None and request.client else ip),
     )
     db.add(entry)
     return entry

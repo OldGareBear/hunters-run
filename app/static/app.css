@@ -239,3 +239,4 @@ img, video { max-width: 100%; height: auto; }
 .legal th, .legal td { text-align: left; vertical-align: top; padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
 label.check:has(a) { align-items: flex-start; }
 .legal-foot { text-align: center; padding: 1rem 1rem 2rem; }
+.step-row td:first-child { padding-left: 1.5rem; }

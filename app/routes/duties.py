@@ -14,10 +14,12 @@ from app.db import get_db
 from app.models import Duty, DutySuggestion, User
 from app.permissions import Perm
 from app.security.auth import require_perm
-from app.services import action_items, suggestion_checks
+from app.services import action_items, duty_steps, suggestion_checks
 from app.services import duties as duty_service
 from app.services import duty_suggestions as suggestions
 from app.services import offices as office_service
+from app.usecases import duty_steps as step_cases
+from app.usecases.base import Actor, NotAllowed, NotFound, UseCaseError
 from app.web import path_for, redirect, render
 
 router = APIRouter(prefix="/duties")
@@ -42,7 +44,20 @@ def _get(db: Session, duty_id: int) -> Duty:
 
 
 def _all(db: Session) -> list[Duty]:
-    return sorted(db.scalars(select(Duty)), key=lambda d: d.title.lower())
+    """Every duty by title, each followed by its steps in the order they come due."""
+    rows = list(db.scalars(select(Duty)))
+    out: list[Duty] = []
+    for d in sorted((d for d in rows if d.parent_id is None), key=lambda d: d.title.lower()):
+        out.append(d)
+        out += duty_steps.ordered_steps(d)
+    return out
+
+
+def _step_label(days: int | None) -> str:
+    """ "30 days before the deadline of" (the parent's title follows on the page)."""
+    if not days:
+        return "On the deadline of"
+    return duty_steps.offset_label(days) + " the deadline of"
 
 
 def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
@@ -69,6 +84,7 @@ def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
         names=names,
         owner_label=duty_service.owner_label,
         repeat_label=duty_service.repeat_label,
+        step_label=_step_label,
         **ctx,
     )
 
@@ -157,6 +173,9 @@ def _form(
         repeat_label=duty_service.repeat_label,
         assignees=duty_service.assignee_choices(db),
         owner_label=duty_service.owner_label,
+        steps=duty_steps.ordered_steps(duty) if duty is not None else [],
+        linkable=duty_steps.linkable(db, duty) if duty is not None and not duty.is_step else [],
+        offset_label=duty_steps.offset_label,
         v=values,
         error=values.pop("error", None),
     )
@@ -415,3 +434,68 @@ def delete(
     db.delete(duty)
     db.commit()
     return redirect("/duties", "Deleted.")
+
+
+# --- Steps ----------------------------------------------------------------------------
+
+
+def _actor(request: Request, user: User) -> Actor:
+    return Actor(user, request.client.host if request.client else "")
+
+
+def _run(request: Request, back: str, call):
+    """Run a use case and land back on the duty's page with its message."""
+    try:
+        done = call()
+    except NotFound:
+        raise HTTPException(404) from None
+    except NotAllowed:
+        raise HTTPException(403) from None
+    except UseCaseError as exc:
+        return redirect(back, str(exc))
+    return redirect(back, done.message)
+
+
+@router.post("/{duty_id}/steps")
+def add_step(
+    request: Request,
+    duty_id: int,
+    title: str = Form(""),
+    days: int = Form(0),
+    when: str = Form("before"),
+    hard_deadline: str = Form(""),
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+):
+    """Add a step dated from this duty's deadline."""
+    return _run(request, f"/duties/{duty_id}#steps", lambda: step_cases.add_step(
+        db, _actor(request, user), duty_id, title=title, days=days, when=when,
+        hard_deadline=duty_service.parse_hard(hard_deadline)))  # fmt: skip
+
+
+@router.post("/{duty_id}/steps/link")
+def link_step(
+    request: Request,
+    duty_id: int,
+    step_id: int = Form(...),
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+):
+    """Make another duty on the calendar a step of this one."""
+    return _run(
+        request,
+        f"/duties/{duty_id}#steps",
+        lambda: step_cases.link_step(db, _actor(request, user), duty_id, step_id),
+    )
+
+
+@router.post("/{duty_id}/unlink")
+def unlink_step(
+    request: Request, duty_id: int, user: User = Depends(manager), db: Session = Depends(get_db)
+):
+    """Make a step a duty of its own again."""
+    return _run(
+        request,
+        f"/duties/{duty_id}",
+        lambda: step_cases.unlink_step(db, _actor(request, user), duty_id),
+    )

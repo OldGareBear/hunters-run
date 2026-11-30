@@ -13,7 +13,7 @@
     <thead><tr><th>Due</th><th>Duty</th><th>Owners</th><th></th></tr></thead>
     <tbody>{% for u in upcoming %}
       <tr data-title="{{ u.duty.title }}"><td class="nowrap">{{ u.due.strftime("%a %b") }} {{ u.due.day }}{% if u.due.year != today.year %}, {{ u.due.year }}{% endif %}{% if u.overdue %} <span class="pill overdue">Overdue</span>{% elif u.due == today %} <span class="pill">Today</span>{% endif %}</td>
-      <td><a href="/duties/{{ u.duty.id }}">{{ u.duty.title }}</a></td>
+      <td><a href="/duties/{{ u.duty.id }}">{{ u.duty.title }}</a>{% if u.duty.parent %}<div class="muted small">Step of {{ u.duty.parent.title }}</div>{% endif %}</td>
       <td>{% for o in u.duty.owners %}<span class="pill">{{ owner_label(o, names) }}</span> {% endfor %}</td>
       <td class="nowrap"><form method="post" action="/duties/{{ u.duty.id }}/done" class="inline" data-inline>{{ csrf_input(request) }}<input type="hidden" name="due" value="{{ u.due.isoformat() }}"><button>Mark done</button></form></td></tr>
     {% else %}<tr><td colspan="4" class="muted">Nothing overdue or due in the next 90 days.</td></tr>{% endfor %}</tbody>
@@ -103,7 +103,7 @@
   <table class="table">
     <thead><tr><th>Duty</th><th>Repeats</th><th>Next due</th><th>Assigned to</th><th></th></tr></thead>
     <tbody>{% for d in duties %}
-      <tr><td><a href="/duties/{{ d.id }}">{{ d.title }}</a></td>
+      <tr{% if d.parent %} class="step-row"{% endif %}><td>{% if d.parent %}<span class="muted" aria-hidden="true">&#8627; </span>{% endif %}<a href="/duties/{{ d.id }}">{{ d.title }}</a>{% if d.parent %}<div class="muted small">{{ step_label(d.offset_days) }} {{ d.parent.title }}</div>{% elif d.steps %}<div class="muted small">{{ d.steps|length }} step{{ "" if d.steps|length == 1 else "s" }} before it</div>{% endif %}</td>
       <td>{{ repeat_label(d.repeat) }}</td>
       <td class="nowrap">{% set nd = next_due[d.id] %}{% if nd %}{{ nd.isoformat() }}{% if nd < today %} <span class="pill overdue">Overdue</span>{% endif %}{% else %}<span class="muted">Done</span>{% endif %}</td>
       <td class="small">{% for o in d.owners %}{{ owner_label(o, names) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if d.hard_deadline %} <span class="pill">Hard deadline</span>{% endif %}</td>
