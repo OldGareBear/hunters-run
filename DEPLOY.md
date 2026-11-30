@@ -381,7 +381,11 @@ Use this once your domain is in SES ([step 6](#6-optional-send-through-amazon-se
    gh variable set PLATFORM_EMAIL_FROM --body "Acme Commons <hello@your-domain.com>"
    gh variable set SIGNUP_NOTIFY_EMAILS --body "you@example.com"
    ```
-   The name is what the sign-up pages call the platform. Or set the same three in GitHub, under the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**. If you set `PLATFORM_SMTP_USERNAME` the Gmail way before, it isn't used now; `gh variable delete PLATFORM_SMTP_USERNAME` removes it.
+   The name is what the sign-up pages call the platform. Nothing receives mail at that address, so to have replies reach an inbox you read, add one more:
+   ```
+   gh variable set PLATFORM_EMAIL_REPLY_TO --body "you@example.com"
+   ```
+   It applies only to the platform's own mail (sign-up and access requests), never to mail an HOA sends. Or set the same variables in GitHub, under the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**. If you set `PLATFORM_SMTP_USERNAME` the Gmail way before, it isn't used now; `gh variable delete PLATFORM_SMTP_USERNAME` removes it.
 4. Run the **Deploy** workflow from the Actions tab. It adds the domain's own address (`your-domain.com`, at no cost); `www.your-domain.com` already reaches the portal. Open `https://your-domain.com`: it offers **Request access**.
 
 #### With a Gmail account of its own

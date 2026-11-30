@@ -36,6 +36,7 @@ jobs:
       TF_VAR_inbox_address: ${{ vars.INBOX_ADDRESS }}
       TF_VAR_platform_email_from: ${{ vars.PLATFORM_EMAIL_FROM }}
       TF_VAR_platform_email_provider: ${{ vars.PLATFORM_EMAIL_PROVIDER }}
+      TF_VAR_platform_email_reply_to: ${{ vars.PLATFORM_EMAIL_REPLY_TO }}
       TF_VAR_platform_smtp_username: ${{ vars.PLATFORM_SMTP_USERNAME }}
       TF_VAR_signup_notify_emails: ${{ vars.SIGNUP_NOTIFY_EMAILS }}
       TF_VAR_signups_per_day: ${{ vars.SIGNUPS_PER_DAY }}
