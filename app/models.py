@@ -641,6 +641,11 @@ class Duty(CommunityOwned, Base):
         ForeignKey("duties.id", ondelete="SET NULL"), index=True
     )
     offset_days: Mapped[int | None] = mapped_column(Integer)
+    # What Hunter can prepare for it: one of the built-in recipes in
+    # app/services/helpers/recipes.py, or "" for none. The note is the board's own word
+    # to Hunter on it ("keep dues flat if we can"), read with every head start.
+    helper_recipe: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    helper_note: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _ts(default=utcnow)
     updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
@@ -653,6 +658,67 @@ class Duty(CommunityOwned, Base):
     @property
     def is_step(self) -> bool:
         return self.parent_id is not None
+
+
+class HeadStart(CommunityOwned, Base):
+    """One time Hunter prepared a duty's due date for the board: the work a recipe did
+    and what it proposes (its items). Hunter never marks the duty done, sends nothing
+    itself and changes nothing outside the portal: a board member looks at each item and
+    sends it, keeps it or sets it aside. See app/services/helpers/."""
+
+    __tablename__ = "head_starts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    duty_id: Mapped[int] = mapped_column(ForeignKey("duties.id", ondelete="CASCADE"), index=True)
+    due: Mapped[date] = mapped_column(Date)  # the due date it prepares
+    recipe: Mapped[str] = mapped_column(String(40))
+    # The board's note when it started: the duty's standing note, then anything added
+    # for this one ("Ask Hunter to change it" adds the change wanted).
+    note: Mapped[str] = mapped_column(Text, default="")
+    # waiting | working | ready | failed | replaced (a newer one for the same date)
+    status: Mapped[str] = mapped_column(String(20), default="waiting", index=True)
+    summary: Mapped[str] = mapped_column(Text, default="")  # for people, when ready or failed
+    model: Mapped[str] = mapped_column(String(80), default="")
+    cost_micros: Mapped[int] = mapped_column(Integer, default=0)
+    started_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    duty: Mapped[Duty] = relationship()
+    started_by: Mapped[User | None] = relationship()
+    items: Mapped[list[HeadStartItem]] = relationship(
+        back_populates="head_start", order_by="HeadStartItem.position", cascade="all, delete-orphan"
+    )
+
+
+class HeadStartItem(CommunityOwned, Base):
+    """One thing a head start proposes: a file to download, an email for a board member
+    to send, a question only the board can answer, or a note."""
+
+    __tablename__ = "head_start_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    head_start_id: Mapped[int] = mapped_column(
+        ForeignKey("head_starts.id", ondelete="CASCADE"), index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    kind: Mapped[str] = mapped_column(String(20))  # file | email | question | note
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text, default="")  # an email's words, a question
+    subject: Mapped[str] = mapped_column(String(200), default="")  # an email's subject
+    # Who an email goes to: "board" (its active members) is the only audience so far.
+    audience: Mapped[str] = mapped_column(String(20), default="")
+    # A file's content, kept as data (the budget's lines); the file is built from it by
+    # code on each download, so the numbers in it are always the ones checked here.
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # proposed | sent | kept | set_aside
+    status: Mapped[str] = mapped_column(String(20), default="proposed")
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    head_start: Mapped[HeadStart] = relationship(back_populates="items")
+    decided_by: Mapped[User | None] = relationship()
 
 
 class DutyInstance(CommunityOwned, Base):

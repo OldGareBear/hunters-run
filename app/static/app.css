@@ -240,3 +240,5 @@ img, video { max-width: 100%; height: auto; }
 label.check:has(a) { align-items: flex-start; }
 .legal-foot { text-align: center; padding: 1rem 1rem 2rem; }
 .step-row td:first-child { padding-left: 1.5rem; }
+.head-start-item { margin: .75rem 0; }
+.head-start-item.muted h3 { color: var(--muted); }

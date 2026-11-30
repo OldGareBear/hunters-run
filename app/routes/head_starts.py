@@ -1,0 +1,123 @@
+"""Hunter's head start on a duty, on the duty's own page: choose what Hunter prepares,
+start it, and send or set aside what it proposes. See app/usecases/head_starts.py."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
+from fastapi.responses import Response
+from sqlalchemy.orm import Session
+
+from app.background import run_later
+from app.db import get_db, session_factory
+from app.models import User
+from app.permissions import Perm
+from app.routes import cases
+from app.security.auth import require_perm
+from app.usecases import head_starts as hs
+from app.usecases.base import NotAllowed, NotFound
+
+router = APIRouter(prefix="/duties")
+board = require_perm(Perm.HEAD_STARTS)
+
+
+def run_head_start(head_start_id: int) -> None:
+    """Prepare it after the response (in-process; on AWS the tasks function does this)."""
+    from app.services.helpers import runs
+
+    db = session_factory()()
+    try:
+        runs.run(db, head_start_id)
+    finally:
+        db.close()
+
+
+@router.post("/{duty_id}/helper")
+def set_recipe(
+    request: Request,
+    duty_id: int,
+    recipe: str = Form(""),
+    note: str = Form(""),
+    user: User = Depends(board),
+    db: Session = Depends(get_db),
+):
+    """Choose what Hunter can prepare for this duty, and the board's note on it."""
+    return cases.run(
+        f"/duties/{duty_id}#head-start",
+        lambda: hs.set_recipe(db, cases.actor(request, user), duty_id, recipe=recipe, note=note),
+    )
+
+
+@router.post("/{duty_id}/head-start")
+def start(
+    request: Request,
+    background: BackgroundTasks,
+    duty_id: int,
+    change: str = Form(""),
+    user: User = Depends(board),
+    db: Session = Depends(get_db),
+):
+    """Have Hunter prepare the duty's next due date, now, in the background."""
+
+    def call():
+        done = hs.start(db, cases.actor(request, user), duty_id, change=change)
+        run_later(background, "head-start", run_head_start, head_start_id=done.value.id)
+        return done
+
+    return cases.run(f"/duties/{duty_id}#head-start", call)
+
+
+@router.post("/head-start/items/{item_id}/send")
+def send(
+    request: Request,
+    item_id: int,
+    subject: str = Form(""),
+    body: str = Form(""),
+    user: User = Depends(board),
+    db: Session = Depends(get_db),
+):
+    """Send a proposed email to the board, as the board member worded it."""
+    back = _back(db, item_id)
+    return cases.run(
+        back,
+        lambda: hs.send_email(db, cases.actor(request, user), item_id, subject=subject, body=body),
+    )
+
+
+@router.post("/head-start/items/{item_id}/set-aside")
+def set_aside(
+    request: Request, item_id: int, user: User = Depends(board), db: Session = Depends(get_db)
+):
+    back = _back(db, item_id)
+    return cases.run(back, lambda: hs.set_aside(db, cases.actor(request, user), item_id))
+
+
+@router.get("/head-start/items/{item_id}/file")
+def download(
+    request: Request, item_id: int, user: User = Depends(board), db: Session = Depends(get_db)
+):
+    try:
+        name, content_type, data = hs.download(db, cases.actor(request, user), item_id)
+    except NotFound:
+        raise HTTPException(404) from None
+    except NotAllowed:
+        raise HTTPException(403) from None
+    return Response(
+        data,
+        media_type=content_type,
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+def _back(db: Session, item_id: int) -> str:
+    from sqlalchemy import select
+
+    from app.models import HeadStart, HeadStartItem
+
+    duty_id = db.scalar(
+        select(HeadStart.duty_id)
+        .join(HeadStartItem, HeadStartItem.head_start_id == HeadStart.id)
+        .where(HeadStartItem.id == item_id)
+    )
+    if duty_id is None:
+        raise HTTPException(404)
+    return f"/duties/{duty_id}#head-start"

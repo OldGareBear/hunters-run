@@ -1,0 +1,4 @@
+{{ body }}
+
+--
+Drafted by Hunter for the {{ hoa_name }} board, read and sent by {{ sender }} from the portal. It's a draft for the board, not for owners.
