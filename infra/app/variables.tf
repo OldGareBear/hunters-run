@@ -75,6 +75,12 @@ variable "platform_email_provider" {
   }
 }
 
+variable "platform_email_reply_to" {
+  description = "Optional: where replies to the platform's own mail go, e.g. an inbox you read when platform_email_from takes no mail (DEPLOY.md, step 14)."
+  type        = string
+  default     = ""
+}
+
 variable "platform_smtp_username" {
   description = "Optional: the Gmail login for platform_email_from; its app password is PLATFORM_SMTP_PASSWORD in the secret (DEPLOY.md, step 14)."
   type        = string

@@ -145,6 +145,10 @@ class Settings(BaseSettings):
     # the first community's Gmail; empty means the same as EMAIL_PROVIDER.
     platform_email_from: str = ""
     platform_email_provider: Literal["", "smtp", "ses", "postmark"] = ""
+    # Where replies to the platform's own mail go (sign-up, access requests), when the
+    # sending address takes no mail, e.g. an SES address on the domain. Mail an HOA sends
+    # from the platform's address keeps no reply-to, so its readers never reach you.
+    platform_email_reply_to: str = ""
     platform_smtp_username: str = ""
     platform_smtp_password: str = _secret()
     # Payments on Stripe's own checkout page (app/services/billing.py, DEPLOY.md step 17).

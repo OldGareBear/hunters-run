@@ -262,6 +262,33 @@ def test_the_platform_can_send_through_ses_while_hoas_keep_gmail(platform, db, m
     assert communities.settings_for(1).email_provider == "smtp"
 
 
+def test_replies_to_the_platforms_mail_reach_its_inbox_but_not_an_hoas(platform, db, monkeypatch):
+    """PLATFORM_EMAIL_REPLY_TO: replies to sign-up and access mail go to an inbox you read,
+    while an HOA sending from the platform's address keeps no reply-to."""
+    from app.email.providers import OutgoingEmail, _mime
+    from app.platform import platform_settings
+
+    monkeypatch.setenv("PLATFORM_EMAIL_REPLY_TO", "owner@acme.example")
+    base_settings.cache_clear()
+    communities.clear_cache()
+    s = platform_settings()
+    assert s.email_reply_to == "owner@acme.example"
+    assert (
+        _mime(s, OutgoingEmail(to="pat@example.org", subject="Hi", text="x"))["Reply-To"]
+        == "owner@acme.example"
+    )
+    # A message that names its own reply-to, like a request to keep the portal, keeps it.
+    own = OutgoingEmail(to="pat@example.org", subject="Hi", text="x", reply_to="lee@birch.example")
+    assert _mime(s, own)["Reply-To"] == "lee@birch.example"
+
+    db.add(Community(id=2, slug="birch", name="Birch"))
+    db.commit()
+    communities.clear_cache()
+    birch = communities.settings_for(2)
+    assert birch.email_from == "Acme Commons <hello@acme.example>"
+    assert birch.email_reply_to == ""
+
+
 def test_sign_up_through_gmail_still_needs_the_platforms_login(platform, monkeypatch):
     monkeypatch.setenv("EMAIL_PROVIDER", "smtp")
     monkeypatch.delenv("PLATFORM_EMAIL_PROVIDER", raising=False)
