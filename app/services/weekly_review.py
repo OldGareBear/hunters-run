@@ -420,7 +420,8 @@ Signal: "high" means someone would be worse off for missing it in the next three
 Writing: "title" is a few words. "action" is one plain sentence saying what to do and by \
 when, with the date in words ("by Tuesday, December 1"). Take years, amounts and names only \
 from the calendar or the documents, never guess one: a budget sent out late in a year, for \
-example, is usually for the next year, so say which year only when a document says it. \
+example, is usually for the next year, so say which year only when a document says it. A \
+calendar item's due date says when it's due, not which year it's about. \
 "why_you" is one short reason this person got it, such as "The March minutes assign \
 this to you" or "Management usually books this". Put no links, email addresses or phone \
 numbers in what you write.
@@ -634,6 +635,33 @@ def clean(text: str, limit: int) -> str:
     return " ".join(_LINK.sub("", text).split())[:limit].strip()
 
 
+_YEAR = re.compile(r"(?<![\d.,$])(?:19|20)\d{2}(?![\d%])")
+_MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
+_FULL_DATE = re.compile(rf"\b(?:{_MONTHS}) \d{{1,2}}, (?:19|20)\d{{2}}\b")
+_BARE_YEAR = re.compile(r"\s*\b(?:in |for )?(?<![\d.,$])((?:19|20)\d{2})(?![\d%])(?:'s)?\b")
+
+
+def drop_unsourced_years(text: str, sources: list[str]) -> str:
+    """Take out years that none of the sources gives. A calendar item's due date says when
+    it's due, not what year it's about: "Distr. final budget to all", due December 1, 2026,
+    is next year's budget, and the assistant wrote "the final 2026 budget" anyway. A year
+    inside a full date ("December 1, 2026") stays, because that's the due date itself."""
+    known = {m.group(0) for src in sources for m in _YEAR.finditer(src or "")}
+    kept: list[str] = []
+
+    def hold(m: re.Match) -> str:
+        kept.append(m.group(0))
+        return f"\x00{len(kept) - 1}\x00"
+
+    def drop(m: re.Match) -> str:
+        return m.group(0) if m.group(1) in known else ""
+
+    text = _FULL_DATE.sub(hold, text)
+    text = _BARE_YEAR.sub(drop, text)
+    text = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
+    return " ".join(text.split()).replace(" .", ".").replace(" ,", ",")
+
+
 def _date(value: str) -> date | None:
     try:
         return date.fromisoformat(str(value).strip())
@@ -677,8 +705,12 @@ def validate(data: dict, aud: Audience, items: list[CalendarItem], today: date) 
             and not (today - timedelta(days=30) <= due <= today + timedelta(days=366))
         ):
             due = None
-        title = clean(a.get("title", ""), 120) or (cal.duty.title if cal else "")
-        action = clean(a.get("action", ""), 400)
+        sources = [d.title + "\n" + d.text for d in aud.docs if d.key in cited]
+        if cal is not None:
+            sources += [cal.duty.title, cal.duty.details or ""]
+        title = drop_unsourced_years(clean(a.get("title", ""), 120), sources)
+        title = title or (cal.duty.title if cal else "")
+        action = drop_unsourced_years(clean(a.get("action", ""), 400), sources)
         if not title or not action:
             continue
         if cal is not None:
@@ -687,7 +719,7 @@ def validate(data: dict, aud: Audience, items: list[CalendarItem], today: date) 
             Action(
                 title=title,
                 action=action,
-                why=clean(a.get("why_you", ""), 200),
+                why=drop_unsourced_years(clean(a.get("why_you", ""), 200), sources),
                 owners=list(dict.fromkeys(owners)),
                 due=due,
                 hard=bool(cal and cal.duty.hard_deadline),
