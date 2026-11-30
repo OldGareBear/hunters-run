@@ -652,6 +652,7 @@ def test_the_domain_itself_is_the_platforms_sign_up_address():
     for name in (
         "PLATFORM_EMAIL_FROM",
         "PLATFORM_EMAIL_PROVIDER",
+        "PLATFORM_EMAIL_REPLY_TO",
         "PLATFORM_SMTP_USERNAME",
         "SIGNUP_NOTIFY_EMAILS",
         "SIGNUPS_PER_DAY",

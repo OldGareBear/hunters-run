@@ -79,7 +79,7 @@ def is_platform_host(host: str) -> bool:
 def platform_settings() -> Settings:
     """The deployment's settings, sending from the platform's own address."""
     s = base_settings()
-    return s.model_copy(update=s.platform_mail)
+    return s.model_copy(update={**s.platform_mail, "email_reply_to": s.platform_email_reply_to})
 
 
 def _send(to: str, subject: str, template: str, reply_to: str = "", **ctx) -> None:

@@ -70,6 +70,7 @@ locals {
     BOARD_EMAIL_BUCKET         = local.board_email ? var.board_email_bucket : ""
     PLATFORM_EMAIL_FROM        = var.platform_email_from
     PLATFORM_EMAIL_PROVIDER    = var.platform_email_provider
+    PLATFORM_EMAIL_REPLY_TO    = var.platform_email_reply_to
     PLATFORM_SMTP_USERNAME     = var.platform_smtp_username
     SIGNUP_NOTIFY_EMAILS       = var.signup_notify_emails
     SIGNUPS_PER_DAY            = var.signups_per_day
