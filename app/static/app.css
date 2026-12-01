@@ -46,6 +46,7 @@ form.inline { display: inline; }
 .row { display: flex; gap: .75rem; align-items: flex-end; flex-wrap: wrap; }
 .row .grow { flex: 1; min-width: 220px; }
 .head-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: .75rem; }
+.page-actions { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .muted { color: var(--muted); } .small { font-size: .85rem; } .bad { color: var(--danger); }
 .pill { display: inline-block; font-size: .78rem; padding: .05rem .5rem; border-radius: 999px; background: var(--pill); }
 .flash { padding: .7rem 1rem; border-radius: 8px; margin-bottom: 1rem; background: var(--ok-bg); color: var(--ok); }

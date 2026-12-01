@@ -107,7 +107,7 @@
       <td>{{ repeat_label(d.repeat) }}</td>
       <td class="nowrap">{% set nd = next_due[d.id] %}{% if nd %}{{ nd.isoformat() }}{% if nd < today %} <span class="pill overdue">Overdue</span>{% endif %}{% else %}<span class="muted">Done</span>{% endif %}</td>
       <td class="small">{% for o in d.owners %}{{ owner_label(o, names) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if d.hard_deadline %} <span class="pill">Hard deadline</span>{% endif %}</td>
-      <td><form method="post" action="/duties/{{ d.id }}/delete" class="inline" data-confirm="Delete this duty? The weekly review stops raising it.">{{ csrf_input(request) }}<button class="link danger">Delete</button></form></td></tr>
+      <td><form method="post" action="/duties/{{ d.id }}/delete" class="inline" data-confirm="{% if d.parent %}Delete this step? {{ d.parent.title }} stays on the calendar.{% elif d.steps %}Delete this duty and its {{ d.steps|length }} step{{ '' if d.steps|length == 1 else 's' }}? The weekly review stops raising them.{% else %}Delete this duty? The weekly review stops raising it.{% endif %}">{{ csrf_input(request) }}<input type="hidden" name="back" value="list"><button class="link danger">Delete</button></form></td></tr>
     {% else %}<tr><td colspan="5" class="muted">No duties yet. Add one, or upload a spreadsheet below.</td></tr>{% endfor %}</tbody>
   </table>
   </div>

@@ -444,13 +444,20 @@ def mark_not_done(
 
 @router.post("/{duty_id}/delete")
 def delete(
-    request: Request, duty_id: int, user: User = Depends(manager), db: Session = Depends(get_db)
+    request: Request,
+    duty_id: int,
+    back: str = Form(""),
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
 ):
+    """Delete a duty with its steps, or one step. A step deleted from its own page or its
+    duty's lands back on its duty's page; anything deleted from the list, on the list."""
     duty = _get(db, duty_id)
-    audit(db, "duty.deleted", actor=user, target_type="duty", target_id=duty.id, request=request)
-    db.delete(duty)
-    db.commit()
-    return redirect("/duties", "Deleted.")
+    if duty.parent_id and back != "list":
+        back = f"/duties/{duty.parent_id}#steps"
+    else:
+        back = "/duties"
+    return cases.run(back, lambda: step_cases.delete_duty(db, cases.actor(request, user), duty_id))
 
 
 # --- Steps ----------------------------------------------------------------------------
