@@ -1,4 +1,5 @@
-"""Use cases for the steps of a duty: add one, link an existing duty as one, unlink one.
+"""Use cases for the steps of a duty: add one, link an existing duty as one, unlink one,
+and delete a duty or a step.
 
 See app/services/duty_steps.py for what a step is.
 """
@@ -100,3 +101,27 @@ def unlink_step(db: Session, actor: Actor, step_id: int) -> Done:
           ip=actor.ip, parent=parent.id)  # fmt: skip
     db.commit()
     return Done(f'"{step.title}" is a duty of its own again.', step)
+
+
+def delete_duty(db: Session, actor: Actor, duty_id: int) -> Done:
+    """Take a duty off the calendar. A duty's steps go with it, since they only make
+    sense counted back from its deadline; a step goes alone. To keep a step, make it a
+    duty of its own first."""
+    actor.require(Perm.DUTIES_MANAGE)
+    duty = _duty(db, duty_id)
+    parent = duty.parent
+    steps = list(duty.steps)
+    for step in steps:
+        audit(db, "duty.deleted", actor=actor.user, target_type="duty", target_id=step.id,
+              ip=actor.ip, parent=duty.id)  # fmt: skip
+        db.delete(step)
+    audit(db, "duty.deleted", actor=actor.user, target_type="duty", target_id=duty.id,
+          ip=actor.ip, **({"parent": parent.id} if parent else {}), steps=len(steps))  # fmt: skip
+    db.delete(duty)
+    db.commit()
+    if parent is not None:
+        return Done(f'Deleted the step "{duty.title}".', parent)
+    if steps:
+        n = len(steps)
+        return Done(f'Deleted "{duty.title}" and its {n} step{"" if n == 1 else "s"}.')
+    return Done(f'Deleted "{duty.title}".')

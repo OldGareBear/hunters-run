@@ -149,14 +149,46 @@ def test_unlinking_keeps_the_dates(db, board):
     assert step.first_due == date(2027, 10, 2) and step.repeat == "yearly"
 
 
-def test_deleting_the_deadline_leaves_its_steps_as_duties(db, board):
+def test_deleting_the_deadline_deletes_its_steps(db, board):
     final = _budget(db, board.user)
     step = cases.add_step(db, Actor(board.user), final.id, title="Draft", days=60).value
+    other = _duty(db, board.user, "Insurance renewal", date(2027, 6, 1))
+    ids, other_id = [final.id, step.id], other.id
     resp = board.post_form(f"/duties/{final.id}/delete", {})
-    assert resp.status_code in (200, 303)
+    assert resp.status_code == 303 and resp.headers["location"].startswith("/duties")
     db.expire_all()
-    left = db.scalar(select(Duty).where(Duty.id == step.id))
-    assert left is not None and left.parent_id is None
+    assert db.scalar(select(Duty).where(Duty.id.in_(ids))) is None
+    assert db.scalar(select(Duty).where(Duty.id == other_id)) is not None
+
+
+def test_deleting_a_step_from_its_page_keeps_the_deadline(db, board):
+    final = _budget(db, board.user)
+    step = cases.add_step(db, Actor(board.user), final.id, title="Test step", days=60).value
+    step_id, final_id = step.id, final.id
+    page = board.get(f"/duties/{step_id}").text
+    assert "Edit step" in page and "Delete this step" in page
+    resp = board.post_form(f"/duties/{step_id}/delete", {})
+    assert resp.status_code == 303
+    assert resp.headers["location"].startswith(f"/duties/{final_id}")
+    db.expire_all()
+    assert db.scalar(select(Duty).where(Duty.id == step_id)) is None
+    assert db.scalar(select(Duty).where(Duty.id == final_id)) is not None
+    audits = db.scalars(select(AuditLog).where(AuditLog.action == "duty.deleted")).all()
+    assert [a.target_id for a in audits] == [str(step_id)]
+
+
+def test_deleting_a_step_from_the_list_stays_on_the_list(db, board):
+    final = _budget(db, board.user)
+    step = cases.add_step(db, Actor(board.user), final.id, title="Test step", days=60).value
+    resp = board.post_form(f"/duties/{step.id}/delete", {"back": "list"})
+    assert resp.status_code == 303 and resp.headers["location"].split("?")[0] == "/duties"
+
+
+def test_homeowners_cant_delete(db, board, make_user):
+    final = _budget(db, board.user)
+    owner = make_user(Role.HOMEOWNER, "owner@example.com")
+    with pytest.raises(NotAllowed):
+        cases.delete_duty(db, Actor(owner), final.id)
 
 
 def test_homeowners_cant_add_steps(db, board, make_user):
@@ -179,11 +211,13 @@ def test_the_pages(db, board):
     assert resp.status_code in (200, 303)
     page = board.get(f"/duties/{final.id}").text
     assert "61 days before" in page and "30 days before" in page
+    assert f'action="/duties/{draft.id}/delete"' in page
+    assert "Delete this duty and its steps" in page
     listing = board.get("/duties").text
     assert "30 days before the deadline of" in listing
     assert "2 steps before it" in listing
     step_page = board.get(f"/duties/{draft.id}").text
-    assert "A step of" in step_page and "Make it a duty of its own" in step_page
+    assert "This is one step of" in step_page and "Keep it as a separate duty" in step_page
     resp = board.post_form(f"/duties/{draft.id}/unlink", {})
     assert resp.status_code in (200, 303)
     db.expire_all()
