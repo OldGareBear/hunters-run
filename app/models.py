@@ -633,9 +633,26 @@ class Duty(CommunityOwned, Base):
     # the duty is added or its schedule changes (see app.services.duties.tracking_start);
     # null on duties the previous release added, which count from the day they were added.
     tracked_from: Mapped[date | None] = mapped_column(Date)
+    # A step of a larger duty: dated `offset_days` before that duty's deadline (negative
+    # = after it), repeating with it. A step's first_due and repeat are kept in step with
+    # its parent's (app/services/duty_steps.py), so everything that reads a duty's
+    # schedule reads a step's the same way. Only one level: a step has no steps.
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("duties.id", ondelete="SET NULL"), index=True
+    )
+    offset_days: Mapped[int | None] = mapped_column(Integer)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _ts(default=utcnow)
     updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
+
+    parent: Mapped[Duty | None] = relationship(
+        remote_side="Duty.id", back_populates="steps", foreign_keys=[parent_id]
+    )
+    steps: Mapped[list[Duty]] = relationship(back_populates="parent", foreign_keys=[parent_id])
+
+    @property
+    def is_step(self) -> bool:
+        return self.parent_id is not None
 
 
 class DutyInstance(CommunityOwned, Base):

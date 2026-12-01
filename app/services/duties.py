@@ -512,12 +512,21 @@ def _apply(duty: Duty, f: DutyFields, *, keep_owners: bool = False) -> None:
     if not keep_owners:
         duty.details = f.details
         duty.owners = list(f.owners)
+    from app.services import duty_steps  # steps build on this module
+
+    if duty.parent is not None:
+        # A step repeats with its parent: a new date moves it nearer to or further from
+        # the deadline, and its repeat stays the parent's.
+        f.repeat = duty.parent.repeat
     new_schedule = (duty.first_due, duty.repeat) != (f.first_due, f.repeat)
     duty.first_due = f.first_due
     duty.repeat = f.repeat
     duty.hard_deadline = f.hard_deadline
     if new_schedule or duty.tracked_from is None:
         start_tracking(duty, local_today())
+    if new_schedule:
+        duty_steps.moved(duty)
+        duty_steps.follow(duty)
 
 
 def import_rows(db: Session, rows: list[DutyFields], *, by: User) -> tuple[int, int]:

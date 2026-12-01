@@ -22,13 +22,64 @@
       <optgroup label="Outside the association">{{ options(assignees.outside) }}</optgroup>
     </select>
       <span class="muted small">The weekly review uses this as a hint when it works out who should act; leave it unassigned and it decides. A duty assigned to an office goes to whoever holds it at the time. For a lawyer, accountant or insurance agent, the board is reminded to contact them.</span></label>
+    {% if duty and duty.parent %}
+    <p class="small">A step of <a href="/duties/{{ duty.parent.id }}">{{ duty.parent.title }}</a>: {{ offset_label(duty.offset_days)|lower }} its deadline, and repeats with it ({{ repeat_label(duty.parent.repeat)|lower }}).</p>
+    <label>Due date <input type="date" name="first_due" value="{{ v.first_due or '' }}" required>
+      <span class="muted small">Change it to move this step nearer to or further from the deadline. When the deadline moves, this moves with it.</span></label>
+    <input type="hidden" name="repeat" value="{{ duty.parent.repeat }}">
+    {% else %}
     <div class="row">
       <label>First due date <input type="date" name="first_due" value="{{ v.first_due or '' }}" required></label>
       <label>Repeats <select name="repeat">{% for r in repeats %}<option value="{{ r }}" {% if (v.repeat or 'none') == r %}selected{% endif %}>{{ repeat_label(r) }}</option>{% endfor %}</select></label>
     </div>
+    {% if duty and duty.steps %}<p class="muted small">Its steps move with this date.</p>{% endif %}
+    {% endif %}
     <label class="check"><input type="checkbox" name="hard_deadline" value="yes" {% if v.hard_deadline %}checked{% endif %}> Hard deadline
       <span class="muted small">Always in the weekly review from three weeks out. Other duties are always in it the week before they're due, and earlier only when it's worth acting on now.</span></label>
     <button class="primary">Save</button> <a href="/duties">Cancel</a>
   </form>
+  {% if duty and duty.parent %}
+  <form method="post" action="/duties/{{ duty.id }}/unlink" class="inline" data-confirm="Make this a duty of its own? Its dates stay as they are, but they stop moving with {{ duty.parent.title }}.">{{ csrf_input(request) }}<button class="link">Make it a duty of its own</button></form>
+  {% endif %}
 </section>
+
+{% if duty and not duty.parent %}
+<section class="card" id="steps">
+  <h2>Steps before the deadline</h2>
+  <p class="muted small">Break a big job into dated steps, worked back from this duty's date: draft the budget a month ahead, send it to owners, then the final. Each step comes due, gets marked done and can be overdue like any duty, and moves when this date moves.</p>
+  {% if steps %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Step</th><th>When</th><th>Assigned to</th></tr></thead>
+    <tbody>{% for s in steps %}
+      <tr><td><a href="/duties/{{ s.id }}">{{ s.title }}</a>{% if s.hard_deadline %} <span class="pill">Hard deadline</span>{% endif %}</td>
+      <td class="nowrap">{{ offset_label(s.offset_days) }}</td>
+      <td class="small">{% for o in s.owners %}{{ owner_label(o, assignees.names()) }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+    {% endfor %}
+    <tr><td><strong>{{ duty.title }}</strong></td><td class="nowrap">The deadline</td><td></td></tr></tbody>
+  </table>
+  </div>
+  {% endif %}
+  <form method="post" action="/duties/{{ duty.id }}/steps">
+    {{ csrf_input(request) }}
+    <h3>Add a step</h3>
+    <label>Title <input name="title" maxlength="200" required></label>
+    <div class="row">
+      <label>Days <input type="number" name="days" min="0" max="365" value="30" required></label>
+      <label>Before or after <select name="when"><option value="before" selected>Before the deadline</option><option value="after">After the deadline</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox" name="hard_deadline" value="yes"> Hard deadline</label>
+    <button>Add step</button>
+  </form>
+  {% if linkable %}
+  <form method="post" action="/duties/{{ duty.id }}/steps/link">
+    {{ csrf_input(request) }}
+    <h3>Or make a duty already on the calendar a step</h3>
+    <label>Duty <select name="step_id" required><option value="">Choose a duty</option>{% for d in linkable %}<option value="{{ d.id }}">{{ d.title }} (due {{ d.first_due.strftime("%b") }} {{ d.first_due.day }})</option>{% endfor %}</select>
+      <span class="muted small">It keeps its date, and from now on moves with this one.</span></label>
+    <button>Make it a step</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}
