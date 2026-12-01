@@ -211,6 +211,7 @@ SECURED_BY = (
     "0029_setup_answers",
     "0030_stored_files",
     "0031_community_billing",
+    "0036_head_starts",
 )
 
 

@@ -152,9 +152,23 @@ def _log(task: str, result: str) -> dict:
     return {"task": task, "result": result}
 
 
+def _head_start(head_start_id: int) -> str:
+    from app.db import session_factory
+    from app.services.helpers import runs
+
+    db = session_factory()()
+    try:
+        done = runs.run(db, head_start_id)
+        return done.status if done else "already taken"
+    finally:
+        db.close()
+
+
 def _community_task(task: str | None, event: dict) -> str:
     if task == "outbox":
         result = _outbox()
+    elif task == "head-start":
+        result = _head_start(int(event["head_start_id"]))
     elif task == "embed":
         result = _embed()
     elif task == "dropbox-sync":

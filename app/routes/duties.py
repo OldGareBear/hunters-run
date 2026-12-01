@@ -13,13 +13,15 @@ from app.audit import audit
 from app.db import get_db
 from app.models import Duty, DutySuggestion, User
 from app.permissions import Perm
+from app.routes import cases
 from app.security.auth import require_perm
 from app.services import action_items, duty_steps, suggestion_checks
 from app.services import duties as duty_service
 from app.services import duty_suggestions as suggestions
 from app.services import offices as office_service
+from app.services.helpers import recipes as helper_recipes
 from app.usecases import duty_steps as step_cases
-from app.usecases.base import Actor, NotAllowed, NotFound, UseCaseError
+from app.usecases import head_starts as head_start_cases
 from app.web import path_for, redirect, render
 
 router = APIRouter(prefix="/duties")
@@ -176,9 +178,24 @@ def _form(
         steps=duty_steps.ordered_steps(duty) if duty is not None else [],
         linkable=duty_steps.linkable(db, duty) if duty is not None and not duty.is_step else [],
         offset_label=duty_steps.offset_label,
+        **_head_start(db, duty),
         v=values,
         error=values.pop("error", None),
     )
+
+
+def _head_start(db: Session, duty: Duty | None) -> dict:
+    """What the duty's page shows of Hunter's head start."""
+    if duty is None:
+        return {}
+    today = duty_service.local_today()
+    return {
+        "recipes": helper_recipes.RECIPES,
+        "recipe": helper_recipes.get(duty.helper_recipe),
+        "head_start": head_start_cases.current(db, duty),
+        "next_open": duty_service.next_due(duty, today, duty_service.marked(db).get(duty.id)),
+        "dollars_of": lambda micros: f"${micros / 1_000_000:,.2f}",
+    }
 
 
 def _suggestion(db: Session, user: User, suggestion_id: int | str | None) -> DutySuggestion | None:
@@ -439,23 +456,6 @@ def delete(
 # --- Steps ----------------------------------------------------------------------------
 
 
-def _actor(request: Request, user: User) -> Actor:
-    return Actor(user, request.client.host if request.client else "")
-
-
-def _run(request: Request, back: str, call):
-    """Run a use case and land back on the duty's page with its message."""
-    try:
-        done = call()
-    except NotFound:
-        raise HTTPException(404) from None
-    except NotAllowed:
-        raise HTTPException(403) from None
-    except UseCaseError as exc:
-        return redirect(back, str(exc))
-    return redirect(back, done.message)
-
-
 @router.post("/{duty_id}/steps")
 def add_step(
     request: Request,
@@ -468,8 +468,8 @@ def add_step(
     db: Session = Depends(get_db),
 ):
     """Add a step dated from this duty's deadline."""
-    return _run(request, f"/duties/{duty_id}#steps", lambda: step_cases.add_step(
-        db, _actor(request, user), duty_id, title=title, days=days, when=when,
+    return cases.run(f"/duties/{duty_id}#steps", lambda: step_cases.add_step(
+        db, cases.actor(request, user), duty_id, title=title, days=days, when=when,
         hard_deadline=duty_service.parse_hard(hard_deadline)))  # fmt: skip
 
 
@@ -482,10 +482,9 @@ def link_step(
     db: Session = Depends(get_db),
 ):
     """Make another duty on the calendar a step of this one."""
-    return _run(
-        request,
+    return cases.run(
         f"/duties/{duty_id}#steps",
-        lambda: step_cases.link_step(db, _actor(request, user), duty_id, step_id),
+        lambda: step_cases.link_step(db, cases.actor(request, user), duty_id, step_id),
     )
 
 
@@ -494,8 +493,7 @@ def unlink_step(
     request: Request, duty_id: int, user: User = Depends(manager), db: Session = Depends(get_db)
 ):
     """Make a step a duty of its own again."""
-    return _run(
-        request,
+    return cases.run(
         f"/duties/{duty_id}",
-        lambda: step_cases.unlink_step(db, _actor(request, user), duty_id),
+        lambda: step_cases.unlink_step(db, cases.actor(request, user), duty_id),
     )

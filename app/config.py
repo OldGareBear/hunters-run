@@ -372,6 +372,13 @@ class Settings(BaseSettings):
     action_items_days: int = Field(default=120, ge=1, le=3650)  # only minutes this recent
     action_items_per_pass: int = Field(default=3, ge=1, le=50)
     action_items_max_chars: int = Field(default=20_000, ge=1000, le=200_000)
+    # Hunter's head start on a duty (app/services/helpers): the model a recipe uses when
+    # its own isn't set here, the most it may write, and the document text it reads.
+    # Each head start is one request, started by a board member; its cost counts toward
+    # CHAT_MONTHLY_BUDGET_USD like Hunter's answers.
+    helper_model: str = "claude-sonnet-5-5"
+    helper_max_tokens: int = Field(default=12_000, ge=1000, le=64_000)
+    helper_max_chars: int = Field(default=80_000, ge=5_000, le=400_000)
     # Open suggestions are checked again against everything the board can read (email
     # included) every SUGGESTION_RECHECK_DAYS, and withdrawn or updated when a later
     # document shows they're done or changed (0 turns it off). A few per worker pass.

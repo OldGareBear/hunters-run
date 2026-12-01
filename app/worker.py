@@ -167,6 +167,21 @@ def maybe_check_suggestions(db) -> None:
                  len(found.changed))  # fmt: skip
 
 
+def maybe_finish_head_starts(db) -> None:
+    """Run head starts whose hand-off to the background was lost (Hunter's head start on
+    a duty, app/services/helpers), and fail any stuck partway."""
+    from app.services.helpers import runs
+
+    try:
+        ran = runs.pick_up(db)
+    except Exception:
+        db.rollback()
+        log.exception("head starts failed")
+        return
+    if ran:
+        log.info("community %s, head starts run: %d", require_community(), ran)
+
+
 def maybe_embed(db) -> None:
     """Embed passages that have no vector from the embedder in use yet (after switching
     to Voyage, or a document indexed while Voyage was down), EMBED_PER_PASS at a time."""
@@ -247,6 +262,7 @@ def _run_once(*, force_sync: bool) -> int:
             log.exception("document sync failed")
         maybe_sort_documents(db)
         maybe_read_minutes(db)
+        maybe_finish_head_starts(db)
         maybe_embed(db)
         maybe_check_suggestions(db)
         maybe_fingerprint(db)

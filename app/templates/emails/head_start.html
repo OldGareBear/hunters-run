@@ -1,0 +1,7 @@
+{% extends "_layout.html" %}
+{% block body %}
+{% for p in body.split("\n\n") %}<p>{{ p | replace("\n", "<br>"|safe) }}</p>{% endfor %}
+{% endblock %}
+{% block footer %}
+Drafted by Hunter for the {{ hoa_name }} board, read and sent by {{ sender }} from the portal. It's a draft for the board, not for owners.
+{% endblock %}

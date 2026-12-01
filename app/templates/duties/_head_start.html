@@ -1,0 +1,74 @@
+<section class="card" id="head-start">
+  <h2>Hunter's head start</h2>
+  {% if recipe %}
+  <p class="small"><strong>{{ recipe.name }}.</strong> Hunter reads {{ recipe.reads }}, and prepares {{ recipe.proposes }}. It sends nothing and doesn't mark this duty done: that's up to you.</p>
+  {% else %}
+  <p class="muted small">Hunter can prepare some duties for the board before they're due, from the board's own documents. Nothing goes out until a board member sends it.</p>
+  {% endif %}
+
+  {% if head_start %}
+  {% set h = head_start %}
+  {% if h.status in ("waiting", "working") %}
+  <p role="status"><strong>Hunter is working on the one due {{ h.due.strftime("%b") }} {{ h.due.day }}, {{ h.due.year }}.</strong> It usually takes a few minutes. <a href="/duties/{{ duty.id }}#head-start">Refresh this page</a> to see it.</p>
+  {% elif h.status == "failed" %}
+  <p class="flash" role="status">{{ h.summary }}</p>
+  {% elif h.status == "ready" %}
+  <p><strong>Ready for the one due {{ h.due.strftime("%b") }} {{ h.due.day }}, {{ h.due.year }}.</strong> {{ h.summary }}</p>
+  <p class="muted small">Prepared {{ h.finished_at.strftime("%b") }} {{ h.finished_at.day }}{% if h.started_by %} at {{ h.started_by.full_name or h.started_by.email }}'s request{% endif %}{% if h.cost_micros %}, about {{ dollars_of(h.cost_micros) }} of Hunter's budget{% endif %}.</p>
+  {% for item in h.items %}
+  <div class="card head-start-item{% if item.status != 'proposed' %} muted{% endif %}">
+    {% if item.kind == "file" %}
+    <h3>{{ item.title }}</h3>
+    <p class="small">{{ item.body }}</p>
+    {% if item.status == "set_aside" %}<p class="small">Set aside.</p>{% else %}
+    <p><a class="button" href="/duties/head-start/items/{{ item.id }}/file">Download the spreadsheet</a></p>
+    <form method="post" action="/duties/head-start/items/{{ item.id }}/set-aside" class="inline">{{ csrf_input(request) }}<button class="link">Not needed</button></form>
+    {% endif %}
+    {% elif item.kind == "email" %}
+    <h3>{{ item.title }}</h3>
+    {% if item.status == "sent" %}
+    <p class="small">Sent to the board{% if item.decided_by %} by {{ item.decided_by.full_name or item.decided_by.email }}{% endif %} on {{ item.decided_at.strftime("%b") }} {{ item.decided_at.day }}.</p>
+    {% elif item.status == "set_aside" %}<p class="small">Set aside.</p>
+    {% else %}
+    <form method="post" action="/duties/head-start/items/{{ item.id }}/send">
+      {{ csrf_input(request) }}
+      <p class="muted small">Goes to every board member, with the spreadsheet attached, once you press Send. Change anything you like first.</p>
+      <label>Subject <input name="subject" maxlength="200" value="{{ item.subject }}" required></label>
+      <label>Email <textarea name="body" rows="10" maxlength="20000" required>{{ item.body }}</textarea></label>
+      <button>Send to the board</button>
+    </form>
+    <form method="post" action="/duties/head-start/items/{{ item.id }}/set-aside" class="inline">{{ csrf_input(request) }}<button class="link">Don't send it</button></form>
+    {% endif %}
+    {% else %}
+    <h3>{{ item.title }}</h3>
+    {{ item.body | nl2p }}
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% endif %}
+  {% endif %}
+
+  {% if recipe and next_open and not (head_start and head_start.status in ("waiting", "working")) %}
+  <form method="post" action="/duties/{{ duty.id }}/head-start">
+    {{ csrf_input(request) }}
+    {% if head_start and head_start.status == "ready" %}
+    <h3>Ask Hunter to change it</h3>
+    <label>What should be different? <textarea name="change" rows="3" maxlength="2000" placeholder="Hold landscaping flat; we're rebidding it in March."></textarea></label>
+    <button>Have Hunter redo it</button>
+    {% else %}
+    <p class="small">Hunter will prepare the one due {{ next_open.strftime("%b") }} {{ next_open.day }}, {{ next_open.year }}.</p>
+    <button>{{ recipe.button }}</button>
+    {% endif %}
+  </form>
+  {% endif %}
+
+  <details{% if not recipe %} open{% endif %}>
+    <summary>{% if recipe %}Change what Hunter prepares{% else %}Choose what Hunter prepares for this duty{% endif %}</summary>
+    <form method="post" action="/duties/{{ duty.id }}/helper">
+      {{ csrf_input(request) }}
+      <label>Hunter can prepare <select name="recipe"><option value="">Nothing</option>{% for key, r in recipes.items() %}<option value="{{ key }}"{% if duty.helper_recipe == key %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></label>
+      <label>A note for Hunter <span class="muted small">(read every time, e.g. "keep dues flat if we can")</span><textarea name="note" rows="3" maxlength="2000">{{ duty.helper_note }}</textarea></label>
+      <button>Save</button>
+    </form>
+  </details>
+</section>

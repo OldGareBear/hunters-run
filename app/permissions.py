@@ -77,6 +77,9 @@ class Perm(StrEnum):
     HUNTER_NOTES_MANAGE = "hunter_notes.manage"
     # Answer a new HOA's setup questions and ask us to do a step (administrators).
     SETUP_MANAGE = "setup.manage"
+    # Have Hunter prepare a duty for the board, and send or set aside what it prepared.
+    # Board only: what Hunter reads and writes for it is board material.
+    HEAD_STARTS = "head_starts"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {
@@ -100,6 +103,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.FORMS_MANAGE,
             Perm.EVENTS_MANAGE,
             Perm.HUNTER_NOTES_MANAGE,
+            Perm.HEAD_STARTS,
         }
     ),
     Role.MANAGEMENT: frozenset(
