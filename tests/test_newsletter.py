@@ -91,7 +91,6 @@ def default_answer(prompt):
             ),
         ],
         "good_to_know": [],
-        "held_back": ["a collections matter"],
     }
 
 
@@ -179,8 +178,8 @@ def test_it_starts_itself_and_backfills_a_month_just_begun(db, duty):
 
 def test_the_draft_goes_only_to_the_dutys_people(db, duty):
     (h,) = _run_due(db)
-    page, email, note = h.items
-    assert page.kind == "page" and email.kind == "email" and note.kind == "note"
+    page, email = h.items
+    assert page.kind == "page" and email.kind == "email"
     assert email.status == "sent" and email.decided_by_id is None
     assert email.data["sent_to"] == ["Gary Board"]
     sent = db.scalars(select(EmailMessage)).all()
@@ -190,6 +189,9 @@ def test_the_draft_goes_only_to_the_dutys_people(db, duty):
     assert "Read it in the portal" in sent[0].text_body
     assert "It hasn't gone to owners" in sent[0].text_body
     assert f"/duties/head-start/items/{page.id}/page" in sent[0].text_body
+    assert f"/duties/head-start/items/{page.id}/print" in sent[0].text_body
+    assert "printable version" in sent[0].html_body
+    assert "left out" not in sent[0].html_body and "left out" not in sent[0].text_body
 
 
 def test_dates_come_from_the_calendar_and_stories_from_sources(db, duty):
@@ -202,7 +204,7 @@ def test_dates_come_from_the_calendar_and_stories_from_sources(db, duty):
     assert days[:2] == ["Tuesday, December 8", "Sunday, December 13"]
     titles = [s["title"] for sec in issue["sections"] for s in sec["stories"]]
     assert "Made up" not in titles  # cites no real source: dropped
-    assert issue["held_back"] == ["a collections matter"]
+    assert "held_back" not in issue
 
 
 def test_privacy_and_board_material_are_marked_to_check(db, duty):
@@ -330,6 +332,39 @@ def test_the_board_reads_the_issue_and_owners_cant(client_for, db, duty, monkeyp
     assert owner.get(f"/duties/head-start/items/{item.id}/page").status_code == 403
     mgr = client_for(Role.MANAGEMENT, "m2@example.com")
     assert mgr.get(f"/duties/head-start/items/{item.id}/page").status_code == 403
+
+
+def test_the_issue_has_a_printable_version(client_for, db, duty, monkeypatch):
+    monkeypatch.setattr(runs, "get_model", lambda: FakeModel())
+    c = client_for(Role.BOARD, "reader@example.com")
+    _run_due(db)
+    item = db.scalar(select(HeadStartItem).where(HeadStartItem.kind == "page"))
+    assert (
+        f"/duties/head-start/items/{item.id}/print"
+        in c.get(f"/duties/head-start/items/{item.id}/page").text
+    )
+    sheet = c.get(f"/duties/head-start/items/{item.id}/print")
+    assert sheet.status_code == 200
+    text = sheet.text
+    assert "Hunters Run Happenings" in text and "December 2026" in text
+    assert "Next open meeting" in text and "Tuesday, December 8" in text
+    assert "The 2027 budget" in text and "Coming up" in text
+    assert "newsletter-print.css" in text and "data-print" in text
+    # Paper is for owners: none of the board's notes, sources or the draft bar.
+    assert "(board only)" not in text and "marked to check" not in text and "From:" not in text
+    assert "nl-checks" not in text and 'class="site-menu"' not in text
+    assert "style=" not in text and "onclick" not in text  # the portal's CSP
+    owner = client_for(Role.HOMEOWNER, "owner@example.com")
+    assert owner.get(f"/duties/head-start/items/{item.id}/print").status_code == 403
+    assert c.get("/duties/head-start/items/999999/print").status_code == 404
+
+
+def test_the_prompt_keeps_out_back_office_steps_and_what_was_left_out():
+    prompt = " ".join(newsletter.SYSTEM_PROMPT.split())
+    assert "back-office" in prompt and "entering figures" in prompt
+    assert "late November" in prompt  # a duty's marked-done day isn't the day of the work
+    assert "Don't mention in the issue that anything was left out" in prompt
+    assert "held_back" not in newsletter.schema()["properties"]
 
 
 def test_a_board_member_can_send_a_waiting_draft_by_hand(client_for, db, duty, monkeypatch):

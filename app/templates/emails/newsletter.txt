@@ -2,7 +2,8 @@
 {% if page_path %}
 
 Read it in the portal: {{ base_url }}{{ page_path }}
-{% endif %}
+{% if print_path %}Printable version: {{ base_url }}{{ print_path }}
+{% endif %}{% endif %}
 {% if issue %}
 
 {{ issue.name | upper }}, {{ issue.month }}
@@ -32,10 +33,6 @@ COMING UP
 {% for e in issue.coming_up %}{{ e.day }}: {{ e.title }}, {{ e.time }}{% if e.location %}, {{ e.location }}{% endif %}
 
 {% endfor %}
-{% endif %}
-{% if issue.held_back %}
-
-Hunter left out: {{ issue.held_back | join("; ") }}.
 {% endif %}
 {% endif %}
 

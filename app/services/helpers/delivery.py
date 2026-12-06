@@ -82,7 +82,8 @@ def send(
     page = _page(item)
     extra = {}
     if template == "newsletter" and page is not None:
-        extra = {"issue": page.data, "page_path": f"/duties/head-start/items/{page.id}/page"}
+        base = f"/duties/head-start/items/{page.id}"
+        extra = {"issue": page.data, "page_path": f"{base}/page", "print_path": f"{base}/print"}
     for person in people:
         outbox.enqueue(
             db,
