@@ -1,0 +1,43 @@
+{{ body }}
+{% if page_path %}
+
+Read it in the portal: {{ base_url }}{{ page_path }}
+{% endif %}
+{% if issue %}
+
+{{ issue.name | upper }}, {{ issue.month }}
+{% if issue.headline %}{{ issue.headline }}
+{% endif %}
+
+{% if issue.intro %}{{ issue.intro }}
+
+{% endif %}
+{% if issue.next_meeting %}{% set m = issue.next_meeting %}NEXT OPEN MEETING: {{ m.day }}, {{ m.time }}. {{ m.title }}{% if m.location %}, {{ m.location }}{% endif %}.
+
+{% endif %}
+{% for sec in issue.sections %}
+{{ sec.heading | upper }}
+
+{% for s in sec.stories %}
+{{ s.title }}
+{{ s.body }}
+{% for c in s.checks %}[To check: {{ c }}]
+{% endfor %}
+
+{% endfor %}
+{% endfor %}
+{% if issue.coming_up %}
+COMING UP
+
+{% for e in issue.coming_up %}{{ e.day }}: {{ e.title }}, {{ e.time }}{% if e.location %}, {{ e.location }}{% endif %}
+
+{% endfor %}
+{% endif %}
+{% if issue.held_back %}
+
+Hunter left out: {{ issue.held_back | join("; ") }}.
+{% endif %}
+{% endif %}
+
+--
+A draft written by Hunter for the {{ hoa_name }} board. It hasn't gone to owners.

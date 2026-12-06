@@ -1,7 +1,7 @@
 <section class="card" id="head-start">
   <h2>Hunter's head start</h2>
   {% if recipe %}
-  <p class="small"><strong>{{ recipe.name }}.</strong> Hunter reads {{ recipe.reads }}, and prepares {{ recipe.proposes }}. It sends nothing and doesn't mark this duty done: that's up to you.</p>
+  <p class="small"><strong>{{ recipe.name }}.</strong> Hunter reads {{ recipe.reads }}, and prepares {{ recipe.proposes }}. {% if recipe.sends_itself %}Its email goes only to {% if duty_people %}{{ duty_people | join(", ") }}{% else %}this duty's board members (none yet: assign it to one above){% endif %}, never to owners, and it doesn't mark this duty done.{% else %}It sends nothing and doesn't mark this duty done: that's up to you.{% endif %}</p>
   {% else %}
   <p class="muted small">Hunter can prepare some duties for the board before they're due, from the board's own documents. Nothing goes out until a board member sends it.</p>
   {% endif %}
@@ -24,18 +24,23 @@
     <p><a class="button" href="/duties/head-start/items/{{ item.id }}/file">Download the spreadsheet</a></p>
     <form method="post" action="/duties/head-start/items/{{ item.id }}/set-aside" class="inline">{{ csrf_input(request) }}<button class="link">Not needed</button></form>
     {% endif %}
+    {% elif item.kind == "page" %}
+    <h3>{{ item.title }}</h3>
+    <p class="small">{{ item.body }}</p>
+    <p><a class="button primary" href="/duties/head-start/items/{{ item.id }}/page">Read the issue</a></p>
     {% elif item.kind == "email" %}
     <h3>{{ item.title }}</h3>
+    {% set sent_to = (item.data or {}).get("sent_to") %}
     {% if item.status == "sent" %}
-    <p class="small">Sent to the board{% if item.decided_by %} by {{ item.decided_by.full_name or item.decided_by.email }}{% endif %} on {{ item.decided_at.strftime("%b") }} {{ item.decided_at.day }}.</p>
+    <p class="small">Sent to {% if item.audience == "board" %}the board{% else %}{{ (sent_to or []) | join(", ") }}{% endif %}{% if item.decided_by %} by {{ item.decided_by.full_name or item.decided_by.email }}{% else %} by Hunter{% endif %} on {{ item.decided_at.strftime("%b") }} {{ item.decided_at.day }}.</p>
     {% elif item.status == "set_aside" %}<p class="small">Set aside.</p>
     {% else %}
     <form method="post" action="/duties/head-start/items/{{ item.id }}/send">
       {{ csrf_input(request) }}
-      <p class="muted small">Goes to every board member, with the spreadsheet attached, once you press Send. Change anything you like first.</p>
+      <p class="muted small">{% if item.audience == "board" %}Goes to every board member, with the spreadsheet attached,{% else %}Goes to {{ duty_people | join(", ") if duty_people else "nobody yet: assign it to a board member above" }}{% endif %} once you press Send. Change anything you like first.</p>
       <label>Subject <input name="subject" maxlength="200" value="{{ item.subject }}" required></label>
       <label>Email <textarea name="body" rows="10" maxlength="20000" required>{{ item.body }}</textarea></label>
-      <button>Send to the board</button>
+      <button>{% if item.audience == "board" %}Send to the board{% else %}Send it{% endif %}</button>
     </form>
     <form method="post" action="/duties/head-start/items/{{ item.id }}/set-aside" class="inline">{{ csrf_input(request) }}<button class="link">Don't send it</button></form>
     {% endif %}

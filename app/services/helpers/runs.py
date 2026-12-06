@@ -16,16 +16,21 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.audit import audit
 from app.config import MODELS, get_settings
 from app.db import utcnow
-from app.models import ChatUsage, HeadStart
+from app.models import ChatUsage, Duty, HeadStart
 from app.services import chat_limits
-from app.services.helpers import recipes
-from app.services.helpers.recipes import RecipeFailed
+from app.services.helpers import delivery, recipes
+from app.services.helpers.recipes import Recipe, RecipeFailed
 
 log = logging.getLogger(__name__)
 
 PICK_UP_AFTER = timedelta(minutes=2)
+# How far back a recipe that starts itself still prepares a due date it missed (the
+# worker was down, or the duty was just added: a newsletter added on the 6th still
+# writes that month's issue).
+CATCH_UP = timedelta(days=10)
 GIVE_UP_AFTER = timedelta(minutes=20)
 # A generous guess at a head start's cost before it runs, for the month's spend check:
 # a full prompt and a full answer.
@@ -36,6 +41,61 @@ def today() -> date:
     from app.services import duties
 
     return duties.local_today()
+
+
+def due_for(duty: Duty, recipe: Recipe | None, today: date, done: dict | None) -> date | None:
+    """The due date a head start prepares. A recipe that starts itself prepares the latest
+    due date that has come (within CATCH_UP) and isn't marked done; otherwise, and for
+    every other recipe, the duty's next open due date (an overdue one first)."""
+    from app.services import duties
+
+    done = done or {}
+    if recipe is not None and recipe.starts_itself:
+        came = [d for d in duties.occurrences(duty, today - CATCH_UP, today) if d not in done]
+        if came:
+            return came[-1]
+    return duties.next_due(duty, today, done)
+
+
+def start_due(db: Session, on: date | None = None) -> list[int]:
+    """For the worker: start a head start for each duty whose recipe starts itself and
+    whose due date has come, once per due date (one the board started, or that failed,
+    isn't started again: the board can press the button). Returns the new ones' ids."""
+    from app.services import duties
+
+    on = on or today()
+    marked = duties.marked(db)
+    started = []
+    for duty in db.scalars(select(Duty).where(Duty.helper_recipe != "").order_by(Duty.id)):
+        recipe = recipes.get(duty.helper_recipe)
+        if recipe is None or not recipe.starts_itself:
+            continue
+        came = list(duties.occurrences(duty, on - CATCH_UP, on))
+        due = came[-1] if came else None
+        if due is None or due in marked.get(duty.id, {}):
+            continue
+        if db.scalar(
+            select(HeadStart.id).where(HeadStart.duty_id == duty.id, HeadStart.due == due)
+        ):
+            continue
+        head_start = HeadStart(
+            duty_id=duty.id, due=due, recipe=recipe.key, note=duty.helper_note.strip()
+        )
+        db.add(head_start)
+        db.flush()
+        audit(
+            db,
+            "head_start.started",
+            target_type="duty",
+            target_id=duty.id,
+            head_start=head_start.id,
+            recipe=recipe.key,
+            due=due.isoformat(),
+            automatic=True,
+        )
+        started.append(head_start.id)
+    db.commit()
+    return started
 
 
 def model_for(recipe_key: str) -> str:
@@ -221,7 +281,14 @@ def run(db: Session, head_start_id: int, *, model=None) -> HeadStart | None:
     _record(db, head_start, proposed.usage)
     for item in proposed.items:
         head_start.items.append(item)
-    return _finish(db, head_start, "ready", proposed.summary)
+    summary = proposed.summary
+    if recipe.sends_itself:
+        db.flush()
+        if not delivery.send_ready(db, head_start) and any(
+            i.kind == "email" and i.audience == "duty" for i in head_start.items
+        ):
+            summary += " Nobody on this duty is a board member to email it to, so it waits here."
+    return _finish(db, head_start, "ready", summary)
 
 
 def pick_up(db: Session, now: datetime | None = None, *, model=None) -> int:

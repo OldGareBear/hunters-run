@@ -13,11 +13,10 @@ from sqlalchemy.orm import Session
 
 from app.audit import audit
 from app.db import utcnow
-from app.email import outbox
 from app.models import Duty, HeadStart, HeadStartItem, User
-from app.permissions import Perm, Role
+from app.permissions import Perm
 from app.services import duties as duty_service
-from app.services.helpers import recipes, sheet
+from app.services.helpers import delivery, recipes, runs, sheet
 from app.usecases.base import Actor, Done, NotFound, UseCaseError
 
 MAX_NOTE = 2000
@@ -83,7 +82,7 @@ def start(db: Session, actor: Actor, duty_id: int, *, change: str = "") -> Done:
     if recipe is None:
         raise UseCaseError("Choose what Hunter should prepare for this duty first.")
     today = duty_service.local_today()
-    due = duty_service.next_due(duty, today, duty_service.marked(db).get(duty.id))
+    due = runs.due_for(duty, recipe, today, duty_service.marked(db).get(duty.id))
     if due is None:
         raise UseCaseError("This duty has no due date coming up for Hunter to prepare.")
     if db.scalar(
@@ -113,24 +112,14 @@ def start(db: Session, actor: Actor, duty_id: int, *, change: str = "") -> Done:
     return Done("Hunter is on it. This page shows what it prepares when it's done.", head_start)
 
 
-def _board(db: Session) -> list[User]:
-    return list(
-        db.scalars(
-            select(User)
-            .where(User.is_active.is_(True), User.role == Role.BOARD.value)
-            .order_by(User.id)
-        )
-    )
-
-
 def recipients(db: Session, item: HeadStartItem) -> list[User]:
-    """Who an email goes to. The board is the only audience a head start may write to."""
-    return _board(db) if item.audience == "board" else []
+    """Who an email goes to: the board, or the duty's own board members (delivery.py)."""
+    return delivery.recipients(db, item)
 
 
 def send_email(db: Session, actor: Actor, item_id: int, *, subject: str, body: str) -> Done:
-    """Send a proposed email to the board, with the words the board member approved and
-    the head start's files attached."""
+    """Send a proposed email to its audience, with the words the board member approved
+    and the head start's files attached."""
     actor.require(Perm.HEAD_STARTS)
     item = _item(db, item_id)
     if item.kind != "email":
@@ -140,41 +129,25 @@ def send_email(db: Session, actor: Actor, item_id: int, *, subject: str, body: s
     subject, body = " ".join(subject.split())[:200], body.strip()[:20_000]
     if not subject or not body:
         raise UseCaseError("The email needs a subject and some words.")
-    people = recipients(db, item)
-    if not people:
-        raise UseCaseError("There's nobody on the board to send it to.")
-    files = [
-        (sheet.filename(f.data), sheet.CONTENT_TYPE, sheet.build(f.data))
-        for f in item.head_start.items
-        if f.kind == "file" and f.status != "set_aside"
-    ]
+    if not recipients(db, item):
+        raise UseCaseError("There's nobody to send it to.")
     sender = actor.user.full_name or actor.user.email
-    for person in people:
-        outbox.enqueue(
-            db,
-            to=person.email,
-            subject=subject,
-            template="head_start",
-            kind="head_start",
-            attachments=files,
-            body=body,
-            sender=sender,
-        )
-    item.subject, item.body = subject, body
-    item.status, item.decided_by_id, item.decided_at = "sent", actor.user.id, utcnow()
-    audit(
-        db,
-        "head_start.email_sent",
-        actor=actor.user,
-        target_type="head_start_item",
-        target_id=item.id,
-        ip=actor.ip,
-        recipients=len(people),
-        files=[name for name, _, _ in files],
+    people = delivery.send(
+        db, item, subject=subject, body=body, sender=sender, by=actor.user, ip=actor.ip
     )
     db.commit()
     n = len(people)
-    return Done(f"Sent to the board ({n} {'person' if n == 1 else 'people'}).", item)
+    who = "the board" if item.audience == "board" else ", ".join(map(delivery.name_of, people))
+    return Done(f"Sent to {who} ({n} {'person' if n == 1 else 'people'}).", item)
+
+
+def page(db: Session, actor: Actor, item_id: int) -> HeadStartItem:
+    """A page item (the newsletter), for a board member to read."""
+    actor.require(Perm.HEAD_STARTS)
+    item = db.scalar(select(HeadStartItem).where(HeadStartItem.id == item_id))
+    if item is None or item.kind != "page":
+        raise NotFound("That isn't there any more.")
+    return item
 
 
 def set_aside(db: Session, actor: Actor, item_id: int) -> Done:

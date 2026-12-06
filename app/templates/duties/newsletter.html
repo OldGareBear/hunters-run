@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ issue.name }}, {{ issue.month }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/duties/{{ duty.id }}#head-start">Back to {{ duty.title }}</a></p>
+{% set checks = issue.sections | map(attribute="stories") | sum(start=[]) | selectattr("checks") | list %}
+<div class="newsletter-draft-bar" role="note">
+  <strong>Draft for the board.</strong> Owners haven't seen this.
+  {% if checks %}{{ checks | length }} {{ "story is" if checks | length == 1 else "stories are" }} marked to check before it's shared.{% else %}Nothing is marked to check, but read it before it's shared.{% endif %}
+</div>
+<article class="newsletter">
+  <header class="nl-masthead">
+    <p class="nl-kicker">{{ issue.month }}</p>
+    <h1>{{ issue.name }}</h1>
+    {% if issue.headline %}<p class="nl-headline">{{ issue.headline }}</p>{% endif %}
+  </header>
+  {% if issue.intro %}<p class="nl-intro">{{ issue.intro }}</p>{% endif %}
+
+  {% if issue.next_meeting %}
+  {% set m = issue.next_meeting %}
+  <aside class="nl-meeting">
+    <h2>Next open meeting</h2>
+    <p class="nl-meeting-when">{{ m.day }}, {{ m.time }}</p>
+    <p>{{ m.title }}{% if m.location %}, {{ m.location }}{% endif %}.{% if m.online %} You can also join online: the link is on the portal's calendar.{% endif %} All owners are welcome.</p>
+  </aside>
+  {% endif %}
+
+  {% for sec in issue.sections %}
+  <section class="nl-section nl-{{ sec.key }}">
+    <h2>{{ sec.heading }}</h2>
+    {% for s in sec.stories %}
+    <div class="nl-story{% if s.checks %} nl-flagged{% endif %}">
+      <h3>{{ s.title }}</h3>
+      <p>{{ s.body }}</p>
+      {% if s.checks %}
+      <ul class="nl-checks" aria-label="To check before owners see it">
+        {% for c in s.checks %}<li>{{ c }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      <p class="nl-sources">From: {% for src in s.sources %}{{ src.title }}{% if src.audience == "board" %} (board only){% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</p>
+    </div>
+    {% endfor %}
+  </section>
+  {% endfor %}
+
+  {% if issue.coming_up %}
+  <section class="nl-section nl-calendar">
+    <h2>Coming up</h2>
+    <ul class="nl-dates">
+      {% for e in issue.coming_up %}
+      <li><span class="nl-date">{{ e.day }}</span> <span class="nl-what">{{ e.title }}, {{ e.time }}{% if e.location %}, {{ e.location }}{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  <footer class="nl-footer">{{ issue.name }} is written each month from the portal's calendar, documents and the board's work. Questions? Ask Hunter in the portal or write to management.</footer>
+</article>
+{% endblock %}

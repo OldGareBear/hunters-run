@@ -45,12 +45,25 @@ class Recipe:
     proposes: str  # what Hunter proposes, for the page
     model: str  # "" uses HELPER_MODEL
     prepare: Callable[[Session, HeadStart, object], Proposed]
+    # Hunter starts it on its own on each due date (the worker's pass), rather than
+    # waiting for a board member's press, and prepares that due date rather than the
+    # next open one. See runs.start_due.
+    starts_itself: bool = False
+    # Its emails to the duty's own people go as soon as it's ready, with no press. Only
+    # ever to the duty's board members and administrators (see delivery.py).
+    sends_itself: bool = False
 
 
 def _budget(db, head_start, model) -> Proposed:
     from app.services.helpers import budget
 
     return budget.prepare(db, head_start, model)
+
+
+def _newsletter(db, head_start, model) -> Proposed:
+    from app.services.helpers import newsletter
+
+    return newsletter.prepare(db, head_start, model)
 
 
 RECIPES: dict[str, Recipe] = {
@@ -70,6 +83,24 @@ RECIPES: dict[str, Recipe] = {
             ),
             model="",
             prepare=_budget,
+        ),
+        Recipe(
+            key="newsletter",
+            name="Write this month's newsletter",
+            button="Have Hunter write it now",
+            reads=(
+                "the community calendar, documents and email from the last month or so, "
+                "recent minutes, the board's duties and the notes Hunter tells everyone"
+            ),
+            proposes=(
+                "the month's newsletter, named after this duty, as a page, with anything "
+                "that might touch someone's privacy marked to check, and emails it to this "
+                "duty's people. It starts on its own on each due date"
+            ),
+            model="",
+            prepare=_newsletter,
+            starts_itself=True,
+            sends_itself=True,
         ),
     )
 }
