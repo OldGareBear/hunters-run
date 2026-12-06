@@ -402,3 +402,41 @@ def test_a_deactivated_person_or_an_expired_token_is_refused(connected, client, 
         "refresh_token": tokens["refresh_token"],
     }
     assert client.post("/oauth/token", data=data).json()["error"] == "invalid_grant"
+
+
+# --- The browser follows Allow back to the app ------------------------------------------
+
+
+def test_the_consent_page_lets_its_form_end_at_the_app(client, client_for):
+    # Browsers apply form-action to the redirect a form's answer makes. With only 'self'
+    # there, Allow stopped at the 303 back to Claude and the page seemed to hang.
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    page = person.get("/oauth/authorize", params=_authorize_params(app["client_id"]))
+    policy = page.headers["content-security-policy"]
+    assert "form-action 'self' https://claude.ai;" in policy + ";"
+    assert "script-src 'self'" in policy and "frame-ancestors 'none'" in policy
+
+    local = _register(client, redirect_uris=["http://127.0.0.1/callback"])
+    params = _authorize_params(local["client_id"], redirect_uri="http://127.0.0.1:3118/callback")
+    policy = person.get("/oauth/authorize", params=params).headers["content-security-policy"]
+    assert policy.endswith("form-action 'self' http://127.0.0.1:3118")
+
+    # Every other page keeps forms to this site alone.
+    assert person.get("/account").headers["content-security-policy"].endswith("form-action 'self'")
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://claude.ai;script-src*/cb",
+        "https://user@claude.ai/cb",
+        "https://claude.ai:notaport/cb",
+        "https://exa mple.com/cb",
+        "https://*.example.com/cb",
+    ],
+)
+def test_a_redirect_address_must_name_a_plain_host(client, uri):
+    body = {"client_name": "x", "redirect_uris": [uri], "token_endpoint_auth_method": "none"}
+    resp = client.post("/oauth/register", json=body)
+    assert resp.status_code == 400 and resp.json()["error"] == "invalid_redirect_uri"
