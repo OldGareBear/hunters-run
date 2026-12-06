@@ -94,3 +94,31 @@ def test_errors_have_stable_codes():
     assert NotAllowed("No.").code == "not_allowed"
     err = UseCaseError("That name is taken.", code="duplicate")
     assert (err.code, err.message, str(err)) == ("duplicate", "That name is taken.", err.message)
+
+
+# --- Adapters: a client reaches the business only through the use cases -------------
+
+import app.mcp  # noqa: E402
+
+MCP = Path(app.mcp.__file__).parent
+MCP_MODULES = sorted((m.name, MCP / f"{m.name}.py") for m in pkgutil.iter_modules([str(MCP)]))
+BEHIND_THE_USE_CASES = ("app.services", "app.models", "app.rag", "app.db", "app.audit")
+
+
+def _imports(path: Path) -> list[str]:
+    out = []
+    for node in ast.walk(_tree(path)):
+        if isinstance(node, ast.Import):
+            out += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            out.append(node.module)
+    return out
+
+
+@pytest.mark.parametrize(("name", "path"), MCP_MODULES, ids=[m[0] for m in MCP_MODULES])
+def test_the_mcp_server_goes_through_the_use_cases(name, path):
+    for module in _imports(path):
+        assert not module.startswith(BEHIND_THE_USE_CASES), f"app.mcp.{name} imports {module}"
+        assert not module.startswith(CLIENT_PACKAGES + ("app.routes", "app.web")), (
+            f"app.mcp.{name} imports {module}: keep HTTP in app/routes/mcp.py"
+        )

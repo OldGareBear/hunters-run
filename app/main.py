@@ -36,6 +36,7 @@ from app.routes import (
     hunter_notes,
     inbox,
     legal,
+    mcp,
     office_admin,
     reservations,
     setup,
@@ -48,6 +49,7 @@ from app.security.auth import (
     Forbidden,
     LoginRequired,
     TermsRequired,
+    TokenRejected,
     csrf_protect,
     set_csrf_cookie,
 )
@@ -375,6 +377,9 @@ def create_app() -> FastAPI:
     )
     for module in modules:
         app.include_router(module.router, dependencies=protected)
+    # Programs sign in with a bearer token and send no cookies, so there's no form to
+    # forge: the MCP endpoint takes no CSRF token.
+    app.include_router(mcp.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz():
@@ -404,6 +409,11 @@ def create_app() -> FastAPI:
             return JSONResponse({"detail": "Agree to the terms first"}, status_code=403)
         nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
         return redirect(f"/agree?next={quote(nxt)}" if request.method == "GET" else "/agree")
+
+    @app.exception_handler(TokenRejected)
+    async def _token_rejected(request: Request, exc: TokenRejected):
+        headers = {"WWW-Authenticate": exc.challenge} if exc.challenge else None
+        return JSONResponse({"error": exc.message}, exc.status, headers=headers)
 
     @app.exception_handler(Forbidden)
     async def _forbidden(request: Request, exc: Forbidden):
