@@ -8,6 +8,10 @@ nothing marks the duty done: that stays the board's own act on the Duties page.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,10 +21,82 @@ from app.models import Duty, HeadStart, HeadStartItem, User
 from app.permissions import Perm
 from app.services import duties as duty_service
 from app.services.helpers import delivery, recipes, runs, sheet
-from app.usecases.base import Actor, Done, NotFound, UseCaseError
+from app.usecases.base import Actor, Done, NotFound, Person, UseCaseError, plain
 
 MAX_NOTE = 2000
 WORKING = ("waiting", "working")
+
+
+# --- What callers get back ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ItemView:
+    """One thing a head start proposes: a file, an email, a page, a question or a note."""
+
+    id: int
+    kind: str
+    title: str
+    body: str
+    subject: str
+    audience: str
+    data: dict[str, Any]
+    status: str
+    decided_by: Person | None
+    decided_at: datetime | None
+
+    @classmethod
+    def of(cls, item: HeadStartItem) -> ItemView:
+        return cls(
+            id=item.id,
+            kind=item.kind,
+            title=item.title,
+            body=item.body,
+            subject=item.subject,
+            audience=item.audience,
+            data=plain(item.data or {}),
+            status=item.status,
+            decided_by=Person.of(item.decided_by),
+            decided_at=item.decided_at,
+        )
+
+
+@dataclass(frozen=True)
+class HeadStartView:
+    id: int
+    duty_id: int
+    due: date
+    recipe: str
+    status: str
+    summary: str
+    cost_micros: int
+    started_by: Person | None
+    finished_at: datetime | None
+    items: tuple[ItemView, ...]
+
+    @classmethod
+    def of(cls, h: HeadStart) -> HeadStartView:
+        return cls(
+            id=h.id,
+            duty_id=h.duty_id,
+            due=h.due,
+            recipe=h.recipe,
+            status=h.status,
+            summary=h.summary,
+            cost_micros=h.cost_micros or 0,
+            started_by=Person.of(h.started_by),
+            finished_at=h.finished_at,
+            items=tuple(ItemView.of(i) for i in h.items),
+        )
+
+
+@dataclass(frozen=True)
+class PageView:
+    """A page item (the month's newsletter) with the duty it was prepared for."""
+
+    item: ItemView
+    duty_id: int
+    duty_title: str
 
 
 def _duty(db: Session, duty_id: int) -> Duty:
@@ -59,18 +135,20 @@ def set_recipe(db: Session, actor: Actor, duty_id: int, *, recipe: str, note: st
     )
     db.commit()
     if not recipe:
-        return Done("Hunter won't prepare anything for this duty.", duty)
-    return Done(f"Hunter can now prepare this: {recipes.get(recipe).name.lower()}.", duty)
+        return Done("Hunter won't prepare anything for this duty.", duty.id)
+    return Done(f"Hunter can now prepare this: {recipes.get(recipe).name.lower()}.", duty.id)
 
 
-def current(db: Session, duty: Duty) -> HeadStart | None:
+def current(db: Session, actor: Actor, duty_id: int) -> HeadStartView | None:
     """The head start the duty's page shows: the newest one not replaced."""
-    return db.scalar(
+    actor.require(Perm.HEAD_STARTS)
+    found = db.scalar(
         select(HeadStart)
-        .where(HeadStart.duty_id == duty.id, HeadStart.status != "replaced")
+        .where(HeadStart.duty_id == duty_id, HeadStart.status != "replaced")
         .order_by(HeadStart.id.desc())
         .limit(1)
     )
+    return None if found is None else HeadStartView.of(found)
 
 
 def start(db: Session, actor: Actor, duty_id: int, *, change: str = "") -> Done:
@@ -109,10 +187,10 @@ def start(db: Session, actor: Actor, duty_id: int, *, change: str = "") -> Done:
         due=due.isoformat(),
     )
     db.commit()
-    return Done("Hunter is on it. This page shows what it prepares when it's done.", head_start)
+    return Done("Hunter is on it. This page shows what it prepares when it's done.", head_start.id)
 
 
-def recipients(db: Session, item: HeadStartItem) -> list[User]:
+def _recipients(db: Session, item: HeadStartItem) -> list[User]:
     """Who an email goes to: the board, or the duty's own board members (delivery.py)."""
     return delivery.recipients(db, item)
 
@@ -129,7 +207,7 @@ def send_email(db: Session, actor: Actor, item_id: int, *, subject: str, body: s
     subject, body = " ".join(subject.split())[:200], body.strip()[:20_000]
     if not subject or not body:
         raise UseCaseError("The email needs a subject and some words.")
-    if not recipients(db, item):
+    if not _recipients(db, item):
         raise UseCaseError("There's nobody to send it to.")
     sender = actor.user.full_name or actor.user.email
     people = delivery.send(
@@ -138,16 +216,17 @@ def send_email(db: Session, actor: Actor, item_id: int, *, subject: str, body: s
     db.commit()
     n = len(people)
     who = "the board" if item.audience == "board" else ", ".join(map(delivery.name_of, people))
-    return Done(f"Sent to {who} ({n} {'person' if n == 1 else 'people'}).", item)
+    return Done(f"Sent to {who} ({n} {'person' if n == 1 else 'people'}).", item.id)
 
 
-def page(db: Session, actor: Actor, item_id: int) -> HeadStartItem:
+def page(db: Session, actor: Actor, item_id: int) -> PageView:
     """A page item (the newsletter), for a board member to read."""
     actor.require(Perm.HEAD_STARTS)
     item = db.scalar(select(HeadStartItem).where(HeadStartItem.id == item_id))
     if item is None or item.kind != "page":
         raise NotFound("That isn't there any more.")
-    return item
+    duty = item.head_start.duty
+    return PageView(item=ItemView.of(item), duty_id=duty.id, duty_title=duty.title)
 
 
 def set_aside(db: Session, actor: Actor, item_id: int) -> Done:
@@ -166,7 +245,7 @@ def set_aside(db: Session, actor: Actor, item_id: int) -> Done:
         kind=item.kind,
     )
     db.commit()
-    return Done("Set aside.", item)
+    return Done("Set aside.", item.id)
 
 
 def download(db: Session, actor: Actor, item_id: int) -> tuple[str, str, bytes]:

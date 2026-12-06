@@ -155,8 +155,8 @@ def documents(db):
 
 
 def _ready(db, board, duty, model=None):
-    started = hs.start(db, Actor(board), duty.id).value
-    return runs.run(db, started.id, model=model or FakeModel())
+    started = hs.start(db, Actor(board), duty.id).id
+    return runs.run(db, started, model=model or FakeModel())
 
 
 # --- The recipe's own checks ----------------------------------------------------------
@@ -254,7 +254,7 @@ def test_a_failed_answer_still_counts_its_cost(db, board, duty, documents):
 
 
 def test_it_runs_once(db, board, duty, documents):
-    h = hs.start(db, Actor(board), duty.id).value
+    h = db.get(HeadStart, hs.start(db, Actor(board), duty.id).id)
     assert runs.run(db, h.id, model=FakeModel()).status == "ready"
     assert runs.run(db, h.id, model=FakeModel()) is None
 
@@ -278,17 +278,19 @@ def test_management_and_owners_cant_start_one(db, duty, make_user):
 def test_a_redo_replaces_the_last_and_carries_the_change(db, board, duty, documents):
     first = _ready(db, board, duty)
     model = FakeModel()
-    again = hs.start(db, Actor(board), duty.id, change="Hold landscaping flat.").value
+    again = db.get(
+        HeadStart, hs.start(db, Actor(board), duty.id, change="Hold landscaping flat.").id
+    )
     runs.run(db, again.id, model=model)
     assert "Hold landscaping flat." in model.calls[0]["prompt"]
     db.refresh(first)
-    assert first.status == "replaced" and hs.current(db, duty).id == again.id
+    assert first.status == "replaced" and hs.current(db, Actor(board), duty.id).id == again.id
     with pytest.raises(UseCaseError, match="newer one"):
         hs.set_aside(db, Actor(board), first.items[1].id)
 
 
 def test_the_worker_picks_up_a_lost_hand_off_and_fails_a_stuck_one(db, board, duty, documents):
-    lost = hs.start(db, Actor(board), duty.id).value
+    lost = db.get(HeadStart, hs.start(db, Actor(board), duty.id).id)
     lost.created_at = utcnow() - timedelta(minutes=5)
     stuck = HeadStart(
         duty_id=duty.id,

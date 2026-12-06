@@ -59,7 +59,7 @@ def test_a_new_step_is_dated_from_the_deadline_and_repeats_with_it(db, board):
         days=30,
         hard_deadline=True,
     )
-    step = done.value
+    step = db.get(Duty, done.id)
     assert done.message == "Added: Send the draft budget to owners, 30 days before."
     assert (step.first_due, step.repeat, step.offset_days) == (date(2027, 11, 1), "yearly", 30)
     assert step.parent_id == final.id and step.owners == ["board"] and step.hard_deadline
@@ -71,15 +71,20 @@ def test_a_new_step_is_dated_from_the_deadline_and_repeats_with_it(db, board):
 
 def test_a_step_can_come_after_the_deadline(db, board):
     final = _budget(db, board.user)
-    step = cases.add_step(
-        db, Actor(board.user), final.id, title="Send the levy notice", days=1, when="after"
-    ).value
+    step = _made(
+        db,
+        cases.add_step(
+            db, Actor(board.user), final.id, title="Send the levy notice", days=1, when="after"
+        ),
+    )
     assert (step.first_due, step.offset_days) == (date(2027, 12, 2), -1)
 
 
 def test_moving_the_deadline_moves_its_steps(db, board):
     final = _budget(db, board.user)
-    step = cases.add_step(db, Actor(board.user), final.id, title="Draft the budget", days=61).value
+    step = _made(
+        db, cases.add_step(db, Actor(board.user), final.id, title="Draft the budget", days=61)
+    )
     fields = duties.parse_fields(
         title=final.title,
         details="",
@@ -96,7 +101,9 @@ def test_moving_the_deadline_moves_its_steps(db, board):
 
 def test_changing_a_steps_own_date_changes_its_distance_not_its_repeat(db, board):
     final = _budget(db, board.user)
-    step = cases.add_step(db, Actor(board.user), final.id, title="Draft the budget", days=61).value
+    step = _made(
+        db, cases.add_step(db, Actor(board.user), final.id, title="Draft the budget", days=61)
+    )
     fields = duties.parse_fields(
         title=step.title,
         details="",
@@ -129,7 +136,7 @@ def test_linking_finds_the_nearest_deadline_in_any_year(db, board):
 
 def test_one_level_only(db, board):
     final = _budget(db, board.user)
-    step = cases.add_step(db, Actor(board.user), final.id, title="Draft", days=60).value
+    step = _made(db, cases.add_step(db, Actor(board.user), final.id, title="Draft", days=60))
     other = _duty(db, board.user, "Gutter cleaning", date(2027, 6, 1))
     with pytest.raises(UseCaseError, match="itself a step"):
         cases.link_step(db, Actor(board.user), step.id, other.id)
@@ -143,7 +150,7 @@ def test_one_level_only(db, board):
 
 def test_unlinking_keeps_the_dates(db, board):
     final = _budget(db, board.user)
-    step = cases.add_step(db, Actor(board.user), final.id, title="Draft", days=60).value
+    step = _made(db, cases.add_step(db, Actor(board.user), final.id, title="Draft", days=60))
     cases.unlink_step(db, Actor(board.user), step.id)
     assert step.parent_id is None and step.offset_days is None
     assert step.first_due == date(2027, 10, 2) and step.repeat == "yearly"
@@ -151,7 +158,7 @@ def test_unlinking_keeps_the_dates(db, board):
 
 def test_deleting_the_deadline_deletes_its_steps(db, board):
     final = _budget(db, board.user)
-    step = cases.add_step(db, Actor(board.user), final.id, title="Draft", days=60).value
+    step = _made(db, cases.add_step(db, Actor(board.user), final.id, title="Draft", days=60))
     other = _duty(db, board.user, "Insurance renewal", date(2027, 6, 1))
     ids, other_id = [final.id, step.id], other.id
     resp = board.post_form(f"/duties/{final.id}/delete", {})
@@ -163,7 +170,7 @@ def test_deleting_the_deadline_deletes_its_steps(db, board):
 
 def test_deleting_a_step_from_its_page_keeps_the_deadline(db, board):
     final = _budget(db, board.user)
-    step = cases.add_step(db, Actor(board.user), final.id, title="Test step", days=60).value
+    step = _made(db, cases.add_step(db, Actor(board.user), final.id, title="Test step", days=60))
     step_id, final_id = step.id, final.id
     page = board.get(f"/duties/{step_id}").text
     assert "Edit step" in page and "Delete this step" in page
@@ -179,7 +186,7 @@ def test_deleting_a_step_from_its_page_keeps_the_deadline(db, board):
 
 def test_deleting_a_step_from_the_list_stays_on_the_list(db, board):
     final = _budget(db, board.user)
-    step = cases.add_step(db, Actor(board.user), final.id, title="Test step", days=60).value
+    step = _made(db, cases.add_step(db, Actor(board.user), final.id, title="Test step", days=60))
     resp = board.post_form(f"/duties/{step.id}/delete", {"back": "list"})
     assert resp.status_code == 303 and resp.headers["location"].split("?")[0] == "/duties"
 
@@ -222,3 +229,8 @@ def test_the_pages(db, board):
     assert resp.status_code in (200, 303)
     db.expire_all()
     assert db.scalar(select(Duty).where(Duty.id == draft.id)).parent_id is None
+
+
+def _made(db, done):
+    """The duty a use case made, loaded by the id it hands back."""
+    return db.get(Duty, done.id)

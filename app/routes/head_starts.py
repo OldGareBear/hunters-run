@@ -61,7 +61,7 @@ def start(
 
     def call():
         done = hs.start(db, cases.actor(request, user), duty_id, change=change)
-        run_later(background, "head-start", run_head_start, head_start_id=done.value.id)
+        run_later(background, "head-start", run_head_start, head_start_id=done.id)
         return done
 
     return cases.run(f"/duties/{duty_id}#head-start", call)
@@ -115,7 +115,7 @@ def page(
 ):
     """Read a page Hunter prepared (the month's newsletter), as owners would see it."""
     try:
-        item = hs.page(db, cases.actor(request, user), item_id)
+        view = hs.page(db, cases.actor(request, user), item_id)
     except NotFound:
         raise HTTPException(404) from None
     except NotAllowed:
@@ -123,9 +123,10 @@ def page(
     return render(
         request,
         "duties/newsletter.html",
-        item=item,
-        issue=item.data,
-        duty=item.head_start.duty,
+        item=view.item,
+        issue=view.item.data,
+        duty_id=view.duty_id,
+        duty_title=view.duty_title,
         user=user,
     )
 

@@ -67,7 +67,7 @@ def add_step(
     audit(db, "duty.step_added", actor=actor.user, target_type="duty", target_id=step.id,
           ip=actor.ip, parent=parent.id, offset_days=step.offset_days)  # fmt: skip
     db.commit()
-    return Done(f"Added: {title}, {duty_steps.offset_label(step.offset_days).lower()}.", step)
+    return Done(f"Added: {title}, {duty_steps.offset_label(step.offset_days).lower()}.", step.id)
 
 
 def link_step(db: Session, actor: Actor, parent_id: int, step_id: int) -> Done:
@@ -86,7 +86,7 @@ def link_step(db: Session, actor: Actor, parent_id: int, step_id: int) -> Done:
           ip=actor.ip, parent=parent.id, offset_days=step.offset_days)  # fmt: skip
     db.commit()
     label = duty_steps.offset_label(step.offset_days).lower()
-    return Done(f'"{step.title}" is now a step, {label}.', step)
+    return Done(f'"{step.title}" is now a step, {label}.', step.id)
 
 
 def unlink_step(db: Session, actor: Actor, step_id: int) -> Done:
@@ -100,7 +100,7 @@ def unlink_step(db: Session, actor: Actor, step_id: int) -> Done:
     audit(db, "duty.step_unlinked", actor=actor.user, target_type="duty", target_id=step.id,
           ip=actor.ip, parent=parent.id)  # fmt: skip
     db.commit()
-    return Done(f'"{step.title}" is a duty of its own again.', step)
+    return Done(f'"{step.title}" is a duty of its own again.', step.id)
 
 
 def delete_duty(db: Session, actor: Actor, duty_id: int) -> Done:
@@ -120,7 +120,7 @@ def delete_duty(db: Session, actor: Actor, duty_id: int) -> Done:
     db.delete(duty)
     db.commit()
     if parent is not None:
-        return Done(f'Deleted the step "{duty.title}".', parent)
+        return Done(f'Deleted the step "{duty.title}".', parent.id)
     if steps:
         n = len(steps)
         return Done(f'Deleted "{duty.title}" and its {n} step{"" if n == 1 else "s"}.')

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ issue.name }}, {{ issue.month }}{% endblock %}
 {% block content %}
-<p class="small"><a href="/duties/{{ duty.id }}#head-start">Back to {{ duty.title }}</a></p>
+<p class="small"><a href="/duties/{{ duty_id }}#head-start">Back to {{ duty_title }}</a></p>
 {% set checks = issue.sections | map(attribute="stories") | sum(start=[]) | selectattr("checks") | list %}
 <div class="newsletter-draft-bar" role="note">
   <strong>Draft for the board.</strong> Owners haven't seen this.

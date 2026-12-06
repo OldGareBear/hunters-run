@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.audit import audit
 from app.db import get_db
 from app.models import Duty, DutySuggestion, User
-from app.permissions import Perm
+from app.permissions import Perm, has_perm
 from app.routes import cases
 from app.security.auth import require_perm
 from app.services import action_items, duty_steps, suggestion_checks
@@ -178,15 +178,16 @@ def _form(
         steps=duty_steps.ordered_steps(duty) if duty is not None else [],
         linkable=duty_steps.linkable(db, duty) if duty is not None and not duty.is_step else [],
         offset_label=duty_steps.offset_label,
-        **_head_start(db, duty),
+        **_head_start(request, db, duty),
         v=values,
         error=values.pop("error", None),
     )
 
 
-def _head_start(db: Session, duty: Duty | None) -> dict:
-    """What the duty's page shows of Hunter's head start."""
-    if duty is None:
+def _head_start(request: Request, db: Session, duty: Duty | None) -> dict:
+    """What the duty's page shows of Hunter's head start (board members only)."""
+    user = getattr(request.state, "user", None)  # set by require_user
+    if duty is None or user is None or not has_perm(user, Perm.HEAD_STARTS):
         return {}
     from app.services.helpers import delivery, runs
 
@@ -195,7 +196,7 @@ def _head_start(db: Session, duty: Duty | None) -> dict:
     return {
         "recipes": helper_recipes.RECIPES,
         "recipe": recipe,
-        "head_start": head_start_cases.current(db, duty),
+        "head_start": head_start_cases.current(db, cases.actor(request, user), duty.id),
         "next_open": runs.due_for(duty, recipe, today, duty_service.marked(db).get(duty.id)),
         "duty_people": [delivery.name_of(u) for u in delivery.duty_people(db, duty.owners)],
         "dollars_of": lambda micros: f"${micros / 1_000_000:,.2f}",
