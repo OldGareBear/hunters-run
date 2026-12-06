@@ -78,7 +78,7 @@ def test_revoked_expired_and_deactivated_tokens_stop_working(db, owner, make_use
         with pytest.raises(TokenRejected) as exc:
             _user_for(db, made.secret)
         assert exc.value.status == 401
-        assert exc.value.challenge == 'Bearer error="invalid_token"'
+        assert exc.value.challenge.endswith(', error="invalid_token"')
     assert tokens.mine(db, Actor(owner)) == ()
 
     other = make_user(Role.BOARD, "board@example.com")
@@ -98,7 +98,8 @@ def test_no_token_or_a_wrong_one_is_refused(db, owner):
         assert exc.value.status == 401
     with pytest.raises(TokenRejected) as exc:
         require_token_user(_request(), db)
-    assert exc.value.challenge == "Bearer"
+    assert exc.value.challenge.startswith('Bearer resource_metadata="')
+    assert "invalid_token" not in exc.value.challenge
 
 
 def test_a_token_works_only_in_its_own_community(db, owner):

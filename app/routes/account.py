@@ -5,7 +5,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import audit
-from app.config import get_settings
 from app.db import get_db
 from app.models import User, UserSession
 from app.routes import cases
@@ -14,17 +13,16 @@ from app.security.passwords import hash_password, password_problems, verify_pass
 from app.services import access_tokens as token_service
 from app.services import accounts
 from app.usecases import access_tokens as tokens
+from app.usecases import connected_apps
 from app.usecases.base import UseCaseError
-from app.web import path_for, redirect, render
+from app.web import public_url, redirect, render
 
 router = APIRouter(prefix="/account")
 
 
 def _mcp_url(request: Request) -> str:
     """Where an MCP client connects: this community's own /mcp."""
-    scheme = "https" if get_settings().session_cookie_secure else request.url.scheme
-    host = request.headers.get("host") or request.url.netloc
-    return f"{scheme}://{host}{path_for(request, '/mcp')}"
+    return public_url(request, "/mcp")
 
 
 def _page(request: Request, db: Session, user: User, status: int = 200, **ctx):
@@ -33,6 +31,7 @@ def _page(request: Request, db: Session, user: User, status: int = 200, **ctx):
         "account/account.html",
         status,
         tokens=tokens.mine(db, cases.actor(request, user)),
+        apps=connected_apps.mine(db, cases.actor(request, user)),
         lifetimes=token_service.LIFETIMES,
         mcp_url=_mcp_url(request),
         **ctx,
@@ -68,6 +67,17 @@ def revoke_token(
     db: Session = Depends(get_db),
 ):
     return cases.run("/account", lambda: tokens.revoke(db, cases.actor(request, user), token_id))
+
+
+@router.post("/apps/{app_id}/disconnect")
+def disconnect_app(
+    request: Request,
+    app_id: int,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    actor = cases.actor(request, user)
+    return cases.run("/account", lambda: connected_apps.disconnect(db, actor, app_id))
 
 
 @router.post("/profile")

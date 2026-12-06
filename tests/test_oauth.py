@@ -1,0 +1,404 @@
+"""Sign-in for apps (OAuth 2.1 with PKCE): an app like Claude finds where to sign in,
+registers, the person approves it, and the app trades the code for tokens that work at
+/mcp, until the person disconnects it."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from app.db import utcnow
+from app.models import AuditLog, OAuthCode, OAuthGrant, OAuthToken
+from app.permissions import Role
+from app.services import oauth
+
+CLAUDE = "https://claude.ai/api/mcp/auth_callback"
+VERIFIER = "v" * 50
+CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest()).rstrip(b"=")
+
+
+def _register(client, **meta):
+    body = {
+        "client_name": "Claude",
+        "redirect_uris": [CLAUDE],
+        "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        **meta,
+    }
+    resp = client.post("/oauth/register", json=body)
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def _authorize_params(client_id: str, **extra) -> dict:
+    return {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": CLAUDE,
+        "state": "xyz",
+        "code_challenge": CHALLENGE.decode(),
+        "code_challenge_method": "S256",
+        "scope": "read offline_access",
+        "resource": "http://testserver/mcp",
+        **extra,
+    }
+
+
+def _approve(person, client_id: str, decision: str = "allow", **extra) -> dict:
+    params = _authorize_params(client_id, **extra)
+    page = person.get("/oauth/authorize", params=params, follow_redirects=False)
+    assert page.status_code == 200, page.text
+    form = {k: v for k, v in params.items() if k not in ("response_type", "code_challenge_method")}
+    resp = person.post_form("/oauth/authorize", {**form, "decision": decision})
+    assert resp.status_code == 303
+    target = urlsplit(resp.headers["location"])
+    return {k: v[0] for k, v in parse_qs(target.query).items()} | {
+        "_to": f"{target.scheme}://{target.netloc}{target.path}"
+    }
+
+
+def _tokens(client, client_id: str, code: str, verifier: str = VERIFIER, **extra):
+    return client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": CLAUDE,
+            "client_id": client_id,
+            "code_verifier": verifier,
+            "resource": "http://testserver/mcp",
+            **extra,
+        },
+    )
+
+
+def _ping(client, token: str):
+    return client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+@pytest.fixture
+def connected(client, client_for):
+    """A homeowner who approved Claude, and the tokens Claude got."""
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    answer = _approve(person, app["client_id"])
+    resp = _tokens(client, app["client_id"], answer["code"])
+    assert resp.status_code == 200, resp.text
+    return person, app, resp.json()
+
+
+# --- Discovery -------------------------------------------------------------------------
+
+
+def test_an_app_finds_where_to_sign_in(client):
+    resp = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    assert resp.status_code == 401
+    meta_url = resp.headers["www-authenticate"].split('resource_metadata="')[1].split('"')[0]
+    resource = client.get(urlsplit(meta_url).path).json()
+    assert resource["resource"] == "http://testserver/mcp"
+    assert resource["authorization_servers"] == ["http://testserver"]
+    assert client.get("/.well-known/oauth-protected-resource").json() == resource
+
+    server = client.get("/.well-known/oauth-authorization-server").json()
+    assert server["issuer"] == "http://testserver"
+    assert server["registration_endpoint"] == "http://testserver/oauth/register"
+    assert server["code_challenge_methods_supported"] == ["S256"]
+    assert "none" in server["token_endpoint_auth_methods_supported"]
+    assert "offline_access" in server["scopes_supported"]
+    # A Client ID Metadata Document is not offered, so apps register instead.
+    assert "client_id_metadata_document_supported" not in server
+    assert client.get("/.well-known/openid-configuration").json() == server
+
+
+# --- Registering -----------------------------------------------------------------------
+
+
+def test_registering_names_the_app_and_where_it_may_be_sent(client):
+    app = _register(client)
+    assert app["client_name"] == "Claude"
+    assert app["redirect_uris"] == [CLAUDE]
+    assert "client_secret" not in app  # a public app proves itself with PKCE
+
+    with_secret = _register(client, token_endpoint_auth_method="client_secret_post")
+    assert len(with_secret["client_secret"]) > 30
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        {"redirect_uris": ["http://evil.example/cb"]},  # plain http off this computer
+        {"redirect_uris": ["https://claude.ai/cb#frag"]},
+        {"redirect_uris": []},
+        {"redirect_uris": "https://claude.ai/cb"},
+        {"token_endpoint_auth_method": "private_key_jwt"},
+        {"grant_types": ["client_credentials"]},
+        {"response_types": ["token"]},
+    ],
+)
+def test_a_bad_registration_is_refused(client, meta):
+    body = {"client_name": "x", "redirect_uris": [CLAUDE], "token_endpoint_auth_method": "none"}
+    resp = client.post("/oauth/register", json=body | meta)
+    assert resp.status_code == 400
+    assert resp.json()["error"] in ("invalid_redirect_uri", "invalid_client_metadata")
+
+
+def test_registrations_nobody_approved_are_cleared(client, db):
+    stale = _register(client)
+    found = oauth.find_client(db, stale["client_id"])
+    found.created_at = utcnow() - timedelta(days=2)
+    db.commit()
+    _register(client)
+    db.expire_all()
+    assert oauth.find_client(db, stale["client_id"]) is None
+
+
+# --- Approving -------------------------------------------------------------------------
+
+
+def test_signing_in_first_comes_back_to_the_consent_page(client):
+    app = _register(client)
+    resp = client.get(
+        "/oauth/authorize", params=_authorize_params(app["client_id"]), follow_redirects=False
+    )
+    assert resp.status_code == 303
+    assert resp.headers["location"].startswith("/login?next=%2Foauth%2Fauthorize%3F")
+
+
+def test_the_consent_page_says_what_the_app_can_read_and_where_it_goes(client, client_for):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    page = person.get("/oauth/authorize", params=_authorize_params(app["client_id"]))
+    assert "Let Claude read the portal as you?" in page.text
+    assert "claude.ai" in page.text
+    assert "can't change anything" in page.text
+    assert "duties coming due" not in page.text  # a homeowner can't see duties
+
+
+def test_approving_hands_the_app_a_code_and_tokens_that_work(connected, client, db):
+    person, app, tokens = connected
+    assert tokens["access_token"].startswith(oauth.ACCESS_PREFIX)
+    assert tokens["refresh_token"].startswith(oauth.REFRESH_PREFIX)
+    assert tokens["token_type"] == "Bearer" and tokens["expires_in"] == 3600
+    assert tokens["scope"] == "read"
+    assert _ping(client, tokens["access_token"]).status_code == 200
+    # Only hashes are kept.
+    stored = {t.token_hash for t in db.query(OAuthToken)}
+    assert tokens["access_token"] not in stored and len(stored) == 2
+    actions = {a.action for a in db.query(AuditLog)}
+    assert {"oauth.client_registered", "oauth.approved"} <= actions
+
+
+def test_the_code_goes_back_with_the_state_and_issuer(client, client_for):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    answer = _approve(person, app["client_id"])
+    assert answer["_to"] == CLAUDE
+    assert answer["state"] == "xyz"
+    assert answer["iss"] == "http://testserver"
+    assert len(answer["code"]) > 30
+
+
+def test_saying_no_tells_the_app_so(client, client_for, db):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    answer = _approve(person, app["client_id"], decision="deny")
+    assert answer["error"] == "access_denied" and answer["state"] == "xyz"
+    assert db.query(OAuthGrant).count() == 0
+
+
+def test_an_address_the_app_never_registered_is_shown_not_followed(client, client_for):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    for params in (
+        _authorize_params(app["client_id"], redirect_uri="https://evil.example/cb"),
+        _authorize_params("no-such-app"),
+    ):
+        resp = person.get("/oauth/authorize", params=params, follow_redirects=False)
+        assert resp.status_code == 400
+        assert "location" not in resp.headers
+
+
+@pytest.mark.parametrize(
+    ("extra", "error"),
+    [
+        ({"code_challenge_method": "plain"}, "invalid_request"),
+        ({"code_challenge": ""}, "invalid_request"),
+        ({"response_type": "token"}, "unsupported_response_type"),
+        ({"scope": "write"}, "invalid_scope"),
+        ({"resource": "https://other.example/mcp"}, "invalid_target"),
+    ],
+)
+def test_other_problems_go_back_to_the_app(client, client_for, extra, error):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    resp = person.get(
+        "/oauth/authorize",
+        params=_authorize_params(app["client_id"], **extra),
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    query = parse_qs(urlsplit(resp.headers["location"]).query)
+    assert query["error"] == [error] and query["state"] == ["xyz"]
+
+
+def test_an_app_on_this_computer_may_use_any_port(client, client_for):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client, redirect_uris=["http://localhost/callback"])
+    params = _authorize_params(app["client_id"], redirect_uri="http://localhost:3118/callback")
+    page = person.get("/oauth/authorize", params=params)
+    assert page.status_code == 200 and "your own computer" in page.text
+    bad = _authorize_params(app["client_id"], redirect_uri="http://localhost:3118/other")
+    assert person.get("/oauth/authorize", params=bad, follow_redirects=False).status_code == 400
+
+
+def test_the_consent_form_needs_its_csrf_token(client, client_for):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    form = _authorize_params(app["client_id"]) | {"decision": "allow"}
+    resp = person.post("/oauth/authorize", data=form, follow_redirects=False)
+    assert resp.status_code == 403
+
+
+# --- Tokens ----------------------------------------------------------------------------
+
+
+def test_the_code_needs_the_right_verifier_and_works_once(client, client_for, db):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    code = _approve(person, app["client_id"])["code"]
+    wrong = _tokens(client, app["client_id"], code, verifier="w" * 50)
+    assert wrong.status_code == 400 and wrong.json()["error"] == "invalid_grant"
+    # The failed try used it up, so the right verifier is now too late.
+    assert _tokens(client, app["client_id"], code).json()["error"] == "invalid_grant"
+
+
+def test_a_code_used_twice_ends_what_it_started(client, client_for):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    code = _approve(person, app["client_id"])["code"]
+    first = _tokens(client, app["client_id"], code).json()
+    again = _tokens(client, app["client_id"], code)
+    assert again.json()["error"] == "invalid_grant"
+    assert _ping(client, first["access_token"]).status_code == 401
+
+
+def test_an_expired_code_or_another_apps_code_is_refused(client, client_for, db):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client)
+    other = _register(client, client_name="Other")
+    code = _approve(person, app["client_id"])["code"]
+    assert _tokens(client, other["client_id"], code).json()["error"] == "invalid_grant"
+    db.query(OAuthCode).update({"expires_at": utcnow() - timedelta(seconds=1)})
+    db.commit()
+    assert _tokens(client, app["client_id"], code).json()["error"] == "invalid_grant"
+    assert _tokens(client, "nobody", code).status_code == 401
+
+
+def test_a_refresh_hands_back_a_new_pair_and_works_once(connected, client):
+    person, app, tokens = connected
+    data = {"grant_type": "refresh_token", "client_id": app["client_id"]}
+    fresh = client.post("/oauth/token", data=data | {"refresh_token": tokens["refresh_token"]})
+    assert fresh.status_code == 200, fresh.text
+    fresh = fresh.json()
+    assert fresh["refresh_token"] != tokens["refresh_token"]
+    assert _ping(client, fresh["access_token"]).status_code == 200
+
+    # The old refresh token used again means a copy is out there: the app is cut off.
+    again = client.post("/oauth/token", data=data | {"refresh_token": tokens["refresh_token"]})
+    assert again.status_code == 400 and again.json()["error"] == "invalid_grant"
+    assert _ping(client, fresh["access_token"]).status_code == 401
+
+
+def test_an_app_with_a_secret_must_send_it(client, client_for):
+    person = client_for(Role.HOMEOWNER)
+    app = _register(client, token_endpoint_auth_method="client_secret_basic")
+    code = _approve(person, app["client_id"])["code"]
+    without = _tokens(client, app["client_id"], code)
+    assert without.status_code == 401 and without.json()["error"] == "invalid_client"
+    basic = base64.b64encode(f"{app['client_id']}:{app['client_secret']}".encode()).decode()
+    code = _approve(person, app["client_id"])["code"]
+    resp = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": CLAUDE,
+            "code_verifier": VERIFIER,
+        },
+        headers={"Authorization": f"Basic {basic}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["cache-control"] == "no-store"
+
+
+def test_unknown_grant_types_are_refused(client):
+    app = _register(client)
+    resp = client.post(
+        "/oauth/token", data={"grant_type": "client_credentials", "client_id": app["client_id"]}
+    )
+    assert resp.json()["error"] == "unsupported_grant_type"
+
+
+# --- Ending access ---------------------------------------------------------------------
+
+
+def test_disconnecting_on_the_account_page_cuts_the_app_off(connected, client, db):
+    person, app, tokens = connected
+    page = person.get("/account")
+    assert "Connected apps" in page.text and "Claude" in page.text
+    grant = db.query(OAuthGrant).one()
+    resp = person.post_form(f"/account/apps/{grant.id}/disconnect")
+    assert resp.status_code == 303
+    assert _ping(client, tokens["access_token"]).status_code == 401
+    refresh = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "client_id": app["client_id"],
+            "refresh_token": tokens["refresh_token"],
+        },
+    )
+    assert refresh.json()["error"] == "invalid_grant"
+    assert "No apps connected yet." in person.get("/account").text
+
+
+def test_someone_else_cant_disconnect_your_app(connected, client_for, db):
+    grant = db.query(OAuthGrant).one()
+    stranger = client_for(Role.BOARD)
+    assert stranger.post_form(f"/account/apps/{grant.id}/disconnect").status_code == 404
+
+
+def test_the_app_can_give_up_its_tokens(connected, client):
+    person, app, tokens = connected
+    resp = client.post(
+        "/oauth/revoke", data={"token": tokens["refresh_token"], "client_id": app["client_id"]}
+    )
+    assert resp.status_code == 200
+    assert _ping(client, tokens["access_token"]).status_code == 401
+
+
+def test_a_deactivated_person_or_an_expired_token_is_refused(connected, client, db):
+    person, app, tokens = connected
+    db.query(OAuthToken).filter_by(kind="access").update(
+        {"expires_at": utcnow() - timedelta(seconds=1)}
+    )
+    db.commit()
+    assert _ping(client, tokens["access_token"]).status_code == 401
+    person.user.is_active = False
+    db.merge(person.user)
+    db.commit()
+    data = {
+        "grant_type": "refresh_token",
+        "client_id": app["client_id"],
+        "refresh_token": tokens["refresh_token"],
+    }
+    assert client.post("/oauth/token", data=data).json()["error"] == "invalid_grant"

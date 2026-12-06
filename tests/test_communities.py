@@ -213,6 +213,7 @@ SECURED_BY = (
     "0031_community_billing",
     "0036_head_starts",
     "0037_access_tokens",
+    "0038_oauth",
 )
 
 

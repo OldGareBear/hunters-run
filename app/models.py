@@ -237,6 +237,83 @@ class AccessToken(CommunityOwned, Base):
     user: Mapped[User] = relationship()
 
 
+class OAuthClient(CommunityOwned, Base):
+    """An app that registered itself to ask people for access (OAuth dynamic client
+    registration), like the Claude app. Registering grants nothing: each person still
+    approves it on the consent page. Only a hash of a secret is kept, when it has one."""
+
+    __tablename__ = "oauth_clients"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(64), unique=True)
+    secret_hash: Mapped[str | None] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(100))
+    redirect_uris: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # How it proves itself at the token endpoint: none (a public app, with PKCE),
+    # client_secret_post or client_secret_basic.
+    auth_method: Mapped[str] = mapped_column(String(32), default="none")
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+
+
+class OAuthGrant(CommunityOwned, Base):
+    """A person's approval of one app: what a connected app on the Account page is.
+    Revoking it ends every token the app holds for them."""
+
+    __tablename__ = "oauth_grants"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    client_pk: Mapped[int] = mapped_column(
+        ForeignKey("oauth_clients.id", ondelete="CASCADE"), index=True
+    )
+    scope: Mapped[str] = mapped_column(String(80), default="read")
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship()
+    client: Mapped[OAuthClient] = relationship()
+
+
+class OAuthCode(CommunityOwned, Base):
+    """A one-time code the consent page hands back to an app, traded for tokens."""
+
+    __tablename__ = "oauth_codes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    grant_id: Mapped[int] = mapped_column(
+        ForeignKey("oauth_grants.id", ondelete="CASCADE"), index=True
+    )
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    redirect_uri: Mapped[str] = mapped_column(String(500))
+    code_challenge: Mapped[str] = mapped_column(String(128))
+    resource: Mapped[str] = mapped_column(String(500), default="")
+    expires_at: Mapped[datetime] = _ts()
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    grant: Mapped[OAuthGrant] = relationship()
+
+
+class OAuthToken(CommunityOwned, Base):
+    """An access token (short-lived) or refresh token an app holds under a grant. Only
+    a hash is kept. A refresh token works once: using it hands back a new pair."""
+
+    __tablename__ = "oauth_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    grant_id: Mapped[int] = mapped_column(
+        ForeignKey("oauth_grants.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(10))  # access | refresh
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    expires_at: Mapped[datetime] = _ts()
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    grant: Mapped[OAuthGrant] = relationship()
+
+
 class LoginAttempt(CommunityOwned, Base):
     __tablename__ = "login_attempts"
     __table_args__ = (Index("ix_login_attempts_email_created", "email", "created_at"),)
