@@ -8,7 +8,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import HTTPException as FastAPIHTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
@@ -23,6 +25,7 @@ from app.routes import (
     account,
     admin,
     amenity_admin,
+    api,
     auth,
     billing,
     blasts,
@@ -380,6 +383,9 @@ def create_app() -> FastAPI:
     # Programs sign in with a bearer token and send no cookies, so there's no form to
     # forge: the MCP endpoint takes no CSRF token.
     app.include_router(mcp.router)
+    # The JSON API only reads (GET), so it needs no CSRF token either. Endpoints that
+    # change things must check one whenever the request signs in with the cookie.
+    app.include_router(api.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz():
@@ -413,7 +419,19 @@ def create_app() -> FastAPI:
     @app.exception_handler(TokenRejected)
     async def _token_rejected(request: Request, exc: TokenRejected):
         headers = {"WWW-Authenticate": exc.challenge} if exc.challenge else None
-        return JSONResponse({"error": exc.message}, exc.status, headers=headers)
+        return api.error(exc.status, exc.code, exc.message, headers)
+
+    @app.exception_handler(api.ApiError)
+    async def _api_error(request: Request, exc: api.ApiError):
+        return api.error(exc.status, exc.code, exc.message)
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(request: Request, exc: RequestValidationError):
+        if not api.is_api(request):
+            return await request_validation_exception_handler(request, exc)
+        first = exc.errors()[0] if exc.errors() else {}
+        where = ".".join(str(p) for p in first.get("loc", ())[1:]) or "request"
+        return api.error(400, "invalid", f"{where}: {first.get('msg', 'not valid')}.")
 
     @app.exception_handler(Forbidden)
     async def _forbidden(request: Request, exc: Forbidden):
@@ -437,6 +455,10 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(request: Request, exc: StarletteHTTPException):
+        if api.is_api(request):
+            code = {404: "not_found", 403: "not_allowed", 405: "method_not_allowed"}
+            message = str(exc.detail) if exc.detail else "That didn't work."
+            return api.error(exc.status_code, code.get(exc.status_code, "error"), message)
         titles = {404: "Not found", 403: "Not allowed", 400: "Something's not right"}
         message = {
             404: "That page doesn't exist, or you don't have access to it.",

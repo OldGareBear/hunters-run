@@ -148,11 +148,12 @@ class TokenRejected(Exception):
     """A program's request without a working access token. Answered as JSON with a
     WWW-Authenticate challenge, never as a sign-in page."""
 
-    def __init__(self, status: int, message: str, challenge: str = ""):
+    def __init__(self, status: int, message: str, challenge: str = "", code: str = ""):
         super().__init__(message)
         self.status = status
         self.message = message
         self.challenge = challenge
+        self.code = code or ("unauthorized" if status == 401 else "not_allowed")
 
 
 def require_token_user(request: Request, db: Session = Depends(get_db)) -> User:
@@ -169,10 +170,30 @@ def require_token_user(request: Request, db: Session = Depends(get_db)) -> User:
             )
         raise TokenRejected(401, "Sign in with an access token.", "Bearer")
     if terms.needed(row.user):
-        raise TokenRejected(403, "Sign in on the website and accept the terms first.")
+        raise TokenRejected(
+            403, "Sign in on the website and accept the terms first.", code="terms_required"
+        )
     request.state.user = row.user
     request.state.access_token_id = row.id
     return row.user
+
+
+def require_api_user(request: Request, db: Session = Depends(get_db)) -> User:
+    """The person a JSON API request is for: from an access token when the request
+    sends one (a program), otherwise from the website's sign-in cookie (a page or app
+    served from this site). Never a redirect to the sign-in page: an API answers 401."""
+    if request.headers.get("authorization"):
+        return require_token_user(request, db)
+    user = current_user_optional(request, db)
+    if user is None:
+        raise TokenRejected(401, "Sign in, or send an access token.", "Bearer")
+    from app.services import terms
+
+    if terms.needed(user):
+        raise TokenRejected(
+            403, "Sign in on the website and accept the terms first.", code="terms_required"
+        )
+    return user
 
 
 # --- CSRF (double-submit cookie) ---------------------------------------------
