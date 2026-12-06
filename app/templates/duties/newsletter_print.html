@@ -1,0 +1,65 @@
+{#- The month's newsletter laid out for paper: one letter-size sheet or a few, no portal
+    menus, no board notes. It stands alone so it prints the same in any browser. -#}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ issue.name }}, {{ issue.month }}</title>
+  <link rel="icon" type="image/png" href="{{ icon_data() }}">
+  <link rel="stylesheet" href="{{ asset('newsletter-print.css') }}">
+  <script src="{{ asset('app.js') }}" defer></script>
+</head>
+<body>
+<div class="np-toolbar">
+  <a href="/duties/head-start/items/{{ item.id }}/page">Back to the issue</a>
+  <button type="button" data-print hidden>Print</button>
+  <span class="np-hint">Or use your browser's Print command. It fits letter or A4 paper.</span>
+</div>
+<article class="np">
+  <header class="np-masthead">
+    <p class="np-rule"><span>{{ issue.month }}</span></p>
+    <h1>{{ issue.name }}</h1>
+    {% if issue.headline %}<p class="np-headline">{{ issue.headline }}</p>{% endif %}
+  </header>
+
+  {% if issue.intro %}<p class="np-intro">{{ issue.intro }}</p>{% endif %}
+
+  {% if issue.next_meeting %}
+  {% set m = issue.next_meeting %}
+  <aside class="np-meeting">
+    <h2>Next open meeting</h2>
+    <p class="np-when">{{ m.day }}, {{ m.time }}</p>
+    <p>{{ m.title }}{% if m.location %}, {{ m.location }}{% endif %}.{% if m.online %} You can also join online: the link is on the portal's calendar.{% endif %} All owners are welcome.</p>
+  </aside>
+  {% endif %}
+
+  <div class="np-columns">
+    {% for sec in issue.sections %}
+    <section class="np-section">
+      <h2>{{ sec.heading }}</h2>
+      {% for s in sec.stories %}
+      <div class="np-story">
+        <h3>{{ s.title }}</h3>
+        <p>{{ s.body }}</p>
+      </div>
+      {% endfor %}
+    </section>
+    {% endfor %}
+  </div>
+
+  {% if issue.coming_up %}
+  <section class="np-calendar">
+    <h2>Coming up</h2>
+    <ul class="np-dates">
+      {% for e in issue.coming_up %}
+      <li><span class="np-day">{{ e.day }}</span> <span>{{ e.title }}, {{ e.time }}{% if e.location %}, {{ e.location }}{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <footer class="np-footer">{{ issue.name }} is written each month from the portal's calendar, documents and the board's work. Questions? Ask Hunter in the portal or write to management.</footer>
+</article>
+</body>
+</html>

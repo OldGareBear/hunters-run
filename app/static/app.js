@@ -122,3 +122,10 @@ document.addEventListener("keydown", (event) => {
   button.setAttribute("aria-expanded", "false");
   button.focus();
 });
+
+// A Print button on a printable page. It stays hidden without JavaScript, where the
+// browser's own Print command does the same.
+document.querySelectorAll("button[data-print]").forEach((button) => {
+  button.hidden = false;
+  button.addEventListener("click", () => window.print());
+});

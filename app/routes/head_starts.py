@@ -131,6 +131,20 @@ def page(
     )
 
 
+@router.get("/head-start/items/{item_id}/print")
+def print_page(
+    request: Request, item_id: int, user: User = Depends(board), db: Session = Depends(get_db)
+):
+    """The same page laid out for paper, without the board's notes."""
+    try:
+        view = hs.page(db, cases.actor(request, user), item_id)
+    except NotFound:
+        raise HTTPException(404) from None
+    except NotAllowed:
+        raise HTTPException(403) from None
+    return render(request, "duties/newsletter_print.html", item=view.item, issue=view.item.data)
+
+
 def _back(db: Session, item_id: int) -> str:
     from sqlalchemy import select
 

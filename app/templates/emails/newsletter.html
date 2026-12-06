@@ -1,7 +1,7 @@
 {% extends "_layout.html" %}
 {% block body %}
 <p>{{ body }}</p>
-{% if page_path %}<p><a href="{{ base_url }}{{ page_path }}" style="color:#1f5f99">Read it in the portal</a>, where anything marked to check is shown with its sources.</p>{% endif %}
+{% if page_path %}<p><a href="{{ base_url }}{{ page_path }}" style="color:#1f5f99">Read it in the portal</a>, where anything marked to check is shown with its sources{% if print_path %}, or <a href="{{ base_url }}{{ print_path }}" style="color:#1f5f99">open the printable version</a>{% endif %}.</p>{% endif %}
 {% if issue %}
 <div style="border-top:3px double #dde1e8;margin-top:20px;padding-top:16px;text-align:center">
 <div style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#5b6475">{{ issue.month }}</div>
@@ -29,9 +29,6 @@
 {% if issue.coming_up %}
 <div style="font-family:Georgia,'Times New Roman',serif;font-size:20px;color:#1f5f99;border-bottom:1px solid #dde1e8;margin:22px 0 10px;padding-bottom:4px">Coming up</div>
 {% for e in issue.coming_up %}<div style="padding:5px 0;border-bottom:1px solid #eef1f6"><strong>{{ e.day }}</strong>: {{ e.title }}, {{ e.time }}{% if e.location %}, {{ e.location }}{% endif %}</div>{% endfor %}
-{% endif %}
-{% if issue.held_back %}
-<p style="font-size:13px;color:#5b6475;margin-top:20px">Hunter left out: {{ issue.held_back | join("; ") }}.</p>
 {% endif %}
 {% endif %}
 {% endblock %}
