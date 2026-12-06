@@ -215,6 +215,28 @@ class UserSession(CommunityOwned, Base):
     user: Mapped[User] = relationship()
 
 
+class AccessToken(CommunityOwned, Base):
+    """A personal access token: lets a program (an MCP client, a script) act as its
+    owner, with the owner's role, in this community only. Only a hash of the token is
+    stored; the person sees the token once, when it's made."""
+
+    __tablename__ = "access_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # The token's first characters, so a person can tell their tokens apart.
+    prefix: Mapped[str] = mapped_column(String(20))
+    scope: Mapped[str] = mapped_column(String(40), default="read")
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    expires_at: Mapped[datetime] = _ts()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship()
+
+
 class LoginAttempt(CommunityOwned, Base):
     __tablename__ = "login_attempts"
     __table_args__ = (Index("ix_login_attempts_email_created", "email", "created_at"),)

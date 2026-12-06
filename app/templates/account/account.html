@@ -24,4 +24,39 @@
     <button>Change password</button>
   </form>
 </section>
+<section class="card" id="tokens">
+  <h2>Access tokens</h2>
+  <p class="muted">A token lets an app you trust, like Claude, read the portal as you: the documents, calendar, reservations and duties you can already see. It can't change anything. Revoke it here whenever you like.</p>
+  {% if new_token %}
+  <div class="flash" role="status">
+    <p><strong>Copy your new token now.</strong> It won't be shown again.</p>
+    <p><code>{{ new_token.secret }}</code></p>
+  </div>
+  {% endif %}
+  {% if tokens %}
+  <ul>
+    {% for t in tokens %}
+    <li>
+      <strong>{{ t.name }}</strong> <code>{{ t.prefix }}…</code>
+      <span class="muted small">Expires {{ t.expires_at.strftime("%b %-d, %Y") }} ·
+        {% if t.last_used_at %}last used {{ t.last_used_at.strftime("%b %-d, %Y") }}{% else %}not used yet{% endif %}</span>
+      <form method="post" action="/account/tokens/{{ t.id }}/revoke" class="inline">
+        {{ csrf_input(request) }}
+        <button class="link danger">Revoke</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form method="post" action="/account/tokens">
+    {{ csrf_input(request) }}
+    <label>Name <input name="name" maxlength="100" placeholder="Claude on my laptop" required></label>
+    <label>Lasts
+      <select name="days">
+        {% for d in lifetimes %}<option value="{{ d }}" {% if d == 90 %}selected{% endif %}>{{ d }} days</option>{% endfor %}
+      </select>
+    </label>
+    <button>Make a token</button>
+  </form>
+</section>
 {% endblock %}
