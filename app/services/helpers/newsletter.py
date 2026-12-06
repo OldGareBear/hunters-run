@@ -116,8 +116,11 @@ def schema() -> dict:
     }
 
 
-def issue_name() -> str:
-    return f"{get_settings().hoa_name} Happenings"
+def issue_name(duty: Duty | None = None) -> str:
+    """The newsletter's name: its duty's title (each HOA names its own, like "Hunters Run
+    Happenings"), or the HOA's name and "Happenings" for a duty with no title."""
+    title = " ".join((duty.title if duty else "").split())[:80]
+    return title or f"{get_settings().hoa_name} Happenings"
 
 
 def month_label(day: date) -> str:
@@ -427,7 +430,9 @@ def prepare(db: Session, head_start: HeadStart, model) -> Proposed:
     month = month_label(w.issue)
     reply = model.ask(
         model=runs.model_for("newsletter"),
-        system=SYSTEM_PROMPT.format(name=issue_name(), hoa_name=s.hoa_name, month=month),
+        system=SYSTEM_PROMPT.format(
+            name=issue_name(head_start.duty), hoa_name=s.hoa_name, month=month
+        ),
         prompt=build_prompt(head_start, read, w),
         schema=schema(),
     )
@@ -437,7 +442,7 @@ def prepare(db: Session, head_start: HeadStart, model) -> Proposed:
     if not issue["sections"]:
         raise RecipeFailed("Hunter couldn't write any stories it could tie to a source.", usage)
     issue.update(
-        name=issue_name(),
+        name=issue_name(head_start.duty),
         month=month,
         issue_date=w.issue.isoformat(),
         coming_up=coming_up(db, w),

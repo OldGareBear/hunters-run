@@ -93,9 +93,9 @@ RECIPES: dict[str, Recipe] = {
                 "recent minutes, the board's duties and the notes Hunter tells everyone"
             ),
             proposes=(
-                "the month's newsletter as a page, with anything that might touch someone's "
-                "privacy marked to check, and emails it to this duty's people. It starts on "
-                "its own on each due date"
+                "the month's newsletter, named after this duty, as a page, with anything "
+                "that might touch someone's privacy marked to check, and emails it to this "
+                "duty's people. It starts on its own on each due date"
             ),
             model="",
             prepare=_newsletter,

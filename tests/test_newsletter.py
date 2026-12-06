@@ -185,7 +185,7 @@ def test_the_draft_goes_only_to_the_dutys_people(db, duty):
     assert email.data["sent_to"] == ["Gary Board"]
     sent = db.scalars(select(EmailMessage)).all()
     assert [m.to_email for m in sent] == ["gary@example.com"]
-    assert sent[0].subject == "Draft: HOA Portal Happenings, December 2026"
+    assert sent[0].subject == "Draft: Hunters Run Happenings, December 2026"
     assert "The 2027 budget" in sent[0].html_body
     assert "Read it in the portal" in sent[0].text_body
     assert "It hasn't gone to owners" in sent[0].text_body
@@ -237,6 +237,14 @@ def test_not_before_its_day_nor_long_after_nor_once_done(db, duty, board):
     assert h.due == date(2027, 1, 1)
 
 
+def test_each_hoa_names_its_own(db, duty, monkeypatch):
+    from app.config import get_settings
+
+    assert newsletter.issue_name(duty) == "Hunters Run Happenings"
+    duty.title = ""
+    assert newsletter.issue_name(duty) == f"{get_settings().hoa_name} Happenings"
+
+
 def test_other_recipes_wait_for_a_press(db, duty):
     duty.helper_recipe = "budget"
     db.commit()
@@ -286,7 +294,7 @@ def test_the_board_reads_the_issue_and_owners_cant(client_for, db, duty, monkeyp
     item = db.scalar(select(HeadStartItem).where(HeadStartItem.kind == "page"))
     issue = c.get(f"/duties/head-start/items/{item.id}/page")
     assert issue.status_code == 200
-    assert "HOA Portal Happenings" in issue.text and "Next open meeting" in issue.text
+    assert "Hunters Run Happenings" in issue.text and "Next open meeting" in issue.text
     assert "Tuesday, December 8" in issue.text and "(board only)" in issue.text
     assert "2 stories are marked to check" in issue.text
     owner = client_for(Role.HOMEOWNER, "owner@example.com")
