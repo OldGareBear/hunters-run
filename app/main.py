@@ -54,6 +54,7 @@ from app.security.auth import (
     csrf_protect,
     set_csrf_cookie,
 )
+from app.security.headers import CSP
 from app.tenancy import for_community
 from app.web import FLASH_COOKIE, PREFIX_KEY, redirect, render
 
@@ -332,12 +333,6 @@ async def _icon(scope, send) -> None:
 def community_for(scope) -> int | None:
     """The community a request is for, by its web address (app/communities.py)."""
     return community_for_scope(scope)
-
-
-CSP = (
-    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
-    "object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-)
 
 
 def create_app() -> FastAPI:

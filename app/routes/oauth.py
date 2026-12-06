@@ -28,6 +28,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.models import User
 from app.security.auth import csrf_protect, current_user_optional
+from app.security.headers import csp_sending_forms_to
 from app.services import oauth, terms
 from app.web import public_url, redirect, render
 
@@ -191,7 +192,11 @@ def authorize_form(
         return redirect(f"/login?next={quote(here, safe='')}")
     if terms.needed(user):
         return redirect(f"/agree?next={quote(here, safe='')}")
-    return render(request, "oauth/consent.html", req=req, user=user)
+    page = render(request, "oauth/consent.html", req=req, user=user)
+    # Allow (and Don't allow) answer with a redirect back to the app's own site, which
+    # the browser only follows if this page's policy lets its form end up there.
+    page.headers["Content-Security-Policy"] = csp_sending_forms_to(req.sends_to_origin)
+    return page
 
 
 @router.post("/oauth/authorize", include_in_schema=False, dependencies=[Depends(csrf_protect)])

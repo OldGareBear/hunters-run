@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 from urllib.parse import urlsplit
@@ -45,6 +46,9 @@ OFFLINE = "offline_access"  # asked for by apps that want a refresh token; alway
 AUTH_METHODS = ("none", "client_secret_post", "client_secret_basic")
 MAX_REDIRECT_URIS = 5
 UNUSED_CLIENT_DAYS = 1  # a registration nobody approved is cleared after this
+# A redirect address's host: a DNS name, or a loopback address. Nothing else, since the
+# consent page puts its origin in its Content-Security-Policy.
+HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*|::1")
 
 
 class OAuthError(Exception):
@@ -86,6 +90,12 @@ def _check_redirect_uri(uri: object) -> str:
     parts = urlsplit(uri)
     if parts.fragment or not parts.netloc:
         raise OAuthError("invalid_redirect_uri", f"{uri} isn't a full address without a #.")
+    try:
+        parts.port  # noqa: B018  (raises on a port that isn't a number)
+    except ValueError:
+        raise OAuthError("invalid_redirect_uri", f"{uri} has a port that isn't valid.") from None
+    if "@" in parts.netloc or not HOSTNAME.fullmatch(parts.hostname or ""):
+        raise OAuthError("invalid_redirect_uri", f"{uri} doesn't name a plain host.")
     if parts.scheme != "https" and not _loopback(uri):
         raise OAuthError("invalid_redirect_uri", f"{uri} must use https, or http on this computer.")
     return uri
@@ -182,6 +192,21 @@ class AuthorizeRequest:
     @property
     def on_this_computer(self) -> bool:
         return _loopback(self.redirect_uri)
+
+    @property
+    def sends_to_origin(self) -> str:
+        """scheme://host[:port] of where the person is sent back to, from an address
+        checked when the app registered (and, on this computer, any port)."""
+        return origin_of(self.redirect_uri)
+
+
+def origin_of(uri: str) -> str:
+    parts = urlsplit(uri)
+    host = (parts.hostname or "").lower()
+    if not HOSTNAME.fullmatch(host) or parts.scheme not in ("https", "http"):
+        raise ValueError(f"not a plain origin: {uri!r}")
+    host = "[::1]" if host == "::1" else host
+    return f"{parts.scheme}://{host}" + (f":{parts.port}" if parts.port else "")
 
 
 def check_authorize(db: Session, params: dict[str, str], resource: str) -> AuthorizeRequest:
