@@ -2,7 +2,7 @@
 from the portal's own sources, marks what might touch someone's privacy, and emails the
 draft to the duty's own board members only."""
 
-from datetime import date, time
+from datetime import UTC, date, datetime, time
 
 import pytest
 from sqlalchemy import select
@@ -225,6 +225,35 @@ def test_what_hunter_reads(db, duty):
     assert "Plowing starts" in prompt and "A private matter" not in prompt
     assert "Manager memo" not in prompt  # management's own material isn't the board's
     assert "Holiday party" in prompt
+
+
+def test_finished_duties_carry_the_day_they_were_marked_done(db, duty, board):
+    gutters = duties.save(
+        db,
+        duties.parse_fields(
+            title="Gutter cleaning",
+            details="",
+            owners=board.email,
+            first_due="2026-12-04",
+            repeat="none",
+            hard_deadline="",
+        ),
+        by=board,
+    )
+    db.flush()
+    db.add(
+        DutyInstance(
+            duty_id=gutters.id,
+            due=date(2026, 12, 4),
+            completed_at=datetime(2026, 11, 27, 15, 0, tzinfo=UTC),  # done early
+            completed_by_id=board.id,
+        )
+    )
+    db.commit()
+    model = FakeModel()
+    _run_due(db, model)
+    prompt = model.calls[0]["prompt"]
+    assert "marked done 2026-11-27: Gutter cleaning (was due 2026-12-04)" in prompt
 
 
 def test_not_before_its_day_nor_long_after_nor_once_done(db, duty, board):
