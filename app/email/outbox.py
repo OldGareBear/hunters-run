@@ -85,6 +85,11 @@ def enqueue(
 UNKEPT_KINDS = ("invite", "reset", "escalation", "weekly", "form", "setup_help", "head_start")
 
 
+# Mail to everyone that a person can turn off on their account page (announcements, and a
+# new poll's notice): sent as bulk mail, with an unsubscribe header.
+BROADCAST_KINDS = ("blast", "poll")
+
+
 def _forget_body(m: EmailMessage) -> None:
     if m.kind in UNKEPT_KINDS and m.status in ("sent", "failed"):
         m.text_body = m.html_body = ""
@@ -137,7 +142,7 @@ def deliver_pending(db: Session, *, limit: int = 200) -> int:
     for m in _claim(db, limit):
         m.attempts += 1
         headers = {}
-        if m.kind == "blast":
+        if m.kind in BROADCAST_KINDS:
             headers["List-Unsubscribe"] = f"<{s.base_url.rstrip('/')}/account>"
         try:
             m.provider_message_id = provider.send(
@@ -148,7 +153,7 @@ def deliver_pending(db: Session, *, limit: int = 200) -> int:
                     subject=m.subject,
                     text=m.text_body,
                     html=m.html_body,
-                    kind="broadcast" if m.kind == "blast" else "transactional",
+                    kind="broadcast" if m.kind in BROADCAST_KINDS else "transactional",
                     headers=headers,
                     attachments=_attachments(db, m),
                 )

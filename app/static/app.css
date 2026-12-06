@@ -2,12 +2,17 @@
   --bg: #f4f5f7; --surface: #ffffff; --text: #1d2433; --muted: #5b6475; --line: #dde1e8;
   --accent: #1f5f99; --accent-ink: #ffffff; --danger: #b42318; --ok-bg: #e7f4ea; --ok: #1e6b34;
   --err-bg: #fdecea; --pill: #eef1f6; --user-bubble: #e8f0f8; --field: #7d8696; --code-bg: #f7f7f5;
+  /* The results chart: one colour per answer, each at least 3 to 1 on the page. */
+  --chart-0: #1f5f99; --chart-1: #c2571a; --chart-2: #1e7a46; --chart-3: #b8336a; --chart-4: #6a4fb3;
+  --chart-5: #8a6d00; --chart-6: #13797a; --chart-7: #8c564b; --chart-8: #5b6878; --chart-9: #4d7c0f;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #14171c; --surface: #1c2027; --text: #e7e9ee; --muted: #9aa3b2; --line: #2e343e;
     --accent: #5aa0e0; --accent-ink: #0d1117; --danger: #f07167; --ok-bg: #1a3324; --ok: #8fd19e;
-    --err-bg: #3a1d1b; --pill: #262b34; --user-bubble: #1f2c3b; --field: #7a8394; --code-bg: #262b34; }
+    --err-bg: #3a1d1b; --pill: #262b34; --user-bubble: #1f2c3b; --field: #7a8394; --code-bg: #262b34;
+    --chart-0: #5aa0e0; --chart-1: #f0995e; --chart-2: #5cc28a; --chart-3: #e06a9a; --chart-4: #a58de6;
+    --chart-5: #e3c45a; --chart-6: #5cc9c9; --chart-7: #c08a7e; --chart-8: #9aa7ba; --chart-9: #a3d65c; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
@@ -279,3 +284,30 @@ label.check:has(a) { align-items: flex-start; }
   .nl-masthead h1 { font-size: 1.8rem; }
   .nl-date { display: block; min-width: 0; }
 }
+
+/* Polls: the notice of an open poll, the list, and the results' pie chart. */
+.poll-notice { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between;
+  padding: .7rem 1rem; border-radius: 8px; margin-bottom: 1rem; background: var(--surface); border: 1px solid var(--accent); }
+.poll-notice p { margin: 0; }
+.topbar nav .count { display: inline-block; min-width: 1.25rem; padding: 0 .35rem; border-radius: 999px;
+  background: var(--accent); color: var(--accent-ink); font-size: .75rem; font-weight: 600; text-align: center; }
+.pill.open { background: var(--ok-bg); color: var(--ok); }
+.poll-list { list-style: none; padding: 0; margin: 0; }
+.poll-list li { padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.poll-list li:last-child { border-bottom: 0; }
+.poll-results { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: center; }
+.pie { width: 220px; height: 220px; flex: none; }
+.pie .slice { stroke: var(--surface); stroke-width: .015; }
+.poll-legend { list-style: none; padding: 0; margin: 0; flex: 1 1 240px; }
+.poll-legend li { display: grid; grid-template-columns: auto 1fr auto auto; gap: .6rem; align-items: center; padding: .35rem 0; }
+.swatch { width: .9rem; height: .9rem; border-radius: 3px; display: inline-block; }
+.slice-0 { fill: var(--chart-0); background: var(--chart-0); }
+.slice-1 { fill: var(--chart-1); background: var(--chart-1); }
+.slice-2 { fill: var(--chart-2); background: var(--chart-2); }
+.slice-3 { fill: var(--chart-3); background: var(--chart-3); }
+.slice-4 { fill: var(--chart-4); background: var(--chart-4); }
+.slice-5 { fill: var(--chart-5); background: var(--chart-5); }
+.slice-6 { fill: var(--chart-6); background: var(--chart-6); }
+.slice-7 { fill: var(--chart-7); background: var(--chart-7); }
+.slice-8 { fill: var(--chart-8); background: var(--chart-8); }
+.slice-9 { fill: var(--chart-9); background: var(--chart-9); }

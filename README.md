@@ -9,6 +9,7 @@ A private, invite-only website for a homeowners association. It has six parts:
 - **Duty calendar and weekly review.** Recurring board and management duties, uploaded as the board's month-grid calendar (Excel or CSV), a CSV list, or one at a time. Once a week the portal reviews the calendar and recent documents, meeting minutes above all, and emails board and management members their next best actions, only when something needs them. It also suggests regular duties the calendar seems to be missing, from the HOA's documents and common HOA routines.
 - **Amenity booking.** Households book the tennis court from a weekly calendar, under limits that keep things fair, and request the clubhouse, which management approves.
 - **Online forms.** The board builds the HOA's forms (an architectural review request, say), and homeowners fill them in, save drafts and attach files. Submitting emails one finished PDF to the people the form names.
+- **Polls.** The board asks the owners a question; everyone who can vote sees it on the portal and gets an email with a link. Votes are anonymous, and the results, with a pie chart, show to everyone when the poll closes.
 
 Nothing in this repository talks to a paid service unless you configure it. By default it uses an offline chatbot, offline embeddings and console email, so you can run it locally without any API keys.
 
@@ -32,6 +33,8 @@ People join by invitation only. There is no public sign-up.
 | Fill in online forms | ✓ | ✓ | | ✓ |
 | Build forms and read every submission | ✓ | ✓ | | |
 | Manage the duty calendar | ✓ | ✓ | ✓ | |
+| Start a poll, close one early | ✓ | ✓ | | |
+| Vote in polls | ✓ | ✓ | | ✓ |
 
 The whole policy lives in `app/permissions.py`. Every route checks it on the server, so hiding a button is never the only protection. If someone opens a document they aren't allowed to see, they get a 404 rather than a 403, so the portal doesn't reveal that the document exists.
 
@@ -82,6 +85,12 @@ With one court, a household can book once a day, so the 2-hour gap only starts t
 Board members and admins build forms at **Forms → Build forms and see submissions** (`/admin/forms`): add questions one at a time (short and long answers, email, phone, date, number, drop-downs, pick one, pick any, a box to tick, file uploads, headings with text, and a typed signature), mark them required, fill some in from the person's account, and show a question only when an earlier answer is picked (a deck's approved colors only when someone is changing their deck). Each form has its own list of people who get submissions, can also go to management's addresses, and can email the person a copy. A form starts turned off; **Preview** shows it as people will see it. **Export** and **Import** move a whole form as JSON (the format is at the top of `app/forms.py`), and **Edit the whole form as JSON** changes it in one go.
 
 People see the forms that are on under **Forms**. They can save and come back as often as they like, and attach PDFs, pictures and Word files (8 MB each and 15 MB a form: the hosting takes about 10 MB a request and Gmail 25 MB an email). Submitting checks the required answers for the questions that were shown, then emails one PDF: the answers, then each attached picture and PDF in order, with anything that can't go inside a PDF attached beside it. Replies go to the person who sent it. The submission keeps the questions as they were, so later edits don't change it; the person and the board can read it in the portal, and nobody else can. Drafts are their owner's alone. Files are kept in the database with the submission (Postgres encrypts its storage); an email's attachments are dropped once it has gone.
+
+## Polls
+
+A board member starts a poll at **Polls → Start a poll** (`/polls/new`): a question, optional details, two to ten answers and when it closes, in the community's time. It opens at once. Everyone who may vote (homeowners, the board and admins, active accounts) sees a notice at the top of every page and a count beside **Polls** until they vote, and gets an email with a link to the poll, unless they turned announcement emails off on their account page. Management sees polls and their results but doesn't vote. A poll can't be edited once it's open; the board can close it early.
+
+Each person votes once. Votes are anonymous by how they're stored, not by who may look (`app/services/polls.py`): voting adds one to the chosen answer's count and records that the person voted, with no choice and no time on that record, so no row ties a person to an answer. Votes aren't written to the audit log, and the counts stay hidden from everyone, the board and admins included, until the poll closes, so nobody can watch them move as people vote. Once it closes, anyone signed in sees each answer's votes and share with a pie chart. **Polls** lists every poll by the year it opened. Apps connected over MCP can read polls and closed polls' results (`list_polls`, `get_poll`); voting happens on the portal.
 
 ## Document taxonomy
 
