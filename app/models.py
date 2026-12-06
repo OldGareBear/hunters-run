@@ -1212,3 +1212,58 @@ class CommunityBilling(CommunityOwned, Base):
     )
     keep_asked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = _ts(default=utcnow)
+
+
+class Poll(CommunityOwned, Base):
+    """A question the board puts to the owners, open until `closes_at`.
+
+    Votes are anonymous by how they're stored, not by who may look: each option keeps
+    only a count (PollOption.votes), and PollVoter records that a person voted, never
+    what they chose or when. No row ties a person to a choice, so no page, query or
+    administrator can show one. See app/services/polls.py.
+    """
+
+    __tablename__ = "polls"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question: Mapped[str] = mapped_column(String(300))
+    details: Mapped[str] = mapped_column(Text, default="", server_default="")
+    closes_at: Mapped[datetime] = _ts()
+    # Set when the board closed it before its time; closes_at then holds that moment.
+    closed_early: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # How many people could vote when it opened, for turnout ("12 of 40 voted").
+    eligible_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    emailed_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+
+    created_by: Mapped[User | None] = relationship()
+    options: Mapped[list[PollOption]] = relationship(
+        back_populates="poll", order_by="PollOption.position", cascade="all, delete-orphan"
+    )
+
+
+class PollOption(CommunityOwned, Base):
+    """One answer to a poll, and how many people chose it (a count, not a list)."""
+
+    __tablename__ = "poll_options"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    poll_id: Mapped[int] = mapped_column(ForeignKey("polls.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    label: Mapped[str] = mapped_column(String(200))
+    votes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+    poll: Mapped[Poll] = relationship(back_populates="options")
+
+
+class PollVoter(CommunityOwned, Base):
+    """That one person has voted in one poll, so they can't vote twice. Deliberately
+    holds no choice and no time, so it can't be matched to a count."""
+
+    __tablename__ = "poll_voters"
+    __table_args__ = (UniqueConstraint("poll_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    poll_id: Mapped[int] = mapped_column(ForeignKey("polls.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)

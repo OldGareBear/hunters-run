@@ -26,7 +26,13 @@ def test_policy_matrix():
     assert Perm.ASK_MANAGEMENT not in POLICY[Role.MANAGEMENT]
     assert Perm.ASK_MANAGEMENT in POLICY[Role.BOARD]
     assert POLICY[Role.HOMEOWNER] == frozenset(
-        {Perm.CHAT, Perm.ASK_MANAGEMENT, Perm.RESERVATIONS_BOOK, Perm.FORMS_FILL}
+        {
+            Perm.CHAT,
+            Perm.ASK_MANAGEMENT,
+            Perm.RESERVATIONS_BOOK,
+            Perm.FORMS_FILL,
+            Perm.POLLS_VOTE,
+        }
     )
     assert Perm.RESERVATIONS_MANAGE in POLICY[Role.MANAGEMENT]
     assert Perm.RESERVATIONS_MANAGE not in POLICY[Role.BOARD]

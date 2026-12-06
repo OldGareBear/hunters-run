@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Start a poll{% endblock %}
+{% block content %}
+<p class="small"><a href="/polls">Polls</a></p>
+<h1>Start a poll</h1>
+{% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="/polls" class="card">
+  {{ csrf_input(request) }}
+  <label>Question <input name="question" value="{{ v.question or '' }}" maxlength="300" required></label>
+  <label>Details <span class="muted small">(optional)</span>
+    <textarea name="details" rows="4" maxlength="5000">{{ v.details or '' }}</textarea></label>
+  <fieldset>
+    <legend>Answers to choose from</legend>
+    <p class="muted small">Give at least two. Leave the rest blank.</p>
+    {% for o in options[:shown] %}
+    <label>Answer {{ loop.index }} <input name="option" value="{{ o }}" maxlength="200"{% if loop.index <= 2 %} required{% endif %}></label>
+    {% endfor %}
+    <details{% if options[shown:]|select|list %} open{% endif %}>
+      <summary>More answers</summary>
+      {% for o in options[shown:] %}
+      <label>Answer {{ loop.index + shown }} <input name="option" value="{{ o }}" maxlength="200"></label>
+      {% endfor %}
+    </details>
+  </fieldset>
+  <fieldset>
+    <legend>Closes</legend>
+    <label>Day <input type="date" name="closes_on" value="{{ v.closes_on or '' }}" required></label>
+    <label>Time <input type="time" name="closes_time" value="{{ v.closes_time or '' }}"></label>
+    <p class="muted small">In {{ settings().hoa_timezone.replace("_", " ") }} time. Results show to everyone once it closes.</p>
+  </fieldset>
+  <p class="muted small">The poll opens as soon as you start it. Every owner, the board included, sees it on the portal and gets an email with a link to vote (except anyone who turned off announcement emails). Votes are anonymous: the portal keeps a count for each answer and who has voted, never who chose what. A poll can't be changed once it's open.</p>
+  <button class="primary">Start the poll</button>
+</form>
+{% endblock %}

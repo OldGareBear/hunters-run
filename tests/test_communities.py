@@ -214,6 +214,7 @@ SECURED_BY = (
     "0036_head_starts",
     "0037_access_tokens",
     "0038_oauth",
+    "0039_polls",
 )
 
 

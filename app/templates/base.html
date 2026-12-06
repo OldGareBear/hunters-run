@@ -14,6 +14,7 @@
   <script src="{{ asset('app.js') }}" defer></script>
 </head>
 <body>
+{% set waiting_polls = poll_notice(user) %}
 <a class="skip" href="#main">Skip to main content</a>
 <header class="topbar">
   <a class="brand" href="/">{{ settings().hoa_name }}</a>
@@ -24,6 +25,7 @@
     {% if has_perm(user, Perm.CHAT) %}{{ navlink("/chat", "Ask Hunter") }}{% endif %}
     {{ navlink("/documents", "Documents") }}
     {{ navlink("/calendar", "Calendar") }}
+    {% if waiting_polls %}<a href="/polls"{% if request.url.path == "/polls" or request.url.path.startswith("/polls/") %} aria-current="page"{% endif %}>Polls <span class="count" aria-label="{{ waiting_polls|length }} waiting for your vote">{{ waiting_polls|length }}</span></a>{% else %}{{ navlink("/polls", "Polls") }}{% endif %}
     {% if has_perm(user, Perm.RESERVATIONS_BOOK) or has_perm(user, Perm.RESERVATIONS_MANAGE) %}{{ navlink("/reservations", "Book") }}{% endif %}
     {% if has_perm(user, Perm.FORMS_FILL) or has_perm(user, Perm.FORMS_MANAGE) %}{{ navlink("/forms", "Forms") }}{% endif %}
     {% if has_perm(user, Perm.ASK_MANAGEMENT) %}{{ navlink("/ask-management", "Ask management") }}{% endif %}
@@ -44,6 +46,12 @@
 </header>
 <main id="main" tabindex="-1" class="{% block main_class %}page{% endblock %}">
   {% if flash %}<div class="flash {{ flash.kind }}" role="status">{{ flash.text }}</div>{% endif %}
+  {% if waiting_polls and not request.url.path.startswith("/polls/") %}
+  <div class="poll-notice" role="status">
+    <p><strong>New poll:</strong> {{ waiting_polls[0].question }} <span class="muted small">Closes {{ waiting_polls[0].closes_words }}.</span>{% if waiting_polls|length > 1 %} <span class="small">And {{ waiting_polls|length - 1 }} more waiting for your vote.</span>{% endif %}</p>
+    <a class="button primary" href="{% if waiting_polls|length == 1 %}/polls/{{ waiting_polls[0].id }}{% else %}/polls{% endif %}">Vote</a>
+  </div>
+  {% endif %}
   {% set fm = free_month(user) %}
   {% if fm and fm.ending_soon and not fm.asked_at %}
   <div class="free-month">

@@ -9,7 +9,7 @@
   <form method="post" action="/account/profile">
     {{ csrf_input(request) }}
     <label>Name <input name="full_name" value="{{ user.full_name }}" maxlength="200"></label>
-    <label class="check"><input type="checkbox" name="announcements" value="1" {% if not user.email_opt_out_announcements %}checked{% endif %}> Email me community announcements</label>
+    <label class="check"><input type="checkbox" name="announcements" value="1" {% if not user.email_opt_out_announcements %}checked{% endif %}> Email me community announcements and new polls</label>
     <p class="muted small">Official notices from the board are always sent.</p>
     <button>Save</button>
   </form>

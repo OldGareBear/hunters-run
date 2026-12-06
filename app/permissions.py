@@ -80,6 +80,11 @@ class Perm(StrEnum):
     # Have Hunter prepare a duty for the board, and send or set aside what it prepared.
     # Board only: what Hunter reads and writes for it is board material.
     HEAD_STARTS = "head_starts"
+    # Put a question to the owners as an anonymous poll, and close one early.
+    POLLS_CREATE = "polls.create"
+    # Vote in a poll (owners: homeowners and the board). Everyone signed in can see
+    # polls, and the results once a poll closes.
+    POLLS_VOTE = "polls.vote"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {
@@ -104,6 +109,8 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.EVENTS_MANAGE,
             Perm.HUNTER_NOTES_MANAGE,
             Perm.HEAD_STARTS,
+            Perm.POLLS_CREATE,
+            Perm.POLLS_VOTE,  # board members are homeowners too
         }
     ),
     Role.MANAGEMENT: frozenset(
@@ -121,7 +128,13 @@ POLICY: dict[Role, frozenset[Perm]] = {
         }
     ),
     Role.HOMEOWNER: frozenset(
-        {Perm.CHAT, Perm.ASK_MANAGEMENT, Perm.RESERVATIONS_BOOK, Perm.FORMS_FILL}
+        {
+            Perm.CHAT,
+            Perm.ASK_MANAGEMENT,
+            Perm.RESERVATIONS_BOOK,
+            Perm.FORMS_FILL,
+            Perm.POLLS_VOTE,
+        }
     ),
 }
 

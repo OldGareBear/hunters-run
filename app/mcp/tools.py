@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.mcp.encode import plain
 from app.permissions import Perm, has_perm
-from app.usecases import calendar, documents, duties, reservations
+from app.usecases import calendar, documents, duties, polls, reservations
 from app.usecases.base import Actor, UseCaseError
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
@@ -124,6 +124,14 @@ def _duties(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     return {"duties": plain(duties.upcoming(db, actor, days=_int(args, "days", 30)))}
 
 
+def _polls(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return {"polls": plain(polls.list_polls(db, actor))}
+
+
+def _poll_results(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return plain(polls.get_poll(db, actor, _int(args, "poll_id")))
+
+
 TOOLS: tuple[Tool, ...] = (
     Tool(
         name="search_documents",
@@ -213,6 +221,28 @@ TOOLS: tuple[Tool, ...] = (
         run=_duties,
         properties={"days": _days(30, duties.MAX_DAYS)},
         allowed=_can(Perm.DUTIES_MANAGE),
+    ),
+    Tool(
+        name="list_polls",
+        title="The community's polls",
+        description=(
+            "Every poll the board has put to the owners, newest first: the question, "
+            "whether it's open and when it closes, how many have voted, and whether this "
+            "person has voted. Votes are anonymous; voting happens on the portal."
+        ),
+        run=_polls,
+    ),
+    Tool(
+        name="get_poll",
+        title="A poll and its results",
+        description=(
+            "One poll by the id list_polls gave: its question, answers and details, and "
+            "once it has closed, the votes and share for each answer. Results stay "
+            "hidden while a poll is open."
+        ),
+        run=_poll_results,
+        properties={"poll_id": {"type": "integer"}},
+        required=("poll_id",),
     ),
 )
 

@@ -18,7 +18,7 @@ TEMPLATES = ROOT / "app/templates"
 
 
 def _theme(block: str) -> dict[str, str]:
-    return dict(re.findall(r"--([a-z-]+):\s*(#[0-9a-fA-F]{6})", block))
+    return dict(re.findall(r"--([a-z0-9-]+):\s*(#[0-9a-fA-F]{6})", block))
 
 
 LIGHT = _theme(CSS.split("@media (prefers-color-scheme: dark)")[0].split("}", 1)[0])
@@ -68,6 +68,15 @@ def test_text_and_edges_pass_contrast_in_both_themes(theme):
         if contrast(theme[f], theme[b]) < 3
     ]
     assert low == []
+
+
+@pytest.mark.parametrize("theme", [LIGHT, DARK], ids=["light", "dark"])
+def test_each_slice_of_a_results_chart_stands_out_from_the_page(theme):
+    """A poll's pie chart: every answer's colour is set apart from the card it sits on
+    (3 to 1, as for any graphic), and each answer's is its own."""
+    colours = [theme[f"chart-{i}"] for i in range(10)]
+    assert len(set(colours)) == 10
+    assert [c for c in colours if contrast(c, theme["surface"]) < 3] == []
 
 
 def test_the_platform_pages_are_light_and_pass_contrast():
