@@ -212,6 +212,7 @@ SECURED_BY = (
     "0030_stored_files",
     "0031_community_billing",
     "0036_head_starts",
+    "0037_access_tokens",
 )
 
 

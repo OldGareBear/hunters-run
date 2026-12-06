@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import Depends, Request, Response
+from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -133,6 +133,36 @@ def require_perm(perm: Perm):
         return user
 
     return _dep
+
+
+# --- Personal access tokens (programs acting for a person) --------------------
+
+
+def bearer_token(request: Request) -> str:
+    """The token from an `Authorization: Bearer ...` header, or ""."""
+    scheme, _, value = request.headers.get("authorization", "").partition(" ")
+    return value.strip() if scheme.lower() == "bearer" else ""
+
+
+def require_token_user(request: Request, db: Session = Depends(get_db)) -> User:
+    """The person a program acts for, from its personal access token. The token is
+    looked up in the request's community only, so it works nowhere else."""
+    from app.services import access_tokens, terms
+
+    raw = bearer_token(request)
+    row = access_tokens.authenticate(db, raw) if raw else None
+    if row is None:
+        challenge = 'Bearer error="invalid_token"' if raw else "Bearer"
+        raise HTTPException(
+            401,
+            "A valid access token is needed." if raw else "Sign in with an access token.",
+            headers={"WWW-Authenticate": challenge},
+        )
+    if terms.needed(row.user):
+        raise HTTPException(403, "Sign in on the website and accept the terms first.")
+    request.state.user = row.user
+    request.state.access_token_id = row.id
+    return row.user
 
 
 # --- CSRF (double-submit cookie) ---------------------------------------------
