@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -144,6 +144,17 @@ def bearer_token(request: Request) -> str:
     return value.strip() if scheme.lower() == "bearer" else ""
 
 
+class TokenRejected(Exception):
+    """A program's request without a working access token. Answered as JSON with a
+    WWW-Authenticate challenge, never as a sign-in page."""
+
+    def __init__(self, status: int, message: str, challenge: str = ""):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.challenge = challenge
+
+
 def require_token_user(request: Request, db: Session = Depends(get_db)) -> User:
     """The person a program acts for, from its personal access token. The token is
     looked up in the request's community only, so it works nowhere else."""
@@ -152,14 +163,13 @@ def require_token_user(request: Request, db: Session = Depends(get_db)) -> User:
     raw = bearer_token(request)
     row = access_tokens.authenticate(db, raw) if raw else None
     if row is None:
-        challenge = 'Bearer error="invalid_token"' if raw else "Bearer"
-        raise HTTPException(
-            401,
-            "A valid access token is needed." if raw else "Sign in with an access token.",
-            headers={"WWW-Authenticate": challenge},
-        )
+        if raw:
+            raise TokenRejected(
+                401, "That access token doesn't work here.", 'Bearer error="invalid_token"'
+            )
+        raise TokenRejected(401, "Sign in with an access token.", "Bearer")
     if terms.needed(row.user):
-        raise HTTPException(403, "Sign in on the website and accept the terms first.")
+        raise TokenRejected(403, "Sign in on the website and accept the terms first.")
     request.state.user = row.user
     request.state.access_token_id = row.id
     return row.user

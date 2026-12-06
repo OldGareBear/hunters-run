@@ -7,7 +7,6 @@ import re
 from datetime import timedelta
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import select
 from starlette.requests import Request
 
@@ -15,7 +14,7 @@ from app import db as app_db
 from app.db import utcnow
 from app.models import AccessToken, AuditLog, Community
 from app.permissions import Role
-from app.security.auth import require_token_user
+from app.security.auth import TokenRejected, require_token_user
 from app.services import access_tokens as svc
 from app.tenancy import for_community
 from app.usecases import access_tokens as tokens
@@ -76,10 +75,10 @@ def test_revoked_expired_and_deactivated_tokens_stop_working(db, owner, make_use
     db.get(AccessToken, expired.token.id).expires_at = utcnow() - timedelta(seconds=1)
     db.commit()
     for made in (revoked, expired):
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(TokenRejected) as exc:
             _user_for(db, made.secret)
-        assert exc.value.status_code == 401
-        assert exc.value.headers["WWW-Authenticate"] == 'Bearer error="invalid_token"'
+        assert exc.value.status == 401
+        assert exc.value.challenge == 'Bearer error="invalid_token"'
     assert tokens.mine(db, Actor(owner)) == ()
 
     other = make_user(Role.BOARD, "board@example.com")
@@ -88,18 +87,18 @@ def test_revoked_expired_and_deactivated_tokens_stop_working(db, owner, make_use
         tokens.revoke(db, Actor(owner), theirs.token.id)
     other.is_active = False
     db.commit()
-    with pytest.raises(HTTPException):
+    with pytest.raises(TokenRejected):
         _user_for(db, theirs.secret)
 
 
 def test_no_token_or_a_wrong_one_is_refused(db, owner):
     for request in (_request(), _request("hoa_pat_nonsense"), _request("abc", scheme="Basic")):
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(TokenRejected) as exc:
             require_token_user(request, db)
-        assert exc.value.status_code == 401
-    with pytest.raises(HTTPException) as exc:
+        assert exc.value.status == 401
+    with pytest.raises(TokenRejected) as exc:
         require_token_user(_request(), db)
-    assert exc.value.headers["WWW-Authenticate"] == "Bearer"
+    assert exc.value.challenge == "Bearer"
 
 
 def test_a_token_works_only_in_its_own_community(db, owner):
@@ -121,6 +120,7 @@ def test_account_page_shows_a_new_token_once(client_for, db):
     resp = client.post_form("/account/tokens", {"name": "Claude", "days": "30"})
     assert resp.status_code == 200
     secret = re.search(r"hoa_pat_[\w-]+", resp.text).group(0)
+    assert f'http://testserver/mcp --header "Authorization: Bearer {secret}"' in resp.text
     page = client.get("/account").text
     assert "Claude" in page and secret not in page and secret[:12] in page
 

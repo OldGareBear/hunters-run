@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import audit
+from app.config import get_settings
 from app.db import get_db
 from app.models import User, UserSession
 from app.routes import cases
@@ -14,9 +15,16 @@ from app.services import access_tokens as token_service
 from app.services import accounts
 from app.usecases import access_tokens as tokens
 from app.usecases.base import UseCaseError
-from app.web import redirect, render
+from app.web import path_for, redirect, render
 
 router = APIRouter(prefix="/account")
+
+
+def _mcp_url(request: Request) -> str:
+    """Where an MCP client connects: this community's own /mcp."""
+    scheme = "https" if get_settings().session_cookie_secure else request.url.scheme
+    host = request.headers.get("host") or request.url.netloc
+    return f"{scheme}://{host}{path_for(request, '/mcp')}"
 
 
 def _page(request: Request, db: Session, user: User, status: int = 200, **ctx):
@@ -26,6 +34,7 @@ def _page(request: Request, db: Session, user: User, status: int = 200, **ctx):
         status,
         tokens=tokens.mine(db, cases.actor(request, user)),
         lifetimes=token_service.LIFETIMES,
+        mcp_url=_mcp_url(request),
         **ctx,
     )
 

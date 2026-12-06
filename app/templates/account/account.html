@@ -27,10 +27,13 @@
 <section class="card" id="tokens">
   <h2>Access tokens</h2>
   <p class="muted">A token lets an app you trust, like Claude, read the portal as you: the documents, calendar, reservations and duties you can already see. It can't change anything. Revoke it here whenever you like.</p>
+  <p class="muted small">Your portal's MCP address is <code>{{ mcp_url }}</code></p>
   {% if new_token %}
   <div class="flash" role="status">
     <p><strong>Copy your new token now.</strong> It won't be shown again.</p>
     <p><code>{{ new_token.secret }}</code></p>
+    <p>To connect Claude Code, run:</p>
+    <p><code>claude mcp add --transport http portal {{ mcp_url }} --header "Authorization: Bearer {{ new_token.secret }}"</code></p>
   </div>
   {% endif %}
   {% if tokens %}
