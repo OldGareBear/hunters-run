@@ -37,6 +37,7 @@ from app.routes import (
     inbox,
     legal,
     mcp,
+    oauth,
     office_admin,
     reservations,
     setup,
@@ -380,6 +381,9 @@ def create_app() -> FastAPI:
     # Programs sign in with a bearer token and send no cookies, so there's no form to
     # forge: the MCP endpoint takes no CSRF token.
     app.include_router(mcp.router)
+    # Sign-in for apps: discovery, registration and the token endpoint are called by the
+    # app's server, with no cookies. The consent page's form checks its own CSRF token.
+    app.include_router(oauth.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz():

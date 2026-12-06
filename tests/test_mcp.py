@@ -80,14 +80,17 @@ def library(db, make_user):
 def test_a_program_needs_a_working_token(client, token_for):
     resp = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
     assert resp.status_code == 401
-    assert resp.headers["www-authenticate"] == "Bearer"
+    assert resp.headers["www-authenticate"] == (
+        'Bearer resource_metadata="http://testserver/.well-known/oauth-protected-resource/mcp",'
+        ' scope="read"'
+    )
     resp = client.post(
         "/mcp",
         json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
         headers={"Authorization": "Bearer hoa_pat_not-a-real-one"},
     )
     assert resp.status_code == 401
-    assert resp.headers["www-authenticate"] == 'Bearer error="invalid_token"'
+    assert resp.headers["www-authenticate"].endswith(', error="invalid_token"')
     assert resp.json() == {"error": "That access token doesn't work here."}
 
 

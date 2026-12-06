@@ -156,23 +156,44 @@ class TokenRejected(Exception):
 
 
 def require_token_user(request: Request, db: Session = Depends(get_db)) -> User:
-    """The person a program acts for, from its personal access token. The token is
-    looked up in the request's community only, so it works nowhere else."""
-    from app.services import access_tokens, terms
+    """The person a program acts for, from its access token: a personal access token
+    made on the Account page, or one an app was given when the person approved it
+    (app/services/oauth.py). Either is looked up in the request's community only, so it
+    works nowhere else. Without one, the answer tells the program where to sign in."""
+    from app.services import access_tokens, oauth, terms
 
     raw = bearer_token(request)
-    row = access_tokens.authenticate(db, raw) if raw else None
-    if row is None:
+    user = None
+    if raw.startswith(oauth.ACCESS_PREFIX):
+        row = oauth.authenticate(db, raw)
+        if row is not None:
+            user = row.grant.user
+            request.state.oauth_grant_id = row.grant_id
+    elif raw:
+        pat = access_tokens.authenticate(db, raw)
+        if pat is not None:
+            user = pat.user
+            request.state.access_token_id = pat.id
+    if user is None:
+        challenge = f'Bearer resource_metadata="{resource_metadata_url(request)}", scope="read"'
         if raw:
             raise TokenRejected(
-                401, "That access token doesn't work here.", 'Bearer error="invalid_token"'
+                401,
+                "That access token doesn't work here.",
+                challenge + ', error="invalid_token"',
             )
-        raise TokenRejected(401, "Sign in with an access token.", "Bearer")
-    if terms.needed(row.user):
+        raise TokenRejected(401, "Sign in with an access token.", challenge)
+    if terms.needed(user):
         raise TokenRejected(403, "Sign in on the website and accept the terms first.")
-    request.state.user = row.user
-    request.state.access_token_id = row.id
-    return row.user
+    request.state.user = user
+    return user
+
+
+def resource_metadata_url(request: Request) -> str:
+    """Where a program reads how to sign in to this community's MCP server (RFC 9728)."""
+    from app.urls import public_url
+
+    return public_url(request, "/.well-known/oauth-protected-resource/mcp")
 
 
 # --- CSRF (double-submit cookie) ---------------------------------------------

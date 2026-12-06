@@ -18,6 +18,7 @@ from app.config import get_settings
 from app.db import session_factory
 from app.permissions import ALL_ROLES, SHAREABLE_ROLES, Perm, Role, has_perm
 from app.security.auth import CSRF_FIELD, csrf_token_for
+from app.urls import PREFIX_KEY, path_for, public_url  # noqa: F401  (re-exported)
 
 log = logging.getLogger(__name__)
 
@@ -25,15 +26,10 @@ TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 FLASH_COOKIE = "hoa_flash"
-# Set when a community is served at a path on the platform's domain (app/main.py), like
-# "/birch". Pages, redirects and cookies get it put back on there; anything else that
-# names one of its pages, like an address sent back as data, uses path_for.
-PREFIX_KEY = "hoa.prefix"
-
-
-def path_for(request: Request, path: str) -> str:
-    """The address of one of this community's pages, as its visitors' browser needs it."""
-    return request.scope.get(PREFIX_KEY, "") + path
+# PREFIX_KEY is set when a community is served at a path on the platform's domain
+# (app/main.py), like "/birch". Pages, redirects and cookies get it put back on there;
+# anything else that names one of its pages, like an address sent back as data, uses
+# path_for, or public_url for the full address (both in app/urls.py).
 
 
 def _serializer() -> URLSafeSerializer:

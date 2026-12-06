@@ -24,6 +24,27 @@
     <button>Change password</button>
   </form>
 </section>
+<section class="card" id="apps">
+  <h2>Connected apps</h2>
+  <p class="muted">To use the portal from the Claude app (on your phone, the web or your computer), add a custom connector there with this address, then approve it when it asks you to sign in: <code>{{ mcp_url }}</code></p>
+  {% if apps %}
+  <ul>
+    {% for a in apps %}
+    <li>
+      <strong>{{ a.name }}</strong>
+      <span class="muted small">Connected {{ a.connected_at.strftime("%b %-d, %Y") }} ·
+        {% if a.last_used_at %}last used {{ a.last_used_at.strftime("%b %-d, %Y") }}{% else %}not used yet{% endif %}</span>
+      <form method="post" action="/account/apps/{{ a.id }}/disconnect" class="inline">
+        {{ csrf_input(request) }}
+        <button class="link danger">Disconnect</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted small">No apps connected yet.</p>
+  {% endif %}
+</section>
 <section class="card" id="tokens">
   <h2>Access tokens</h2>
   <p class="muted">A token lets an app you trust, like Claude, read the portal as you: the documents, calendar, reservations and duties you can already see. It can't change anything. Revoke it here whenever you like.</p>

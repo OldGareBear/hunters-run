@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Connect {{ req.client_name }}{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Let {{ req.client_name }} read the portal as you?</h1>
+  <p>It will be able to read what you can already see here, as {{ user.display_name }}:</p>
+  <ul>
+    <li>the documents shared with you, and search them</li>
+    <li>the community calendar</li>
+    <li>the amenities, when they're free, and your own reservations</li>
+    {% if has_perm(user, "duties.manage") %}<li>the duties coming due</li>{% endif %}
+  </ul>
+  <p>It can't change anything, book, or send messages. You can disconnect it at any time on your <a href="/account#apps">Account page</a>.</p>
+  <p class="muted small">Approving sends you back to <strong>{{ req.sends_to }}</strong>.
+    {% if req.on_this_computer %}That's an app on your own computer: only approve it if you just started connecting it yourself.{% else %}Only approve it if you just started connecting {{ req.client_name }} there yourself.{% endif %}</p>
+  <form method="post" action="/oauth/authorize">
+    {{ csrf_input(request) }}
+    {% for name, value in [("client_id", req.client_id), ("redirect_uri", req.redirect_uri), ("state", req.state), ("code_challenge", req.code_challenge), ("scope", req.scope), ("resource", req.resource)] %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+    <button class="primary" name="decision" value="allow">Allow</button>
+    <button name="decision" value="deny">Don't allow</button>
+  </form>
+</section>
+{% endblock %}
