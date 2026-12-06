@@ -188,12 +188,16 @@ def _head_start(db: Session, duty: Duty | None) -> dict:
     """What the duty's page shows of Hunter's head start."""
     if duty is None:
         return {}
+    from app.services.helpers import delivery, runs
+
     today = duty_service.local_today()
+    recipe = helper_recipes.get(duty.helper_recipe)
     return {
         "recipes": helper_recipes.RECIPES,
-        "recipe": helper_recipes.get(duty.helper_recipe),
+        "recipe": recipe,
         "head_start": head_start_cases.current(db, duty),
-        "next_open": duty_service.next_due(duty, today, duty_service.marked(db).get(duty.id)),
+        "next_open": runs.due_for(duty, recipe, today, duty_service.marked(db).get(duty.id)),
+        "duty_people": [delivery.name_of(u) for u in delivery.duty_people(db, duty.owners)],
         "dollars_of": lambda micros: f"${micros / 1_000_000:,.2f}",
     }
 

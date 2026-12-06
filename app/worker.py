@@ -182,6 +182,23 @@ def maybe_finish_head_starts(db) -> None:
         log.info("community %s, head starts run: %d", require_community(), ran)
 
 
+def maybe_start_head_starts(db) -> None:
+    """Start the head starts that start themselves (the monthly newsletter) on their due
+    dates, and run them now."""
+    from app.services.helpers import runs
+
+    try:
+        started = runs.start_due(db)
+        for head_start_id in started:
+            runs.run(db, head_start_id)
+    except Exception:
+        db.rollback()
+        log.exception("starting head starts failed")
+        return
+    if started:
+        log.info("community %s, head starts started: %d", require_community(), len(started))
+
+
 def maybe_embed(db) -> None:
     """Embed passages that have no vector from the embedder in use yet (after switching
     to Voyage, or a document indexed while Voyage was down), EMBED_PER_PASS at a time."""
@@ -254,6 +271,7 @@ def _run_once(*, force_sync: bool) -> int:
         maybe_index_email(db)
         maybe_run_weekly_review(db, time.monotonic(), force=force_sync)
         maybe_trial_emails(db)
+        maybe_start_head_starts(db)
         sent = deliver_pending(db)
         try:
             maybe_sync(db, time.monotonic(), force=force_sync)

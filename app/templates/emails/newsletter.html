@@ -1,0 +1,40 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p>{{ body }}</p>
+{% if page_path %}<p><a href="{{ base_url }}{{ page_path }}" style="color:#1f5f99">Read it in the portal</a>, where anything marked to check is shown with its sources.</p>{% endif %}
+{% if issue %}
+<div style="border-top:3px double #dde1e8;margin-top:20px;padding-top:16px;text-align:center">
+<div style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#5b6475">{{ issue.month }}</div>
+<div style="font-family:Georgia,'Times New Roman',serif;font-size:28px;color:#1f5f99;margin:4px 0">{{ issue.name }}</div>
+{% if issue.headline %}<div style="font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:17px">{{ issue.headline }}</div>{% endif %}
+</div>
+{% if issue.intro %}<p style="font-size:16px">{{ issue.intro }}</p>{% endif %}
+{% if issue.next_meeting %}{% set m = issue.next_meeting %}
+<div style="border-left:4px solid #1f5f99;background:#f4f5f7;padding:12px 14px;margin:16px 0;border-radius:6px">
+<div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#5b6475">Next open meeting</div>
+<div style="font-size:18px;font-weight:bold">{{ m.day }}, {{ m.time }}</div>
+<div>{{ m.title }}{% if m.location %}, {{ m.location }}{% endif %}. All owners are welcome.</div>
+</div>
+{% endif %}
+{% for sec in issue.sections %}
+<div style="font-family:Georgia,'Times New Roman',serif;font-size:20px;color:#1f5f99;border-bottom:1px solid #dde1e8;margin:22px 0 10px;padding-bottom:4px">{{ sec.heading }}</div>
+{% for s in sec.stories %}
+<div style="margin:0 0 14px;{% if s.checks %}border-left:4px solid #b42318;padding-left:10px{% endif %}">
+<div style="font-weight:bold">{{ s.title }}</div>
+<div>{{ s.body }}</div>
+{% for c in s.checks %}<div style="color:#b42318;font-size:13px">To check: {{ c }}</div>{% endfor %}
+</div>
+{% endfor %}
+{% endfor %}
+{% if issue.coming_up %}
+<div style="font-family:Georgia,'Times New Roman',serif;font-size:20px;color:#1f5f99;border-bottom:1px solid #dde1e8;margin:22px 0 10px;padding-bottom:4px">Coming up</div>
+{% for e in issue.coming_up %}<div style="padding:5px 0;border-bottom:1px solid #eef1f6"><strong>{{ e.day }}</strong>: {{ e.title }}, {{ e.time }}{% if e.location %}, {{ e.location }}{% endif %}</div>{% endfor %}
+{% endif %}
+{% if issue.held_back %}
+<p style="font-size:13px;color:#5b6475;margin-top:20px">Hunter left out: {{ issue.held_back | join("; ") }}.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block footer %}
+A draft written by Hunter for the {{ hoa_name }} board. It hasn't gone to owners.
+{% endblock %}

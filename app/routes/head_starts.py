@@ -15,6 +15,7 @@ from app.routes import cases
 from app.security.auth import require_perm
 from app.usecases import head_starts as hs
 from app.usecases.base import NotAllowed, NotFound
+from app.web import render
 
 router = APIRouter(prefix="/duties")
 board = require_perm(Perm.HEAD_STARTS)
@@ -105,6 +106,27 @@ def download(
         data,
         media_type=content_type,
         headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+@router.get("/head-start/items/{item_id}/page")
+def page(
+    request: Request, item_id: int, user: User = Depends(board), db: Session = Depends(get_db)
+):
+    """Read a page Hunter prepared (the month's newsletter), as owners would see it."""
+    try:
+        item = hs.page(db, cases.actor(request, user), item_id)
+    except NotFound:
+        raise HTTPException(404) from None
+    except NotAllowed:
+        raise HTTPException(403) from None
+    return render(
+        request,
+        "duties/newsletter.html",
+        item=item,
+        issue=item.data,
+        duty=item.head_start.duty,
+        user=user,
     )
 
 
