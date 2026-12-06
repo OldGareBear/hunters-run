@@ -20,7 +20,7 @@ from __future__ import annotations
 import calendar
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -36,6 +36,7 @@ from app.models import (
     HeadStartItem,
     HunterNote,
     User,
+    as_utc,
 )
 from app.permissions import Role
 from app.services import events as event_service
@@ -221,12 +222,20 @@ def _calendar_lines(db: Session, start: date, end: date) -> list[str]:
 def _duty_lines(db: Session, w: Window) -> tuple[list[str], list[str]]:
     """What the board marked done in the look-back, and what's due in the issue's month."""
     from app.services import duties as duty_service
+    from app.services.reservations import tz
 
-    done = [
-        f"{row.due.isoformat()}: {row.duty.title}"
-        for row in db.scalars(select(DutyInstance).join(Duty).where(DutyInstance.due >= w.since))
-        if row.due <= w.today
-    ]
+    # Go by when it was marked done, not its due date: a duty done early or late was
+    # finished on the day someone marked it, and a story should say that day.
+    done = []
+    after = datetime.combine(w.since - timedelta(days=1), time.min, tzinfo=UTC)
+    rows = db.scalars(select(DutyInstance).join(Duty).where(DutyInstance.completed_at >= after))
+    for row in rows:
+        marked = as_utc(row.completed_at).astimezone(tz()).date()
+        if w.since <= marked <= w.today:
+            done.append(
+                f"marked done {marked.isoformat()}: {row.duty.title}"
+                f" (was due {row.due.isoformat()})"
+            )
     end = _months_later(w.issue, 1) - timedelta(days=1)
     coming = [
         f"{u.due.isoformat()}: {u.duty.title}"
