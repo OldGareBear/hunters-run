@@ -187,9 +187,7 @@ def start(db: Session, actor: Actor, duty_id: int, *, change: str = "") -> Done:
         due=due.isoformat(),
     )
     db.commit()
-    return Done(
-        "Hunter is on it. This page shows what it prepares when it's done.", head_start.id
-    )
+    return Done("Hunter is on it. This page shows what it prepares when it's done.", head_start.id)
 
 
 def _recipients(db: Session, item: HeadStartItem) -> list[User]:

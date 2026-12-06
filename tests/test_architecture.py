@@ -21,9 +21,7 @@ from app.models import Duty
 from app.usecases.base import Done, NotAllowed, NotFound, UseCaseError
 
 USECASES = Path(app.usecases.__file__).parent
-MODULES = sorted(
-    (m.name, USECASES / f"{m.name}.py") for m in pkgutil.iter_modules([str(USECASES)])
-)
+MODULES = sorted((m.name, USECASES / f"{m.name}.py") for m in pkgutil.iter_modules([str(USECASES)]))
 CLIENT_PACKAGES = ("fastapi", "starlette", "jinja2", "markupsafe", "mangum")
 CLIENT_MODULES = ("app.web", "app.routes", "app.main", "app.platform", "app.security.auth")
 INBOUND_ONLY = {"Actor"}  # dataclasses that bring a model in and never hand one back
