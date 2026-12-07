@@ -10,6 +10,7 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from sqlalchemy import select
 
 from app.db import utcnow
 from app.models import AuditLog, OAuthCode, OAuthGrant, OAuthToken
@@ -233,7 +234,7 @@ def test_an_address_the_app_never_registered_is_shown_not_followed(client, clien
         ({"code_challenge_method": "plain"}, "invalid_request"),
         ({"code_challenge": ""}, "invalid_request"),
         ({"response_type": "token"}, "unsupported_response_type"),
-        ({"scope": "write"}, "invalid_scope"),
+        ({"scope": "admin"}, "invalid_scope"),
         ({"resource": "https://other.example/mcp"}, "invalid_target"),
     ],
 )
@@ -440,3 +441,176 @@ def test_a_redirect_address_must_name_a_plain_host(client, uri):
     body = {"client_name": "x", "redirect_uris": [uri], "token_endpoint_auth_method": "none"}
     resp = client.post("/oauth/register", json=body)
     assert resp.status_code == 400 and resp.json()["error"] == "invalid_redirect_uri"
+
+
+# --- Changes the person allowed --------------------------------------------------------
+
+WRITES = "read write offline_access"
+
+
+def _connect(client, person, *, tick: bool, scope: str = WRITES) -> dict:
+    """Approve Claude (asking for `scope`), ticking the box for changes or not, and
+    return its tokens."""
+    app = _register(client)
+    params = _authorize_params(app["client_id"], scope=scope)
+    page = person.get("/oauth/authorize", params=params, follow_redirects=False)
+    assert page.status_code == 200, page.text
+    form = {k: v for k, v in params.items() if k not in ("response_type", "code_challenge_method")}
+    form["decision"] = "allow"
+    if tick:
+        form["changes"] = "allow"
+    resp = person.post_form("/oauth/authorize", form)
+    code = parse_qs(urlsplit(resp.headers["location"]).query)["code"][0]
+    tokens = _tokens(client, app["client_id"], code)
+    assert tokens.status_code == 200, tokens.text
+    return tokens.json() | {"_page": page.text, "_client_id": app["client_id"]}
+
+
+def _mcp(client, token: str, method: str, params: dict | None = None):
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
+    resp = client.post("/mcp", json=body, headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _tool_names(client, token: str) -> set[str]:
+    return {t["name"] for t in _mcp(client, token, "tools/list")["result"]["tools"]}
+
+
+def _next_week() -> str:
+    from app.services import polls
+
+    return (polls.local_now() + timedelta(days=7)).date().isoformat()
+
+
+def _start_poll(client, token: str, **arguments):
+    arguments = {
+        "question": "Should we add a dog run?",
+        "options": ["Yes", "No"],
+        "closes_on": _next_week(),
+        **arguments,
+    }
+    return _mcp(client, token, "tools/call", {"name": "create_poll", "arguments": arguments})
+
+
+def test_the_board_can_let_an_app_start_polls_with_a_separate_tick(client, client_for, db):
+    board = client_for(Role.BOARD, "chair@example.com")
+    tokens = _connect(client, board, tick=True)
+    assert "Also let Claude start a poll for every owner" in tokens["_page"]
+    assert tokens["scope"] == "read write"
+    listed = _mcp(client, tokens["access_token"], "tools/list")["result"]["tools"]
+    tools = {t["name"]: t for t in listed}
+    assert tools["create_poll"]["annotations"]["readOnlyHint"] is False
+    assert tools["create_poll"]["annotations"]["destructiveHint"] is False
+    assert tools["create_poll"]["inputSchema"]["required"] == ["question", "options", "closes_on"]
+    assert all(t["annotations"]["readOnlyHint"] for n, t in tools.items() if n != "create_poll")
+    approved = db.scalar(select(AuditLog).where(AuditLog.action == "oauth.approved"))
+    assert approved.details["scope"] == "read write"
+
+
+def test_without_the_tick_the_app_only_reads(client, client_for):
+    board = client_for(Role.BOARD, "chair@example.com")
+    tokens = _connect(client, board, tick=False)
+    assert tokens["scope"] == "read"
+    assert "create_poll" not in _tool_names(client, tokens["access_token"])
+    answer = _start_poll(client, tokens["access_token"])
+    assert answer["error"]["message"] == "There's no tool called create_poll."
+
+
+def test_someone_who_cant_start_polls_is_never_offered_it(client, client_for):
+    owner = client_for(Role.HOMEOWNER)
+    tokens = _connect(client, owner, tick=True)  # even a forged tick does nothing
+    assert "Also let Claude" not in tokens["_page"]
+    assert "can't change anything" in tokens["_page"]
+    assert tokens["scope"] == "read"
+    assert "create_poll" not in _tool_names(client, tokens["access_token"])
+
+
+def test_an_app_that_only_asked_to_read_is_not_offered_changes(client, client_for):
+    board = client_for(Role.BOARD, "chair@example.com")
+    tokens = _connect(client, board, tick=True, scope="read offline_access")
+    assert "Also let Claude" not in tokens["_page"]
+    assert tokens["scope"] == "read"
+
+
+def test_approving_again_without_the_tick_takes_changes_away_at_once(client, client_for, db):
+    board = client_for(Role.BOARD, "chair@example.com")
+    first = _connect(client, board, tick=True)
+    params = _authorize_params(first["_client_id"], scope=WRITES)
+    form = {k: v for k, v in params.items() if k not in ("response_type", "code_challenge_method")}
+    board.post_form("/oauth/authorize", {**form, "decision": "allow"})
+    assert db.scalar(select(OAuthGrant)).scope == "read"
+    # The token it already holds loses the change too.
+    assert "create_poll" not in _tool_names(client, first["access_token"])
+
+
+def test_a_personal_access_token_only_reads(client, db, make_user):
+    from app.usecases import access_tokens
+    from app.usecases.base import Actor
+
+    board = make_user(Role.BOARD, "chair@example.com")
+    pat = access_tokens.create(db, Actor(board), name="script", days=30).secret
+    assert "create_poll" not in _tool_names(client, pat)
+
+
+def test_an_app_starts_a_poll_the_same_way_the_website_does(client, client_for, db, outbox):
+    from app.models import EmailMessage, Poll
+
+    client_for(Role.HOMEOWNER, "owner@example.com")
+    board = client_for(Role.BOARD, "chair@example.com")
+    tokens = _connect(client, board, tick=True)
+    answer = _start_poll(
+        client,
+        tokens["access_token"],
+        details="By the tennis courts.",
+        options=["Yes", " No ", ""],
+        closes_time="20:00",
+    )["result"]
+    assert "isError" not in answer, answer
+    data = answer["structuredContent"]
+    assert data["message"].startswith("Your poll is open until ")
+    assert data["message"].endswith("at 8:00 PM. Emailed 2 people.")
+    poll = db.scalar(select(Poll))
+    assert data["poll"]["summary"]["id"] == poll.id
+    assert [c["label"] for c in data["poll"]["choices"]] == ["Yes", "No"]
+    assert data["poll"]["results"] == []  # hidden while it's open
+    assert poll.created_by.email == "chair@example.com"
+    emails = db.scalars(select(EmailMessage).where(EmailMessage.kind == "poll"))
+    queued = sorted(m.to_email for m in emails)
+    assert queued == ["chair@example.com", "owner@example.com"]
+    assert sorted(m.to for m in outbox if "dog run" in m.subject) == queued  # sent after
+    opened = db.scalar(select(AuditLog).where(AuditLog.action == "poll.opened"))
+    assert opened.actor_id == board.user.id
+
+
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        ({"options": ["Yes"]}, "at least two answers"),
+        ({"options": ["Yes", "yes"]}, "listed twice"),
+        ({"closes_on": "2020-01-01"}, "in the future"),
+        ({"closes_on": "next Friday"}, "the day the poll closes"),
+        ({"closes_time": "8pm"}, "closing time"),
+        ({"options": "Yes, No"}, "options must be a list"),
+    ],
+)
+def test_a_poll_the_website_would_refuse_comes_back_as_a_tool_error(
+    client, client_for, db, arguments, message
+):
+    from app.models import Poll
+
+    board = client_for(Role.BOARD, "chair@example.com")
+    tokens = _connect(client, board, tick=True)
+    answer = _start_poll(client, tokens["access_token"], **arguments)["result"]
+    assert answer["isError"] is True
+    assert message in answer["content"][0]["text"]
+    assert db.scalar(select(Poll)) is None
+
+
+def test_a_board_member_who_loses_the_role_loses_the_tool(client, client_for, db):
+    board = client_for(Role.BOARD, "chair@example.com")
+    tokens = _connect(client, board, tick=True)
+    board.user.role = Role.HOMEOWNER.value
+    db.commit()
+    assert "create_poll" not in _tool_names(client, tokens["access_token"])
+    assert "error" in _start_poll(client, tokens["access_token"])

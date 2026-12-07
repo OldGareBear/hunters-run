@@ -82,7 +82,7 @@ def test_a_program_needs_a_working_token(client, token_for):
     assert resp.status_code == 401
     assert resp.headers["www-authenticate"] == (
         'Bearer resource_metadata="http://testserver/.well-known/oauth-protected-resource/mcp",'
-        ' scope="read"'
+        ' scope="read write"'
     )
     resp = client.post(
         "/mcp",

@@ -169,13 +169,16 @@ def require_token_user(request: Request, db: Session = Depends(get_db)) -> User:
         if row is not None:
             user = row.grant.user
             request.state.oauth_grant_id = row.grant_id
+            request.state.token_scopes = frozenset(row.grant.scope.split())
     elif raw:
         pat = access_tokens.authenticate(db, raw)
         if pat is not None:
             user = pat.user
             request.state.access_token_id = pat.id
+            request.state.token_scopes = frozenset(pat.scope.split())
     if user is None:
-        challenge = f'Bearer resource_metadata="{resource_metadata_url(request)}", scope="read"'
+        scopes = " ".join(oauth.SCOPES)
+        challenge = f'Bearer resource_metadata="{resource_metadata_url(request)}", scope="{scopes}"'
         if raw:
             raise TokenRejected(
                 401,

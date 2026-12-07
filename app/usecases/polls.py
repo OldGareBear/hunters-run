@@ -20,6 +20,13 @@ from app.permissions import Perm, has_perm
 from app.services import polls as svc
 from app.usecases.base import Actor, Done, NotFound, Person, UseCaseError
 
+# The limits a poll must keep to, for a client to tell people before they send one.
+MAX_QUESTION = svc.MAX_QUESTION
+MAX_DETAILS = svc.MAX_DETAILS
+MAX_OPTION = svc.MAX_OPTION
+MIN_OPTIONS = svc.MIN_OPTIONS
+MAX_OPTIONS = svc.MAX_OPTIONS
+
 # --- What callers get back ---------------------------------------------------------------
 
 

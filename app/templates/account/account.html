@@ -33,7 +33,8 @@
     <li>
       <strong>{{ a.name }}</strong>
       <span class="muted small">Connected {{ a.connected_at.strftime("%b %-d, %Y") }} ·
-        {% if a.last_used_at %}last used {{ a.last_used_at.strftime("%b %-d, %Y") }}{% else %}not used yet{% endif %}</span>
+        {% if a.last_used_at %}last used {{ a.last_used_at.strftime("%b %-d, %Y") }}{% else %}not used yet{% endif %} ·
+        {% if "write" in a.scope.split() %}reads and may make the changes you allowed{% else %}reads only{% endif %}</span>
       <form method="post" action="/account/apps/{{ a.id }}/disconnect" class="inline">
         {{ csrf_input(request) }}
         <button class="link danger">Disconnect</button>

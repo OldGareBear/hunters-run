@@ -1,7 +1,10 @@
 """The MCP tools: each one names a use case, says what it's for, describes its arguments
 as JSON Schema, and turns the use case's view into the tool's structured result.
 
-All of them only read. A tool is listed only to people whose role lets them use it.
+Most of them only read. A few make a change (scope "write"): those are listed only when
+the person ticked "also let it make changes" while approving the app, and only to people
+whose role lets them make that change on the website. A tool is listed only to people
+whose role lets them use it.
 """
 
 from __future__ import annotations
@@ -18,7 +21,16 @@ from app.permissions import Perm, has_perm
 from app.usecases import calendar, documents, duties, polls, reservations
 from app.usecases.base import Actor, UseCaseError
 
+READ = "read"
+WRITE = "write"
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
+# Makes something new and tells people about it; removes and overwrites nothing.
+CHANGES = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": True,
+}
 
 
 class BadArguments(UseCaseError):
@@ -34,6 +46,11 @@ class Tool:
     properties: dict[str, Any] = field(default_factory=dict)
     required: tuple[str, ...] = ()
     allowed: Callable[[Actor], bool] = lambda actor: True
+    scope: str = READ  # the access the app needs: READ, or WRITE for a change
+    consent: str = ""  # for a change: what the person allows, on the consent page
+
+    def usable(self, actor: Actor, scopes: frozenset[str]) -> bool:
+        return self.scope in scopes and self.allowed(actor)
 
     def listing(self) -> dict[str, Any]:
         return {
@@ -46,7 +63,7 @@ class Tool:
                 "required": list(self.required),
                 "additionalProperties": False,
             },
-            "annotations": {"title": self.title, **READ_ONLY},
+            "annotations": {"title": self.title, **(READ_ONLY if self.scope == READ else CHANGES)},
         }
 
 
@@ -65,6 +82,20 @@ def _str(args: dict[str, Any], name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise BadArguments(f"{name} is needed.")
     return value.strip()
+
+
+def _optional_str(args: dict[str, Any], name: str) -> str:
+    value = args.get(name, "")
+    if not isinstance(value, str):
+        raise BadArguments(f"{name} must be text.")
+    return value.strip()
+
+
+def _strings(args: dict[str, Any], name: str) -> list[str]:
+    value = args.get(name)
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise BadArguments(f"{name} must be a list of text.")
+    return value
 
 
 def _date(args: dict[str, Any], name: str) -> date:
@@ -130,6 +161,19 @@ def _polls(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
 
 def _poll_results(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     return plain(polls.get_poll(db, actor, _int(args, "poll_id")))
+
+
+def _create_poll(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    done = polls.create_poll(
+        db,
+        actor,
+        question=_str(args, "question"),
+        details=_optional_str(args, "details"),
+        options=_strings(args, "options"),
+        closes_on=_str(args, "closes_on"),
+        closes_time=_optional_str(args, "closes_time"),
+    )
+    return {"message": done.message, "poll": plain(polls.get_poll(db, actor, done.id))}
 
 
 TOOLS: tuple[Tool, ...] = (
@@ -244,10 +288,57 @@ TOOLS: tuple[Tool, ...] = (
         properties={"poll_id": {"type": "integer"}},
         required=("poll_id",),
     ),
+    Tool(
+        name="create_poll",
+        title="Start a poll",
+        description=(
+            "Open an anonymous poll for every owner, as the board member signed in, just "
+            "like Start a poll on the portal. It opens at once and emails everyone who may "
+            "vote a link to it, and that can't be taken back (a board member can only close "
+            "it early on the portal). So before calling this, show the person the exact "
+            "question, details, answers and closing time, and call it only after they say "
+            "yes to that. Votes are anonymous; results show once it closes."
+        ),
+        run=_create_poll,
+        properties={
+            "question": {"type": "string", "maxLength": polls.MAX_QUESTION},
+            "details": {
+                "type": "string",
+                "maxLength": polls.MAX_DETAILS,
+                "description": "Optional background shown under the question.",
+            },
+            "options": {
+                "type": "array",
+                "items": {"type": "string", "maxLength": polls.MAX_OPTION},
+                "minItems": polls.MIN_OPTIONS,
+                "maxItems": polls.MAX_OPTIONS,
+                "description": "The answers to choose from, in the order to show them.",
+            },
+            "closes_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The day it closes, like 2027-01-15, in the community's time.",
+            },
+            "closes_time": {
+                "type": "string",
+                "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+                "description": "24-hour time it closes that day, like 20:00. Default 23:59.",
+            },
+        },
+        required=("question", "options", "closes_on"),
+        allowed=_can(Perm.POLLS_CREATE),
+        scope=WRITE,
+        consent="start a poll for every owner, which emails them all a link to vote",
+    ),
 )
 
 BY_NAME = {t.name: t for t in TOOLS}
 
 
-def available(actor: Actor) -> list[Tool]:
-    return [t for t in TOOLS if t.allowed(actor)]
+def available(actor: Actor, scopes: frozenset[str]) -> list[Tool]:
+    return [t for t in TOOLS if t.usable(actor, scopes)]
+
+
+def changes_for(actor: Actor) -> list[Tool]:
+    """The changes this person could let an app make: what the consent page offers."""
+    return [t for t in TOOLS if t.scope == WRITE and t.allowed(actor)]

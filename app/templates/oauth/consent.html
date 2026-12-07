@@ -8,13 +8,20 @@
     <li>the documents shared with you, and search them</li>
     <li>the community calendar</li>
     <li>the amenities, when they're free, and your own reservations</li>
+    <li>the polls, and their results once they close</li>
     {% if has_perm(user, "duties.manage") %}<li>the duties coming due</li>{% endif %}
   </ul>
-  <p>It can't change anything, book, or send messages. You can disconnect it at any time on your <a href="/account#apps">Account page</a>.</p>
-  <p class="muted small">Approving sends you back to <strong>{{ req.sends_to }}</strong>.
-    {% if req.on_this_computer %}That's an app on your own computer: only approve it if you just started connecting it yourself.{% else %}Only approve it if you just started connecting {{ req.client_name }} there yourself.{% endif %}</p>
   <form method="post" action="/oauth/authorize">
     {{ csrf_input(request) }}
+    {% if changes %}
+    <p>It also asked to make changes for you. That's your choice, and it could only make ones your role already lets you make here:</p>
+    <label class="check"><input type="checkbox" name="changes" value="allow"> Also let {{ req.client_name }} {{ changes | join("; ") }}</label>
+    <p class="muted small">Leave it unticked and it can only read. Either way it can't book or send other messages, and you can disconnect it at any time on your <a href="/account#apps">Account page</a>.</p>
+    {% else %}
+    <p>It can't change anything, book, or send messages. You can disconnect it at any time on your <a href="/account#apps">Account page</a>.</p>
+    {% endif %}
+    <p class="muted small">Approving sends you back to <strong>{{ req.sends_to }}</strong>.
+      {% if req.on_this_computer %}That's an app on your own computer: only approve it if you just started connecting it yourself.{% else %}Only approve it if you just started connecting {{ req.client_name }} there yourself.{% endif %}</p>
     {% for name, value in [("client_id", req.client_id), ("redirect_uri", req.redirect_uri), ("state", req.state), ("code_challenge", req.code_challenge), ("scope", req.scope), ("resource", req.resource)] %}
     <input type="hidden" name="{{ name }}" value="{{ value }}">
     {% endfor %}
