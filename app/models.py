@@ -1215,11 +1215,12 @@ class CommunityBilling(CommunityOwned, Base):
 
 
 class Poll(CommunityOwned, Base):
-    """A question the board puts to the owners, open until `closes_at`.
+    """A question the board puts to the owners. It starts as a draft only the board sees;
+    once published, it's open to every household until `closes_at`.
 
     Votes are anonymous by how they're stored, not by who may look: each option keeps
-    only a count (PollOption.votes), and PollVoter records that a person voted, never
-    what they chose or when. No row ties a person to a choice, so no page, query or
+    only a count (PollOption.votes), and PollVoter records that a household voted, never
+    what it chose or when. No row ties anyone to a choice, so no page, query or
     administrator can show one. See app/services/polls.py.
     """
 
@@ -1227,11 +1228,14 @@ class Poll(CommunityOwned, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     question: Mapped[str] = mapped_column(String(300))
-    details: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # Context for the question, shown under it on the poll's page and in its email.
+    background: Mapped[str] = mapped_column(Text, default="", server_default="")
     closes_at: Mapped[datetime] = _ts()
+    # When the board published it to the owners; None while it's a draft.
+    published_at: Mapped[datetime | None] = _ts(nullable=True)
     # Set when the board closed it before its time; closes_at then holds that moment.
     closed_early: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    # How many people could vote when it opened, for turnout ("12 of 40 voted").
+    # How many households could vote when it was published, for turnout ("12 of 40").
     eligible_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     emailed_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -1258,12 +1262,13 @@ class PollOption(CommunityOwned, Base):
 
 
 class PollVoter(CommunityOwned, Base):
-    """That one person has voted in one poll, so they can't vote twice. Deliberately
-    holds no choice and no time, so it can't be matched to a count."""
+    """That one household (User.household: its unit, or a person with none) has voted in
+    one poll, so it can't vote twice. Deliberately holds no person, no choice and no
+    time, so it can't be matched to a count or to who in the household voted."""
 
     __tablename__ = "poll_voters"
-    __table_args__ = (UniqueConstraint("poll_id", "user_id"),)
+    __table_args__ = (UniqueConstraint("poll_id", "household"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     poll_id: Mapped[int] = mapped_column(ForeignKey("polls.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    household: Mapped[str] = mapped_column(String(100))

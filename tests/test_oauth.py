@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from datetime import timedelta
+from datetime import date, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -496,14 +496,20 @@ def _start_poll(client, token: str, **arguments):
 def test_the_board_can_let_an_app_start_polls_with_a_separate_tick(client, client_for, db):
     board = client_for(Role.BOARD, "chair@example.com")
     tokens = _connect(client, board, tick=True)
-    assert "Also let Claude start a poll for every owner" in tokens["_page"]
+    page = tokens["_page"]
+    assert "Also let Claude write polls as drafts only the board sees" in page
+    assert "publish a poll, which emails every owner a link to vote" in page
     assert tokens["scope"] == "read write"
     listed = _mcp(client, tokens["access_token"], "tools/list")["result"]["tools"]
     tools = {t["name"]: t for t in listed}
-    assert tools["create_poll"]["annotations"]["readOnlyHint"] is False
-    assert tools["create_poll"]["annotations"]["destructiveHint"] is False
+    changes = {"create_poll", "update_poll", "publish_poll"}
+    hints = {n: tools[n]["annotations"] for n in changes}
+    assert not any(h["readOnlyHint"] for h in hints.values())
+    assert hints["publish_poll"]["openWorldHint"] is True  # it emails every owner
+    assert hints["create_poll"]["openWorldHint"] is False  # a draft reaches no one
+    assert hints["update_poll"]["destructiveHint"] is True  # it replaces what was there
     assert tools["create_poll"]["inputSchema"]["required"] == ["question", "options", "closes_on"]
-    assert all(t["annotations"]["readOnlyHint"] for n, t in tools.items() if n != "create_poll")
+    assert all(t["annotations"]["readOnlyHint"] for n, t in tools.items() if n not in changes)
     approved = db.scalar(select(AuditLog).where(AuditLog.action == "oauth.approved"))
     assert approved.details["scope"] == "read write"
 
@@ -553,34 +559,54 @@ def test_a_personal_access_token_only_reads(client, db, make_user):
     assert "create_poll" not in _tool_names(client, pat)
 
 
-def test_an_app_starts_a_poll_the_same_way_the_website_does(client, client_for, db, outbox):
+def _call_tool(client, token: str, name: str, **arguments) -> dict:
+    answer = _mcp(client, token, "tools/call", {"name": name, "arguments": arguments})["result"]
+    assert "isError" not in answer, answer
+    return answer["structuredContent"]
+
+
+def test_an_app_drafts_changes_and_publishes_a_poll_as_the_website_does(
+    client, client_for, db, outbox
+):
     from app.models import EmailMessage, Poll
 
     client_for(Role.HOMEOWNER, "owner@example.com")
     board = client_for(Role.BOARD, "chair@example.com")
-    tokens = _connect(client, board, tick=True)
+    token = _connect(client, board, tick=True)["access_token"]
     answer = _start_poll(
-        client,
-        tokens["access_token"],
-        details="By the tennis courts.",
-        options=["Yes", " No ", ""],
-        closes_time="20:00",
+        client, token, background="By the tennis courts.", options=["Yes", " No ", ""]
     )["result"]
     assert "isError" not in answer, answer
     data = answer["structuredContent"]
+    assert data["message"].startswith("Saved as a draft.")
+    poll = db.scalar(select(Poll))
+    assert data["poll"]["summary"]["is_draft"] is True and poll.published_at is None
+    assert [c["label"] for c in data["poll"]["choices"]] == ["Yes", "No"]
+    assert db.scalar(select(EmailMessage)) is None and not outbox
+
+    data = _call_tool(client, token, "update_poll", poll_id=poll.id, closes_time="20:00",
+                      options=["Yes", "No", "Only small dogs"])  # fmt: skip
+    assert data["message"] == "Saved your changes to the draft."
+    assert data["poll"]["background"] == "By the tennis courts."  # left as it was
+    assert len(data["poll"]["choices"]) == 3
+
+    data = _call_tool(client, token, "publish_poll", poll_id=poll.id)
     assert data["message"].startswith("Your poll is open until ")
     assert data["message"].endswith("at 8:00 PM. Emailed 2 people.")
-    poll = db.scalar(select(Poll))
-    assert data["poll"]["summary"]["id"] == poll.id
-    assert [c["label"] for c in data["poll"]["choices"]] == ["Yes", "No"]
-    assert data["poll"]["results"] == []  # hidden while it's open
-    assert poll.created_by.email == "chair@example.com"
+    assert data["poll"]["summary"]["is_open"] is True and data["poll"]["results"] == []
     emails = db.scalars(select(EmailMessage).where(EmailMessage.kind == "poll"))
     queued = sorted(m.to_email for m in emails)
     assert queued == ["chair@example.com", "owner@example.com"]
     assert sorted(m.to for m in outbox if "dog run" in m.subject) == queued  # sent after
     opened = db.scalar(select(AuditLog).where(AuditLog.action == "poll.opened"))
     assert opened.actor_id == board.user.id
+
+    later = (date.today() + timedelta(days=40)).isoformat()
+    data = _call_tool(client, token, "update_poll", poll_id=poll.id, closes_on=later)
+    assert data["message"].startswith("The poll now closes ")
+    refused = _mcp(client, token, "tools/call", {"name": "update_poll",
+                   "arguments": {"poll_id": poll.id, "question": "Cats?"}})["result"]  # fmt: skip
+    assert refused["isError"] is True and "only its closing time" in refused["content"][0]["text"]
 
 
 @pytest.mark.parametrize(

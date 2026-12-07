@@ -4,13 +4,29 @@
 <p class="small"><a href="/polls">Polls</a></p>
 <h1>{{ p.question }}</h1>
 <p class="muted small">
-  {% if p.is_open %}<span class="pill open">Open</span> Closes {{ p.closes_words }}{% else %}<span class="pill">Closed</span> {{ p.closes_words }}{% if poll.closed_early %} (closed early by the board){% endif %}{% endif %}
-  · {{ p.votes_cast }} of {{ p.eligible }} voted
+  {% if p.is_draft %}<span class="pill">Draft</span> Would close {{ p.closes_words }}{% elif p.is_open %}<span class="pill open">Open</span> Closes {{ p.closes_words }}{% else %}<span class="pill">Closed</span> {{ p.closes_words }}{% if poll.closed_early %} (closed early by the board){% endif %}{% endif %}
+  {% if not p.is_draft %} · {{ p.votes_cast }} of {{ p.eligible }} households voted{% endif %}
   {% if poll.asked_by %} · Asked by {{ poll.asked_by.full_name or "the board" }}{% endif %}
 </p>
-{% if poll.details %}<section class="card">{{ poll.details | nl2p }}</section>{% endif %}
+{% if poll.background %}<section class="card"><h2 class="small muted">Background</h2>{{ poll.background | nl2p }}</section>{% endif %}
 
-{% if p.is_open %}
+{% if p.is_draft %}
+<section class="card">
+  <p>This is a draft: only the board can see it. Publishing it opens the poll and emails every owner a link to vote.</p>
+  <ul>{% for c in poll.choices %}<li>{{ c.label }}</li>{% endfor %}</ul>
+</section>
+{% if poll.may_edit %}
+<div class="page-actions">
+  <a class="button" href="/polls/{{ p.id }}/edit">Edit the draft</a>
+  <form method="post" action="/polls/{{ p.id }}/publish" class="inline" data-confirm="Publish this poll now? Every owner gets an email about it, and only its closing time can change after this.">
+    {{ csrf_input(request) }}<button class="primary">Publish</button>
+  </form>
+  <form method="post" action="/polls/{{ p.id }}/delete" class="inline" data-confirm="Delete this draft? This can't be undone.">
+    {{ csrf_input(request) }}<button class="link danger">Delete the draft</button>
+  </form>
+</div>
+{% endif %}
+{% elif p.is_open %}
 <section class="card">
   {% if p.may_vote %}
   <form method="post" action="/polls/{{ p.id }}/vote">
@@ -21,20 +37,23 @@
       <label class="check"><input type="radio" name="option" value="{{ c.id }}" required> {{ c.label }}</label>
       {% endfor %}
     </fieldset>
-    <p class="muted small">Your vote is anonymous. You can vote once, and it can't be changed.</p>
+    <p class="muted small">Your vote is anonymous. Each household (everyone sharing a unit) votes once, and the vote can't be changed.</p>
     <button class="primary">Vote</button>
   </form>
   {% elif p.voted %}
-  <p>Your vote is in. The results show here when the poll closes {{ p.closes_words }}.</p>
+  <p>Your household has voted. The results show here when the poll closes {{ p.closes_words }}.</p>
   {% else %}
   <p class="muted">Owners are voting on this one. The results show here when it closes {{ p.closes_words }}.</p>
   <ul>{% for c in poll.choices %}<li>{{ c.label }}</li>{% endfor %}</ul>
   {% endif %}
 </section>
 {% if poll.may_close %}
-<form method="post" action="/polls/{{ p.id }}/close" class="page-actions" data-confirm="Close this poll now? No one can vote after this, and the results show to everyone.">
-  {{ csrf_input(request) }}<button>Close the poll now</button>
-</form>
+<div class="page-actions">
+  {% if poll.may_change_close %}<a class="button" href="/polls/{{ p.id }}/edit">Change when it closes</a>{% endif %}
+  <form method="post" action="/polls/{{ p.id }}/close" class="inline" data-confirm="Close this poll now? No one can vote after this, and the results show to everyone.">
+    {{ csrf_input(request) }}<button>Close the poll now</button>
+  </form>
+</div>
 {% endif %}
 {% else %}
 <section class="card">
