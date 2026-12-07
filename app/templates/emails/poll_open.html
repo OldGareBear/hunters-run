@@ -2,11 +2,12 @@
 {% block body %}
 <p>The {{ hoa_name }} board has a new poll:</p>
 <p style="font-size:17px;font-weight:600">{{ question }}</p>
-{% for p in details %}<p>{{ p | replace("\n", "<br>"|safe) }}</p>{% endfor %}
+{% if background %}<p style="color:#5b6475;margin-bottom:4px">Background</p>{% endif %}
+{% for p in background %}<p>{{ p | replace("\n", "<br>"|safe) }}</p>{% endfor %}
 <p>The answers to choose from:</p>
 <ul>{% for o in options %}<li>{{ o }}</li>{% endfor %}</ul>
 <p><a href="{{ link }}" style="display:inline-block;background:#1f5f99;color:#ffffff;padding:10px 18px;border-radius:6px;text-decoration:none">Vote now</a></p>
-<p style="color:#5b6475">Voting is anonymous: the portal counts your answer but doesn't keep who chose what. The poll closes {{ closes }}, and then everyone can see the results.</p>
+<p style="color:#5b6475">Each household gets one vote, and voting is anonymous: the portal counts the answer but doesn't keep who chose what. The poll closes {{ closes }}, and then everyone can see the results.</p>
 {% endblock %}
 {% block footer %}Sent by {{ sender_name }} for the {{ hoa_name }} board.
 <a href="{{ base_url }}/account" style="color:#8a92a3">Email settings</a>{% endblock %}

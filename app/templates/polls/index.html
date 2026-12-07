@@ -2,7 +2,19 @@
 {% block title %}Polls{% endblock %}
 {% block content %}
 <div class="head-row"><h1>Polls</h1>{% if may_create %}<a class="button primary" href="/polls/new">Start a poll</a>{% endif %}</div>
-<p class="muted">Questions the board has put to the owners. Voting is anonymous, and each poll's results show here once it closes.</p>
+<p class="muted">Questions the board has put to the owners. Each household votes once, anonymously, and each poll's results show here once it closes.</p>
+{% if drafts %}
+<section class="card">
+  <h2>Drafts</h2>
+  <p class="muted small">Only the board sees these until one is published.</p>
+  <ul class="poll-list">
+  {% for p in drafts %}
+    <li><a href="/polls/{{ p.id }}"><strong>{{ p.question }}</strong></a>
+      <div class="small muted"><span class="pill">Draft</span> Would close {{ p.closes_words }}</div></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% for year, polls in by_year %}
 <section class="card">
   <h2>{{ year }}</h2>
@@ -12,14 +24,14 @@
       <a href="/polls/{{ p.id }}"><strong>{{ p.question }}</strong></a>
       <div class="small muted">
         {% if p.is_open %}<span class="pill open">Open</span> Closes {{ p.closes_words }}{% else %}<span class="pill">Closed</span> {{ p.closes_words }} · <a href="/polls/{{ p.id }}">See the results</a>{% endif %}
-        · {{ p.votes_cast }} of {{ p.eligible }} voted
-        {% if p.voted %} · <span class="pill">You voted</span>{% elif p.may_vote %} · <a href="/polls/{{ p.id }}">Vote</a>{% endif %}
+        · {{ p.votes_cast }} of {{ p.eligible }} households voted
+        {% if p.voted %} · <span class="pill">Your household voted</span>{% elif p.may_vote %} · <a href="/polls/{{ p.id }}">Vote</a>{% endif %}
       </div>
     </li>
   {% endfor %}
   </ul>
 </section>
 {% else %}
-<section class="card"><p class="muted">No polls yet.{% if may_create %} Use "Start a poll" to ask the owners a question.{% endif %}</p></section>
+<section class="card"><p class="muted">No published polls yet.{% if may_create %} Use "Start a poll" to ask the owners a question.{% endif %}</p></section>
 {% endfor %}
 {% endblock %}

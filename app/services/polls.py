@@ -1,9 +1,19 @@
-"""Anonymous polls: who may vote, opening a poll (and telling everyone), counting a vote.
+"""Anonymous polls: who may vote, drafting and publishing a poll (and telling everyone),
+counting a vote.
+
+A poll starts as a draft only the board sees, which the board can edit freely. Publishing
+it opens it to everyone who may vote and emails them. After that only its closing time
+can change, and only while it's open.
+
+One vote per household: User.household is a unit (everyone sharing it is one household)
+or, for someone with no unit, that person alone. Each person who may vote is emailed and
+can vote, but the first vote from a household is its vote.
 
 How a vote stays anonymous. Voting does two things in one transaction: it adds a
-PollVoter row (this person has voted in this poll) and adds one to the chosen option's
-count. Neither row says both who and what, and the voter row has no time on it, so the
-database holds no ballot to trace back. Two more rules keep it that way:
+PollVoter row (this household has voted in this poll) and adds one to the chosen
+option's count. Neither row says both who and what, the voter row names no person and
+has no time on it, so the database holds no ballot to trace back. Two more rules keep
+it that way:
 
 - Counts stay hidden from everyone, the board and administrators included, until the
   poll closes, so nobody can watch them move as each person votes.
@@ -30,7 +40,7 @@ from app.models import Poll, PollOption, PollVoter, User, as_utc
 from app.permissions import Perm, has_perm
 
 MAX_QUESTION = 300
-MAX_DETAILS = 5000
+MAX_BACKGROUND = 5000
 MAX_OPTION = 200
 MIN_OPTIONS = 2
 MAX_OPTIONS = 10
@@ -53,13 +63,19 @@ def closes(poll: Poll) -> datetime:
     return as_utc(poll.closes_at)  # type: ignore[return-value]
 
 
+def is_draft(poll: Poll) -> bool:
+    return poll.published_at is None
+
+
 def opened_year(poll: Poll) -> int:
-    """The year a poll opened, in the community's time (the index groups by it)."""
-    return as_utc(poll.created_at).astimezone(tz()).year  # type: ignore[union-attr]
+    """The year a poll opened (or was drafted), in the community's time: the index
+    groups by it."""
+    when = poll.published_at or poll.created_at
+    return as_utc(when).astimezone(tz()).year  # type: ignore[union-attr]
 
 
 def is_open(poll: Poll, now: datetime | None = None) -> bool:
-    return (now or utcnow()) < closes(poll)
+    return not is_draft(poll) and (now or utcnow()) < closes(poll)
 
 
 def voters(db: Session) -> list[User]:
@@ -68,18 +84,22 @@ def voters(db: Session) -> list[User]:
     return [u for u in people if has_perm(u, Perm.POLLS_VOTE)]
 
 
+def households(db: Session) -> int:
+    """How many households may vote: each unit once, and each person with no unit."""
+    return len({u.household for u in voters(db)})
+
+
 def has_voted(db: Session, poll: Poll, user: User) -> bool:
-    return (
-        db.scalar(
-            select(PollVoter.id).where(PollVoter.poll_id == poll.id, PollVoter.user_id == user.id)
-        )
-        is not None
+    """Whether this person's household has voted in the poll."""
+    found = select(PollVoter.id).where(
+        PollVoter.poll_id == poll.id, PollVoter.household == user.household
     )
+    return db.scalar(found) is not None
 
 
 def voted_in(db: Session, user: User) -> set[int]:
-    """The polls this person has voted in."""
-    return set(db.scalars(select(PollVoter.poll_id).where(PollVoter.user_id == user.id)))
+    """The polls this person's household has voted in."""
+    return set(db.scalars(select(PollVoter.poll_id).where(PollVoter.household == user.household)))
 
 
 def turnout(db: Session, poll: Poll) -> int:
@@ -123,35 +143,82 @@ def clean_options(labels: list[str]) -> list[str]:
     return out
 
 
-def create(
-    db: Session,
-    *,
-    author: User,
-    question: str,
-    details: str,
-    options: list[str],
-    closes_at: datetime,
-) -> Poll:
+def _cleaned(question: str, background: str, options: list[str]) -> tuple[str, str, list[str]]:
     question = " ".join(question.split())
     if not question:
         raise PollError("Write the question.")
     if len(question) > MAX_QUESTION:
         raise PollError(f"Keep the question to {MAX_QUESTION} characters.")
-    details = details.strip()
-    if len(details) > MAX_DETAILS:
-        raise PollError(f"Keep the details to {MAX_DETAILS:,} characters.")
-    labels = clean_options(options)
+    background = background.strip()
+    if len(background) > MAX_BACKGROUND:
+        raise PollError(f"Keep the background to {MAX_BACKGROUND:,} characters.")
+    return question, background, clean_options(options)
+
+
+def create(
+    db: Session,
+    *,
+    author: User,
+    question: str,
+    background: str,
+    options: list[str],
+    closes_at: datetime,
+) -> Poll:
+    """A new draft: only the board sees it until it's published."""
+    question, background, labels = _cleaned(question, background, options)
     poll = Poll(
         question=question,
-        details=details,
+        background=background,
         closes_at=closes_at,
         created_by_id=author.id,
-        eligible_count=len(voters(db)),
         options=[PollOption(position=i, label=label) for i, label in enumerate(labels)],
     )
     db.add(poll)
     db.flush()
     return poll
+
+
+def edit_draft(
+    poll: Poll, *, question: str, background: str, options: list[str], closes_at: datetime
+) -> None:
+    """Change anything about a draft. Nobody has seen it or voted, so its answers are
+    simply replaced."""
+    if not is_draft(poll):
+        raise PollError("Once a poll is published, only its closing time can change.")
+    question, background, labels = _cleaned(question, background, options)
+    poll.question = question
+    poll.background = background
+    poll.closes_at = closes_at
+    poll.options = [PollOption(position=i, label=label) for i, label in enumerate(labels)]
+
+
+def publish(db: Session, poll: Poll, *, now: datetime | None = None) -> None:
+    """Open a draft to everyone who may vote. The caller then notifies them."""
+    now = now or utcnow()
+    if not is_draft(poll):
+        raise PollError("This poll is already published.")
+    if closes(poll) <= now:
+        raise PollError("Its closing time has passed. Choose a new one, then publish it.")
+    poll.published_at = now
+    poll.eligible_count = households(db)
+
+
+def change_close(poll: Poll, closes_at: datetime) -> datetime:
+    """Move an open poll's closing time, later or earlier, as long as it stays in the
+    future (parse_close checks that). Returns the time it replaced."""
+    if is_draft(poll):
+        raise PollError("This poll is a draft. Edit it instead.")
+    if not is_open(poll):
+        raise PollError("This poll has closed, so its closing time can't change.")
+    before = closes(poll)
+    poll.closes_at = closes_at
+    return before
+
+
+def delete_draft(db: Session, poll: Poll) -> None:
+    if not is_draft(poll):
+        raise PollError("Only a draft can be deleted. Close a published poll instead.")
+    db.delete(poll)
 
 
 def close_words(poll: Poll) -> str:
@@ -169,7 +236,7 @@ def notify(db: Session, poll: Poll, *, sender: User) -> int:
     subject = f"New poll: {poll.question}"
     if len(subject) > 200:
         subject = subject[:199].rstrip() + "…"
-    paragraphs = [p.strip() for p in poll.details.split("\n\n") if p.strip()]
+    paragraphs = [p.strip() for p in poll.background.split("\n\n") if p.strip()]
     sent = 0
     for person in voters(db):
         if person.email_opt_out_announcements:
@@ -181,7 +248,7 @@ def notify(db: Session, poll: Poll, *, sender: User) -> int:
             template="poll_open",
             kind="poll",
             question=poll.question,
-            details=paragraphs,
+            background=paragraphs,
             options=[o.label for o in poll.options],
             closes=close_words(poll),
             link=link,
@@ -193,21 +260,25 @@ def notify(db: Session, poll: Poll, *, sender: User) -> int:
 
 
 def record_vote(db: Session, poll: Poll, option_id: int, user: User) -> None:
-    """Count one vote. Raises PollError if the poll has closed, the answer isn't one of
-    its options, or this person has voted already. When two taps race, the unique
-    voter row stops the second; its transaction is rolled back, count and all."""
+    """Count one household's vote. Raises PollError if the poll isn't open, the answer
+    isn't one of its options, or this person's household has voted already. When two
+    taps race, the unique voter row stops the second; its transaction is rolled back,
+    count and all."""
+    if is_draft(poll):
+        raise PollError("This poll isn't open yet.")
     if not is_open(poll):
         raise PollError("This poll has closed.")
     if option_id not in {o.id for o in poll.options}:
         raise PollError("Choose one of the answers.")
+    voted = "Your household has already voted in this poll."
     if has_voted(db, poll, user):
-        raise PollError("You've already voted in this poll.")
-    db.add(PollVoter(poll_id=poll.id, user_id=user.id))
+        raise PollError(voted)
+    db.add(PollVoter(poll_id=poll.id, household=user.household))
     try:
         db.flush()
     except IntegrityError:
         db.rollback()
-        raise PollError("You've already voted in this poll.") from None
+        raise PollError(voted) from None
     db.execute(
         update(PollOption)
         .where(PollOption.id == option_id, PollOption.poll_id == poll.id)
@@ -217,6 +288,8 @@ def record_vote(db: Session, poll: Poll, option_id: int, user: User) -> None:
 
 
 def close_now(poll: Poll) -> None:
+    if is_draft(poll):
+        raise PollError("This poll is a draft. Delete it instead.")
     if not is_open(poll):
         raise PollError("This poll has already closed.")
     poll.closes_at = utcnow()
@@ -241,7 +314,8 @@ def tallies(db: Session, poll: Poll) -> list[Tally]:
 
 
 def open_unvoted(db: Session, user: User) -> list[Poll]:
-    """Open polls this person may vote in and hasn't: what the portal points them to."""
+    """Open polls this person may vote in and their household hasn't: what the portal
+    points them to."""
     if not has_perm(user, Perm.POLLS_VOTE):
         return []
     done = voted_in(db, user)

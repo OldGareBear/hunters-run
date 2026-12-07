@@ -15,7 +15,7 @@
     {{ csrf_input(request) }}
     {% if changes %}
     <p>It also asked to make changes for you. That's your choice, and it could only make ones your role already lets you make here:</p>
-    <label class="check"><input type="checkbox" name="changes" value="allow"> Also let {{ req.client_name }} {{ changes | join("; ") }}</label>
+    <label class="check"><input type="checkbox" name="changes" value="allow"> Also let {{ req.client_name }} {{ changes | join(", and ") }}</label>
     <p class="muted small">Leave it unticked and it can only read. Either way it can't book or send other messages, and you can disconnect it at any time on your <a href="/account#apps">Account page</a>.</p>
     {% else %}
     <p>It can't change anything, book, or send messages. You can disconnect it at any time on your <a href="/account#apps">Account page</a>.</p>

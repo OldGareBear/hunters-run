@@ -1,5 +1,6 @@
-"""Anonymous polls: the board opens one, every owner hears about it and votes once, and
-everyone sees the results with a pie chart when it closes."""
+"""Anonymous polls: the board drafts one and publishes it, every owner hears about it,
+each household votes once, and everyone sees the results with a pie chart when it
+closes."""
 
 from __future__ import annotations
 
@@ -30,9 +31,14 @@ def _open(db, author, question="Repaint the clubhouse?", options=("Yes", "No"), 
         options=list(options),
         closes_on=kw.pop("closes_on", _next_week()),
         closes_time=kw.pop("closes_time", "20:00"),
+        publish=kw.pop("publish", True),
         **kw,
     )
     return db.get(Poll, done.id)
+
+
+def _draft(db, author, **kw):
+    return _open(db, author, publish=False, **kw)
 
 
 def _close(db, poll):
@@ -64,18 +70,19 @@ def test_the_board_opens_a_poll_and_every_owner_is_emailed(client_for, db, outbo
         "/polls",
         {
             "question": "Should we add a dog run?",
-            "details": "It would go by the tennis courts.\n\nAbout $4,000.",
+            "background": "It would go by the tennis courts.\n\nAbout $4,000.",
             "option": ["Yes", "No", "  ", "Not sure"],
             "closes_on": _next_week(),
             "closes_time": "20:00",
+            "action": "publish",
         },
     )
     assert resp.status_code == 303, resp.text
     poll = db.scalar(select(Poll))
     assert resp.headers["location"] == f"/polls/{poll.id}"
     assert [o.label for o in poll.options] == ["Yes", "No", "Not sure"]
-    # Owners and the board (admins included), active, not the management company.
-    assert poll.eligible_count == 5  # board, owner, admin, quiet, and the chair
+    # Households of owners and the board (admins included), active, not management.
+    assert poll.eligible_count == 5  # board, owner, admin, quiet, the chair: no units
     emails = db.scalars(select(EmailMessage).where(EmailMessage.kind == "poll"))
     to = sorted(m.to_email for m in emails)
     assert to == sorted(["board@example.com", "owner@example.com", "admin@example.com",
@@ -84,7 +91,8 @@ def test_the_board_opens_a_poll_and_every_owner_is_emailed(client_for, db, outbo
     sent = [m for m in outbox if m.to == "owner@example.com"]
     assert sent and sent[0].subject == "New poll: Should we add a dog run?"
     assert sent[0].kind == "broadcast"
-    assert "Voting is anonymous" in sent[0].text and "About $4,000." in sent[0].text
+    assert "Each household gets one vote, and voting is anonymous" in sent[0].text
+    assert "Background:" in sent[0].text and "About $4,000." in sent[0].text
     assert link_from(sent[0].text) == f"/polls/{poll.id}"
     entry = db.scalar(select(AuditLog).where(AuditLog.action == "poll.opened"))
     assert entry.details["emailed"] == 4
@@ -121,6 +129,111 @@ def test_a_poll_needs_a_question_two_answers_and_a_future_close(
     assert db.scalar(select(func.count(EmailMessage.id))) == 0
 
 
+# --- Drafts ---------------------------------------------------------------------------------
+
+
+def test_a_draft_is_saved_for_the_board_only_and_emails_no_one(client_for, db, outbox):
+    board = client_for(Role.BOARD, "chair@example.com")
+    owner = client_for(Role.HOMEOWNER, "owner@example.com")
+    resp = board.post_form("/polls", {"question": "Repave the lot?", "option": ["Yes", "No"],
+                                      "background": "Quotes came in at $80,000.",
+                                      "closes_on": _next_week()})  # fmt: skip
+    assert resp.status_code == 303, resp.text
+    poll = db.scalar(select(Poll))
+    assert poll.published_at is None and poll.background == "Quotes came in at $80,000."
+    assert db.scalar(select(func.count(EmailMessage.id))) == 0 and not outbox
+    page = board.get("/polls").text
+    assert "<h2>Drafts</h2>" in page and "Repave the lot?" in page
+    assert "only the board can see it" in board.get(f"/polls/{poll.id}").text
+    # Owners can't see it, or vote, or get a notice.
+    assert "Repave the lot?" not in owner.get("/polls").text
+    assert owner.get(f"/polls/{poll.id}").status_code == 404
+    assert "New poll:" not in owner.get("/documents").text
+    with pytest.raises(UseCaseError):
+        uc.vote(db, Actor(owner.user), poll.id, poll.options[0].id)
+
+
+def test_the_board_edits_a_draft_then_publishes_it(client_for, db, outbox, people):
+    poll = _draft(db, people["board"])
+    board = client_for(Role.BOARD, "chair@example.com")
+    form = board.get(f"/polls/{poll.id}/edit").text
+    assert "Repaint the clubhouse?" in form and 'value="20:00"' in form
+    resp = board.post_form(f"/polls/{poll.id}/edit", {
+        "question": "Repaint the clubhouse green?", "background": "Two coats.",
+        "option": ["Yes", "No", "Only the trim"], "closes_on": _next_week(),
+        "closes_time": "21:30"})  # fmt: skip
+    assert resp.status_code == 303
+    db.expire_all()
+    assert poll.question == "Repaint the clubhouse green?" and poll.background == "Two coats."
+    assert [o.label for o in poll.options] == ["Yes", "No", "Only the trim"]
+    assert svc.close_words(poll).endswith("at 9:30 PM")
+    assert not outbox
+
+    assert client_for(Role.HOMEOWNER).post_form(f"/polls/{poll.id}/publish").status_code == 403
+    resp = board.post_form(f"/polls/{poll.id}/publish")
+    assert resp.status_code == 303
+    db.expire_all()
+    assert poll.published_at is not None and poll.eligible_count == 6  # and the homeowner
+    emailed = {"board@example.com", "owner@example.com", "admin@example.com",
+               "chair@example.com", "homeowner@example.com"}  # fmt: skip
+    assert {m.to for m in outbox} == emailed
+    assert "Two coats." in outbox[0].text
+    # Published: only the closing time can change now.
+    with pytest.raises(UseCaseError, match="only its closing time"):
+        uc.update_poll(db, Actor(people["board"]), poll.id, question="Something else?")
+    with pytest.raises(UseCaseError, match="already published"):
+        uc.publish_poll(db, Actor(people["board"]), poll.id)
+
+
+def test_a_draft_whose_closing_time_has_passed_cant_be_published(db, people):
+    poll = _draft(db, people["board"])
+    _close(db, poll)
+    with pytest.raises(UseCaseError, match="closing time has passed"):
+        uc.publish_poll(db, Actor(people["board"]), poll.id)
+    uc.update_poll(db, Actor(people["board"]), poll.id, closes_on=_next_week())
+    uc.publish_poll(db, Actor(people["board"]), poll.id)
+    assert svc.is_open(db.get(Poll, poll.id))
+
+
+def test_a_draft_can_be_deleted_but_a_published_poll_cant(client_for, db, people):
+    draft = _draft(db, people["board"])
+    published = _open(db, people["board"], question="Another?")
+    board = client_for(Role.BOARD, "chair@example.com")
+    assert board.post_form(f"/polls/{draft.id}/delete").headers["location"] == "/polls"
+    with pytest.raises(UseCaseError, match="Only a draft"):
+        uc.delete_draft(db, Actor(people["board"]), published.id)
+    assert db.scalars(select(Poll.id)).all() == [published.id]
+
+
+# --- Changing when a poll closes -----------------------------------------------------------
+
+
+def test_the_board_moves_an_open_polls_closing_time_later_or_earlier(client_for, db, people):
+    poll = _open(db, people["board"])
+    board = client_for(Role.BOARD, "chair@example.com")
+    page = board.get(f"/polls/{poll.id}").text
+    assert "Change when it closes" in page
+    later = (svc.local_now() + timedelta(days=30)).date().isoformat()
+    resp = board.post_form(f"/polls/{poll.id}/edit", {"closes_on": later, "closes_time": "18:00"})
+    assert resp.status_code == 303
+    db.expire_all()
+    assert svc.closes(poll).astimezone(svc.tz()).date().isoformat() == later
+    earlier = (svc.local_now() + timedelta(days=2)).date().isoformat()
+    uc.update_poll(db, Actor(people["board"]), poll.id, closes_on=earlier)
+    assert svc.closes(poll).astimezone(svc.tz()).date().isoformat() == earlier
+    entries = db.scalars(select(AuditLog).where(AuditLog.action == "poll.closing_changed")).all()
+    assert len(entries) == 2 and entries[0].details["before"]
+    # Never into the past, which would close it: Close the poll now does that.
+    resp = board.post_form(f"/polls/{poll.id}/edit", {"closes_on": "2020-01-01"})
+    assert resp.status_code == 400 and "in the future" in resp.text
+    # Owners can't move it, and a closed poll stays closed.
+    owner = client_for(Role.HOMEOWNER, "voter@example.com")
+    assert owner.post_form(f"/polls/{poll.id}/edit", {"closes_on": later}).status_code == 403
+    _close(db, poll)
+    with pytest.raises(UseCaseError, match="has closed"):
+        uc.update_poll(db, Actor(people["board"]), poll.id, closes_on=later)
+
+
 # --- Voting ---------------------------------------------------------------------------------
 
 
@@ -131,9 +244,9 @@ def test_votes_are_counted_but_never_tied_to_a_person(db, people):
     uc.vote(db, Actor(people["board"]), poll.id, no.id)
     uc.vote(db, Actor(people["admin"]), poll.id, yes.id)
 
-    # The only record of a person is that they voted: no choice, no time.
+    # The only record is that a household voted: no person, no choice, no time.
     columns = {c.key for c in inspect(PollVoter).columns}
-    assert columns == {"id", "community_id", "poll_id", "user_id"}
+    assert columns == {"id", "community_id", "poll_id", "household"}
     db.expire_all()
     assert [o.votes for o in db.scalars(select(PollOption).order_by(PollOption.position))] == [2, 1]
     assert db.scalar(select(func.count(PollVoter.id))) == 3
@@ -148,6 +261,26 @@ def test_one_vote_each(db, people):
         uc.vote(db, Actor(people["owner"]), poll.id, poll.options[1].id)
     db.expire_all()
     assert sum(o.votes for o in db.scalars(select(PollOption))) == 1
+
+
+def test_one_vote_per_household(client_for, db, make_user, people):
+    first = make_user(Role.HOMEOWNER, "first@example.com")
+    first.unit = "12 Oak Lane"
+    db.commit()
+    other = client_for(Role.HOMEOWNER, "second@example.com")
+    other.user.unit = " 12  oak lane "  # the same unit, typed differently
+    db.commit()
+    poll = _open(db, people["board"])
+    assert poll.eligible_count == 5  # 4 people without a unit, and one shared unit
+    uc.vote(db, Actor(first), poll.id, poll.options[0].id)
+    with pytest.raises(UseCaseError, match="household has already voted"):
+        uc.vote(db, Actor(other.user), poll.id, poll.options[1].id)
+    page = other.get(f"/polls/{poll.id}").text
+    assert "Your household has voted" in page and 'name="option"' not in page
+    assert "New poll:" not in other.get("/documents").text
+    assert "1 of 5 households voted" in page
+    voter = db.scalar(select(PollVoter))
+    assert voter.household == "unit:12 oak lane"  # the unit, not who in it voted
 
 
 def test_a_vote_must_be_for_one_of_its_answers(db, people):
@@ -191,7 +324,7 @@ def test_voting_on_the_page(client_for, db, people):
     resp = owner.post_form(f"/polls/{poll.id}/vote", {"option": str(poll.options[1].id)})
     assert resp.status_code == 303
     page = owner.get(f"/polls/{poll.id}").text
-    assert "Your vote is in" in page and 'name="option"' not in page
+    assert "Your household has voted" in page and 'name="option"' not in page
     resp = owner.post_form(f"/polls/{poll.id}/vote", {"option": str(poll.options[0].id)})
     assert resp.status_code == 303  # back to the poll, saying they've voted
     db.expire_all()
@@ -249,7 +382,7 @@ def test_the_pie_chart():
 
 def test_the_index_lists_polls_by_year(client_for, db, people):
     old = _open(db, people["board"], question="Pool hours for 2026?")
-    old.created_at = datetime(2025, 6, 1, 16, tzinfo=UTC)
+    old.created_at = old.published_at = datetime(2025, 6, 1, 16, tzinfo=UTC)
     _close(db, old)
     _open(db, people["board"], question="Holiday party theme?")
     page = client_for(Role.MANAGEMENT, "office2@example.com").get("/polls").text

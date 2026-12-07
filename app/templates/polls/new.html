@@ -1,14 +1,14 @@
 {% extends "base.html" %}
-{% block title %}Start a poll{% endblock %}
+{% block title %}{% if poll_id %}Edit the draft{% else %}Start a poll{% endif %}{% endblock %}
 {% block content %}
-<p class="small"><a href="/polls">Polls</a></p>
-<h1>Start a poll</h1>
+<p class="small"><a href="/polls">Polls</a>{% if poll_id %} · <a href="/polls/{{ poll_id }}">The draft</a>{% endif %}</p>
+<h1>{% if poll_id %}Edit the draft{% else %}Start a poll{% endif %}</h1>
 {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
-<form method="post" action="/polls" class="card">
+<form method="post" action="{% if poll_id %}/polls/{{ poll_id }}/edit{% else %}/polls{% endif %}" class="card">
   {{ csrf_input(request) }}
   <label>Question <input name="question" value="{{ v.question or '' }}" maxlength="300" required></label>
-  <label>Details <span class="muted small">(optional)</span>
-    <textarea name="details" rows="4" maxlength="5000">{{ v.details or '' }}</textarea></label>
+  <label>Background <span class="muted small">(optional: context owners read before they answer)</span>
+    <textarea name="background" rows="5" maxlength="5000">{{ v.background or '' }}</textarea></label>
   <fieldset>
     <legend>Answers to choose from</legend>
     <p class="muted small">Give at least two. Leave the rest blank.</p>
@@ -26,9 +26,14 @@
     <legend>Closes</legend>
     <label>Day <input type="date" name="closes_on" value="{{ v.closes_on or '' }}" required></label>
     <label>Time <input type="time" name="closes_time" value="{{ v.closes_time or '' }}"></label>
-    <p class="muted small">In {{ settings().hoa_timezone.replace("_", " ") }} time. Results show to everyone once it closes.</p>
+    <p class="muted small">In {{ settings().hoa_timezone.replace("_", " ") }} time. The board can move it later while the poll is open. Results show to everyone once it closes.</p>
   </fieldset>
-  <p class="muted small">The poll opens as soon as you start it. Every owner, the board included, sees it on the portal and gets an email with a link to vote (except anyone who turned off announcement emails). Votes are anonymous: the portal keeps a count for each answer and who has voted, never who chose what. A poll can't be changed once it's open.</p>
-  <button class="primary">Start the poll</button>
+  <p class="muted small">A draft is seen only by the board, and you can change anything in it. Publishing it opens the poll: every owner, the board included, sees it on the portal and gets an email with a link to vote (except anyone who turned off announcement emails). Each household (everyone sharing a unit) gets one vote. Votes are anonymous: the portal keeps a count for each answer and which households have voted, never who chose what. Once published, only the closing time can change.</p>
+  {% if poll_id %}
+  <button class="primary">Save the draft</button>
+  {% else %}
+  <button class="primary" name="action" value="draft">Save as a draft</button>
+  <button name="action" value="publish" data-confirm="Publish this poll now? Every owner gets an email about it, and only its closing time can change after this.">Publish now</button>
+  {% endif %}
 </form>
 {% endblock %}

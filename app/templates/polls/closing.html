@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Change when it closes{% endblock %}
+{% block content %}
+<p class="small"><a href="/polls">Polls</a> · <a href="/polls/{{ p.id }}">The poll</a></p>
+<h1>Change when the poll closes</h1>
+{% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="/polls/{{ p.id }}/edit" class="card">
+  {{ csrf_input(request) }}
+  <p><strong>{{ p.question }}</strong></p>
+  <p class="muted small">Now closes {{ p.closes_words }}. {{ p.votes_cast }} of {{ p.eligible }} households have voted.</p>
+  <label>Day <input type="date" name="closes_on" value="{{ v.closes_on or '' }}" required></label>
+  <label>Time <input type="time" name="closes_time" value="{{ v.closes_time or '' }}"></label>
+  <p class="muted small">In {{ settings().hoa_timezone.replace("_", " ") }} time. It can move later or earlier, as long as it's still to come; to end it now, use Close the poll now instead. Owners see the new time on the poll's page; no new email goes out.</p>
+  <button class="primary">Save the closing time</button>
+</form>
+{% endblock %}
