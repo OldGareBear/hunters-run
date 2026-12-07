@@ -1,5 +1,6 @@
 {% extends "_layout.html" %}
 {% block body %}
+{% if copy_of %}<p style="font-size:13px;color:#5b6475;border-left:3px solid #d0d5dd;padding-left:10px">A copy of the weekly review email for {{ copy_of }}, sent to you only. Its links work for you.</p>{% endif %}
 {% if name %}<p>Hi {{ name }},</p>{% endif %}
 <p>Here's what needs you over the next few weeks.</p>
 <ol style="padding-left:20px">

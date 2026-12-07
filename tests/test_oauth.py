@@ -509,7 +509,11 @@ def test_the_board_can_let_an_app_start_polls_with_a_separate_tick(client, clien
     assert hints["create_poll"]["openWorldHint"] is False  # a draft reaches no one
     assert hints["update_poll"]["destructiveHint"] is True  # it replaces what was there
     assert tools["create_poll"]["inputSchema"]["required"] == ["question", "options", "closes_on"]
-    assert all(t["annotations"]["readOnlyHint"] for n, t in tools.items() if n not in changes)
+    writes = changes | {"mark_duty_done", "close_action_item"}  # the board keeps duties too
+    assert "mark duties and action items done" in page
+    assert all(t["annotations"]["readOnlyHint"] for n, t in tools.items() if n not in writes)
+    assert not any(tools[n]["annotations"]["readOnlyHint"] for n in writes)
+    assert "preview_weekly_review" not in tools  # admins only
     approved = db.scalar(select(AuditLog).where(AuditLog.action == "oauth.approved"))
     assert approved.details["scope"] == "read write"
 

@@ -1157,6 +1157,11 @@ def _sources_of(p: Plan, a: Action, base: str | None = None) -> list:
     return out
 
 
+def source_titles(p: Plan, a: Action) -> list[str]:
+    """The titles of the documents and emails an action rests on."""
+    return _sources_of(p, a)
+
+
 def _due_text(d: date | None) -> str:
     return f"{d:%a %b} {d.day}" if d else ""
 
@@ -1211,9 +1216,11 @@ LINK_LABELS = {
 }
 
 
-def item_links(person: Person, a: Action) -> list[dict]:
-    """The links under one item in a person's email, to close it where they read it."""
-    who = review_links.Holder(person.email, person.role, person.user)
+def item_links(person: Person, a: Action, reader: Person | None = None) -> list[dict]:
+    """The links under one item in a person's email, to close it where they read it. For
+    a copy of that email sent to someone else, the links are the reader's own."""
+    holder = reader or person
+    who = review_links.Holder(holder.email, holder.role, holder.user)
     if a.duty_id is not None and a.due is not None:
         kind, item, due = review_links.DUTY, a.duty_id, a.due
     elif a.suggestion_id is not None:
@@ -1221,16 +1228,27 @@ def item_links(person: Person, a: Action) -> list[dict]:
     else:
         return []
     return [
-        {"label": LINK_LABELS[c], "link": review_links.url(person.email, kind, item, due, do=c)}
+        {"label": LINK_LABELS[c], "link": review_links.url(holder.email, kind, item, due, do=c)}
         for c in review_links.choices(who, kind)
     ]
 
 
-def send(db: Session, p: Plan, review: WeeklyReview) -> int:
+def subject(acts: list[Action]) -> str:
+    n = len(acts)
+    return f"This week: {n} thing{'s' if n != 1 else ''} for you to act on"
+
+
+def email_for(
+    db: Session, p: Plan, person: Person, acts: list[Action], reader: Person | None = None
+) -> dict:
+    """What goes in one person's weekly review email, for the email template. With a
+    `reader`, the same email as a copy for them, with links that work for them."""
     s = get_settings()
     base = s.base_url.rstrip("/")
-    for person, acts in p.digests:
-        items = [
+    return {
+        # Their own name, or no greeting: never "Hi pat@example.com".
+        "name": (person.user.full_name or "").strip() if person.user else "",
+        "items": [
             {
                 "title": a.title,
                 "action": a.action,
@@ -1239,24 +1257,27 @@ def send(db: Session, p: Plan, review: WeeklyReview) -> int:
                 "hard": a.hard,
                 "overdue": a.overdue,
                 "documents": _sources_of(p, a, base),
-                "links": item_links(person, a),
+                "links": item_links(person, a, reader),
             }
             for a in acts
-        ]
-        n = len(items)
+        ],
+        "link": f"{base}/duties",
+        "weekday": s.weekly_review_day.capitalize(),
+        "suggestions": _suggestions_for(db, p, person),
+        "suggestions_link": f"{base}/duties#suggestions",
+        "copy_of": f"{person.label} at {person.email}" if reader else "",
+    }
+
+
+def send(db: Session, p: Plan, review: WeeklyReview) -> int:
+    for person, acts in p.digests:
         enqueue(
             db,
             to=person.email,
-            subject=f"This week: {n} thing{'s' if n != 1 else ''} for you to act on",
+            subject=subject(acts),
             template="weekly_review",
             kind="weekly",
-            # Their own name, or no greeting: never "Hi pat@example.com".
-            name=(person.user.full_name or "").strip() if person.user else "",
-            items=items,
-            link=f"{base}/duties",
-            weekday=s.weekly_review_day.capitalize(),
-            suggestions=_suggestions_for(db, p, person),
-            suggestions_link=f"{base}/duties#suggestions",
+            **email_for(db, p, person, acts),
         )
         audit(
             db,
@@ -1264,8 +1285,29 @@ def send(db: Session, p: Plan, review: WeeklyReview) -> int:
             target_type="weekly_review",
             target_id=review.id,
             to=person.email,
-            items=n,
+            items=len(acts),
             mode=p.mode,
+        )
+    return len(p.digests)
+
+
+def reader_for(user: User) -> Person:
+    return Person(f"u{user.id}", user.email.lower(), user.display_name, user.role, user)
+
+
+def send_copies(db: Session, p: Plan, reader: Person) -> int:
+    """Email `reader` a copy of each email this plan would send, and send nothing to
+    anyone else: to see this week's review as its recipients would. Each copy says whose
+    it is, and its links work for the reader, so closing an item from a copy closes it
+    for everyone."""
+    for person, acts in p.digests:
+        enqueue(
+            db,
+            to=reader.email,
+            subject=f"Copy for {person.name}: {subject(acts)}",
+            template="weekly_review",
+            kind="weekly",
+            **email_for(db, p, person, acts, reader),
         )
     return len(p.digests)
 

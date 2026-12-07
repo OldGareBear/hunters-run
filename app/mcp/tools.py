@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.mcp.encode import plain
 from app.permissions import Perm, has_perm
-from app.usecases import calendar, documents, duties, polls, reservations
+from app.usecases import calendar, documents, duties, polls, reservations, weekly_review
 from app.usecases.base import Actor, UseCaseError
 
 READ = "read"
@@ -160,6 +160,34 @@ def _duties(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     return {"duties": plain(duties.upcoming(db, actor, days=_int(args, "days", 30)))}
 
 
+def _action_items(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return {"action_items": plain(duties.action_items(db, actor))}
+
+
+def _bool(args: dict[str, Any], name: str, default: bool = False) -> bool:
+    value = args.get(name, default)
+    if not isinstance(value, bool):
+        raise BadArguments(f"{name} must be true or false.")
+    return value
+
+
+def _mark_duty_done(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    done = duties.mark_done(db, actor, _int(args, "duty_id"), _date(args, "due"),
+                            note=_optional_str(args, "note"))  # fmt: skip
+    return {"message": done.message, "duty_id": done.id}
+
+
+def _close_action_item(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    item, choice = _int(args, "action_item_id"), _str(args, "choice")
+    done = duties.close_action_item(db, actor, item, choice, note=_optional_str(args, "note"))
+    return {"message": done.message, "action_item_id": done.id}
+
+
+def _preview_review(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return plain(weekly_review.preview(db, actor, role=_optional_str(args, "role"),
+                                       email_me=_bool(args, "email_me")))  # fmt: skip
+
+
 def _polls(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     return {"polls": plain(polls.list_polls(db, actor))}
 
@@ -232,6 +260,14 @@ _POLL_FIELDS: dict[str, Any] = {
         "pattern": "^[0-2][0-9]:[0-5][0-9]$",
         "description": "24-hour time it closes that day, like 20:00. Default 23:59.",
     },
+}
+
+
+_NOTE: dict[str, Any] = {
+    "type": "string",
+    "maxLength": duties.MAX_NOTE,
+    "description": "How it was done, or why not, in a sentence. Optional. Kept with it on "
+    "the portal, for the board and management to see.",
 }
 
 
@@ -400,6 +436,86 @@ TOOLS: tuple[Tool, ...] = (
         scope=WRITE,
         consent="publish a poll, which emails every owner a link to vote",
         hints={"openWorldHint": True},
+    ),
+    Tool(
+        name="list_action_items",
+        title="Action items",
+        description=(
+            "Action items and suggested duties waiting to go on the duty calendar: things "
+            "someone agreed or was asked to do, found in minutes, other documents and email "
+            "(the weekly review's items among them), and routine duties the calendar seems "
+            "to be missing. Each has an id for close_action_item, a likely due date, who "
+            "it's likely for and where it was found."
+        ),
+        run=_action_items,
+        allowed=_can(Perm.DUTIES_MANAGE),
+    ),
+    Tool(
+        name="mark_duty_done",
+        title="Mark a duty done",
+        description=(
+            "Mark one due date of a calendar duty done, early or late, with an optional note "
+            "on how it was done, as the person signed in, like Mark done on the Duties page. "
+            "duty_id and due come from upcoming_duties or preview_weekly_review. It stops "
+            "coming up in the weekly review. Tell the person which duty and date first."
+        ),
+        run=_mark_duty_done,
+        properties={
+            "duty_id": {"type": "integer"},
+            "due": {"type": "string", "format": "date", "description": "The due date done."},
+            "note": _NOTE,
+        },
+        required=("duty_id", "due"),
+        allowed=_can(Perm.DUTIES_MANAGE),
+        scope=WRITE,
+        consent="mark duties and action items done, add action items to the duty "
+        "calendar, or reject them",
+        hints={"idempotentHint": True},
+    ),
+    Tool(
+        name="close_action_item",
+        title="Close an action item",
+        description=(
+            "Close an action item or suggested duty by the id list_action_items or "
+            "preview_weekly_review gave, as the person signed in. choice is done (it was "
+            "handled already: it goes on the calendar marked done), add (it goes on the "
+            "calendar as a duty still to do) or reject (it isn't needed). Any of the three "
+            "keeps it from being suggested or coming up in the weekly review again, and it "
+            "can't be reopened here. Show the person the item and the choice, and get their "
+            "yes, before calling this."
+        ),
+        run=_close_action_item,
+        properties={
+            "action_item_id": {"type": "integer"},
+            "choice": {"type": "string", "enum": list(duties.CHOICES)},
+            "note": _NOTE,
+        },
+        required=("action_item_id", "choice"),
+        allowed=_can(Perm.DUTIES_MANAGE),
+        scope=WRITE,
+        hints={"destructiveHint": True},
+    ),
+    Tool(
+        name="preview_weekly_review",
+        title="Preview the weekly review",
+        description=(
+            "Run this week's weekly review now and show what it would email, to whom: each "
+            "board member's and management's next actions, with the duty_id and due date or "
+            "action_item_id of each item to close it. Action items it finds in documents "
+            "and email are saved, as the weekly run saves them. With email_me, the person "
+            "signed in gets a copy of each email, with links that work for them; no one "
+            "else gets anything. role keeps only the emails to board, management or admin. "
+            "The real review still goes out once a week on its own."
+        ),
+        run=_preview_review,
+        properties={
+            "role": {"type": "string", "enum": list(weekly_review.ROLES)},
+            "email_me": {"type": "boolean", "default": False},
+        },
+        allowed=_can(Perm.WEEKLY_REVIEW),
+        scope=WRITE,
+        consent="run the weekly review to see what it would send, saving the action items "
+        "it finds, and email you a copy",
     ),
 )
 
