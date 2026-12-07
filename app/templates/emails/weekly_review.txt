@@ -1,4 +1,6 @@
-{% if name %}Hi {{ name }},
+{% if copy_of %}A copy of the weekly review email for {{ copy_of }}, sent to you only. Its links work for you.
+
+{% endif %}{% if name %}Hi {{ name }},
 
 {% endif %}Here's what needs you over the next few weeks.
 {% for i in items %}
