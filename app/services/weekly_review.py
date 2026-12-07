@@ -1051,7 +1051,7 @@ def plan(
     for aud in auds:
         if reviewer is None:
             break
-        if not items and not aud.docs:
+        if not items and not aud.docs and not aud.suggested:
             continue
         prompt = build_prompt(aud, items, today, done)
         budget = s.chat_monthly_budget_usd

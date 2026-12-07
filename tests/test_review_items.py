@@ -311,7 +311,7 @@ def test_an_item_from_minutes_becomes_a_suggestion_with_links(db, make_user, rev
     mails = {m.to_email: m for m in db.scalars(select(EmailMessage))}
     office = _links(mails[NOTIFY].text_body)
     assert len(office) == 1 and "do=done" in office[0]  # done only, no account
-    assert len(_links(mails["mgr@example.com"].text_body)) == 1  # management can't add
+    assert len(_links(mails["mgr@example.com"].text_body)) == 3  # done, add, reject
     assert "Mark done:" in mails[NOTIFY].text_body
 
 
@@ -325,7 +325,8 @@ def test_a_closed_item_doesnt_come_back(db, make_user, reviewer):
     fake = reviewer(_from_minutes)
     assert wr.run_if_due(db, now=MONDAY) == 0
     assert "Closed suggested items" in fake.prompts["management"]
-    assert len(db.scalars(select(DutySuggestion)).all()) == 1  # nothing new
+    found = select(DutySuggestion).where(DutySuggestion.source.in_(ds.ACTION_SOURCES))
+    assert len(db.scalars(found).all()) == 1  # nothing new
 
 
 def test_an_open_suggestion_is_the_item_and_isnt_made_twice(db, make_user, reviewer):
@@ -339,20 +340,22 @@ def test_an_open_suggestion_is_the_item_and_isnt_made_twice(db, make_user, revie
 
     reviewer(answer)
     assert wr.run_if_due(db, now=MONDAY) == 2
-    assert len(db.scalars(select(DutySuggestion)).all()) == 1
+    found = select(DutySuggestion).where(DutySuggestion.source.in_(ds.ACTION_SOURCES))
+    assert len(db.scalars(found).all()) == 1
     review = db.scalar(select(WeeklyReview))
     item = review.items[0]["items"][0]
     assert item["suggestion_id"] == row.id
 
 
 def test_a_preview_saves_no_suggestions(db, make_user, reviewer):
-    make_user(Role.MANAGEMENT, "mgr@example.com")
+    make_user(Role.MANAGEMENT, "mgr@example.com", name="Morgan")
     _minutes(db, "Board meeting minutes, February", "Management to send tree notices.",
              met=TODAY - timedelta(days=10))  # fmt: skip
     reviewer(_from_minutes)
     p = wr.plan(db, now=MONDAY)
     assert any(a.title == "Send the tree removal notices" for _, acts in p.digests for a in acts)
-    assert db.scalar(select(DutySuggestion)) is None
+    found = select(DutySuggestion).where(DutySuggestion.source.in_(ds.ACTION_SOURCES))
+    assert db.scalar(found) is None
 
 
 def test_minutes_count_from_the_meeting_not_the_filing(db, make_user, reviewer):
