@@ -41,7 +41,9 @@ REFRESH_LIFETIME = timedelta(days=30)
 CODE_LIFETIME = timedelta(minutes=5)
 TOUCH_EVERY = timedelta(minutes=5)
 
-SCOPES = ("read",)  # what a grant may be for; writes come later, with their own consent
+READ = "read"
+WRITE = "write"  # changes, each one a tool the person may already use on the website
+SCOPES = (READ, WRITE)  # what a grant may be for; writes need their own tick on consent
 OFFLINE = "offline_access"  # asked for by apps that want a refresh token; always given
 AUTH_METHODS = ("none", "client_secret_post", "client_secret_basic")
 MAX_REDIRECT_URIS = 5
@@ -249,9 +251,16 @@ def check_authorize(db: Session, params: dict[str, str], resource: str) -> Autho
     )
 
 
-def approve(db: Session, user: User, req: AuthorizeRequest) -> str:
-    """The person said yes: their grant for the app (kept if they'd approved it before)
-    and a one-time code for the app to trade for tokens."""
+def granted(req: AuthorizeRequest, *, allow_writes: bool) -> str:
+    """What the person's yes covers: always reading, and changes only when the app asked
+    for them and the person ticked the separate box for them."""
+    asked = set(req.scope.split())
+    return " ".join(s for s in SCOPES if s == READ or (s in asked and allow_writes))
+
+
+def approve(db: Session, user: User, req: AuthorizeRequest, *, allow_writes: bool = False) -> str:
+    """The person said yes: their grant for the app (kept if they'd approved it before,
+    with what this yes covers) and a one-time code for the app to trade for tokens."""
     client = find_client(db, req.client_id)
     if client is None:
         raise BadAuthorizeRequest("invalid_client", "That app isn't registered here.")
@@ -262,10 +271,13 @@ def approve(db: Session, user: User, req: AuthorizeRequest) -> str:
             OAuthGrant.revoked_at.is_(None),
         )
     )
+    scope = granted(req, allow_writes=allow_writes)
     if grant is None:
-        grant = OAuthGrant(user_id=user.id, client_pk=client.id, scope=req.scope)
+        grant = OAuthGrant(user_id=user.id, client_pk=client.id, scope=scope)
         db.add(grant)
         db.flush()
+    else:
+        grant.scope = scope  # the newest yes decides, for the tokens it has already too
     raw = new_token()
     db.add(
         OAuthCode(

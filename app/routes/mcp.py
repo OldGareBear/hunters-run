@@ -1,13 +1,14 @@
-"""The MCP endpoint, /mcp: a program signs in with a personal access token and calls the
-read tools in app/mcp. Every community answers at its own address, so a token made in
-one community only works at that community's /mcp.
+"""The MCP endpoint, /mcp: a program signs in with an access token and calls the tools in
+app/mcp: reading, and the changes the person allowed when they approved the app. Every
+community answers at its own address, so a token made in one community only works at
+that community's /mcp.
 """
 
 from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -17,6 +18,7 @@ from app.mcp import protocol
 from app.models import User
 from app.routes import cases
 from app.security.auth import require_token_user
+from app.web import kick_outbox
 
 router = APIRouter()
 
@@ -37,7 +39,12 @@ async def _body(request: Request) -> bytes:
 
 
 @router.post("/mcp")
-def mcp(request: Request, raw: bytes = Depends(_body), db: Session = Depends(get_db)):
+def mcp(
+    request: Request,
+    background: BackgroundTasks,
+    raw: bytes = Depends(_body),
+    db: Session = Depends(get_db),
+):
     if _foreign_origin(request):
         return JSONResponse({"error": "Requests from other sites aren't accepted."}, 403)
     version = request.headers.get("mcp-protocol-version")
@@ -47,8 +54,14 @@ def mcp(request: Request, raw: bytes = Depends(_body), db: Session = Depends(get
     if len(raw) > MAX_BODY:
         return JSONResponse({"error": "That request is too large."}, 413)
     reply = protocol.handle(
-        raw, db, cases.actor(request, user), server_name=f"{get_settings().hoa_name} portal"
+        raw,
+        db,
+        cases.actor(request, user),
+        server_name=f"{get_settings().hoa_name} portal",
+        scopes=request.state.token_scopes,
     )
+    if reply.changed:
+        kick_outbox(background)  # send what the change queued, as the website does
     if reply.body is None:
         return Response(status_code=reply.status)
     return JSONResponse(reply.body, reply.status)

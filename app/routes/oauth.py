@@ -26,10 +26,12 @@ from sqlalchemy.orm import Session
 from app.audit import audit
 from app.config import get_settings
 from app.db import get_db
+from app.mcp import tools as mcp_tools
 from app.models import User
 from app.security.auth import csrf_protect, current_user_optional
 from app.security.headers import csp_sending_forms_to
 from app.services import oauth, terms
+from app.usecases.base import Actor
 from app.web import public_url, redirect, render
 
 router = APIRouter()
@@ -170,6 +172,14 @@ def _send_back(request: Request, exc: oauth.SendBack) -> RedirectResponse:
     )
 
 
+def _changes(req: oauth.AuthorizeRequest, user: User) -> list[str]:
+    """The changes the app asked to make that this person could allow: each one a tool
+    they may already use on the website. Empty when the app only asked to read."""
+    if oauth.WRITE not in req.scope.split():
+        return []
+    return [t.consent for t in mcp_tools.changes_for(Actor(user))]
+
+
 def _problem(request: Request, message: str):
     return render(request, "error.html", 400, title="Can't connect that app", message=message)
 
@@ -192,7 +202,7 @@ def authorize_form(
         return redirect(f"/login?next={quote(here, safe='')}")
     if terms.needed(user):
         return redirect(f"/agree?next={quote(here, safe='')}")
-    page = render(request, "oauth/consent.html", req=req, user=user)
+    page = render(request, "oauth/consent.html", req=req, user=user, changes=_changes(req, user))
     # Allow (and Don't allow) answer with a redirect back to the app's own site, which
     # the browser only follows if this page's policy lets its form end up there.
     page.headers["Content-Security-Policy"] = csp_sending_forms_to(req.sends_to_origin)
@@ -228,7 +238,8 @@ async def authorize(
             error_description="You didn't approve it.",
             state=req.state,
         )
-    code = oauth.approve(db, user, req)
+    allow_writes = form.get("changes") == "allow" and bool(_changes(req, user))
+    code = oauth.approve(db, user, req, allow_writes=allow_writes)
     audit(
         db,
         "oauth.approved",
@@ -238,6 +249,7 @@ async def authorize(
         request=request,
         app=req.client_name,
         sends_to=req.sends_to,
+        scope=oauth.granted(req, allow_writes=allow_writes),
     )
     db.commit()
     return _back_to_app(req.redirect_uri, _issuer(request), code=code, state=req.state)

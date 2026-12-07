@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.mcp.tools import BY_NAME, available
+from app.mcp.tools import BY_NAME, READ, available
 from app.usecases.base import Actor, UseCaseError
 
 log = logging.getLogger(__name__)
@@ -29,10 +29,13 @@ METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 
 INSTRUCTIONS = (
-    "This is a homeowners association's portal, signed in as one person. Everything "
-    "here is read-only and limited to what that person may see on the website. Search "
-    "the documents to answer questions about the community's rules and records, and "
-    "name the documents you used. Times are in the community's local time zone."
+    "This is a homeowners association's portal, signed in as one person. The tools are "
+    "read-only and limited to what that person may see on the website, except any whose "
+    "annotations say they make a change: those appear only when the person allowed "
+    "changes while connecting, and only for changes their role allows on the website. "
+    "Before calling one, show the person exactly what it will do and wait for their yes. "
+    "Search the documents to answer questions about the community's rules and records, "
+    "and name the documents you used. Times are in the community's local time zone."
 )
 
 
@@ -42,6 +45,7 @@ class Reply:
 
     status: int
     body: dict[str, Any] | None = None
+    changed: bool = False  # a tool made a change, which may have queued email
 
 
 def _error(id_: Any, code: int, message: str, status: int = 200) -> Reply:
@@ -52,7 +56,16 @@ def _result(id_: Any, result: dict[str, Any]) -> Reply:
     return Reply(200, {"jsonrpc": "2.0", "id": id_, "result": result})
 
 
-def handle(raw: bytes, db: Session, actor: Actor, *, server_name: str) -> Reply:
+def handle(
+    raw: bytes,
+    db: Session,
+    actor: Actor,
+    *,
+    server_name: str,
+    scopes: frozenset[str] = frozenset({READ}),
+) -> Reply:
+    """Answer one message. `scopes` is what the person let this app do: reading, and
+    changes only if they allowed them."""
     try:
         message = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
@@ -72,9 +85,9 @@ def handle(raw: bytes, db: Session, actor: Actor, *, server_name: str) -> Reply:
     if method == "ping":
         return _result(id_, {})
     if method == "tools/list":
-        return _result(id_, {"tools": [t.listing() for t in available(actor)]})
+        return _result(id_, {"tools": [t.listing() for t in available(actor, scopes)]})
     if method == "tools/call":
-        return _call(id_, params, db, actor)
+        return _call(id_, params, db, actor, scopes)
     return _error(id_, METHOD_NOT_FOUND, f"This server doesn't offer {method}.")
 
 
@@ -88,10 +101,12 @@ def _initialize(params: dict[str, Any], server_name: str) -> dict[str, Any]:
     }
 
 
-def _call(id_: Any, params: dict[str, Any], db: Session, actor: Actor) -> Reply:
+def _call(
+    id_: Any, params: dict[str, Any], db: Session, actor: Actor, scopes: frozenset[str]
+) -> Reply:
     name = params.get("name")
     tool = BY_NAME.get(name) if isinstance(name, str) else None
-    if tool is None or not tool.allowed(actor):
+    if tool is None or not tool.usable(actor, scopes):
         return _error(id_, INVALID_PARAMS, f"There's no tool called {name}.")
     args = params.get("arguments") or {}
     if not isinstance(args, dict):
@@ -123,4 +138,5 @@ def _call(id_: Any, params: dict[str, Any], db: Session, actor: Actor) -> Reply:
             },
         )
     text = json.dumps(data, ensure_ascii=False)
-    return _result(id_, {"content": [{"type": "text", "text": text}], "structuredContent": data})
+    reply = _result(id_, {"content": [{"type": "text", "text": text}], "structuredContent": data})
+    return Reply(reply.status, reply.body, changed=tool.scope != READ)
