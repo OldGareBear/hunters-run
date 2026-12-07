@@ -127,6 +127,10 @@ def ask(db: Session, user: User, conv: Conversation, question: str) -> ChatMessa
         return reply
 
     try:
+        # What the board and management marked done, so Hunter doesn't call an item in
+        # the documents open when it was handled.
+        if sources:
+            notes += hunter_notes.finished_prompt(db, user)
         result = get_llm().answer(
             question=question, history=history, sources=sources, tools=tools, notes=notes
         )

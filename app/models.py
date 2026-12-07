@@ -836,6 +836,11 @@ class DutyInstance(CommunityOwned, Base):
     due: Mapped[date] = mapped_column(Date)
     completed_at: Mapped[datetime] = _ts(default=utcnow)
     completed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Marked from the weekly review email by an address with no account (a management
+    # notify address): who it was. Empty when completed_by says who.
+    completed_by_email: Mapped[str] = mapped_column(String(320), default="", server_default="")
+    # What they said about it, if anything ("Notices went out to owners in August").
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
 
     duty: Mapped[Duty] = relationship()
     completed_by: Mapped[User | None] = relationship()
@@ -959,12 +964,18 @@ class DutySuggestion(CommunityOwned, Base):
     source: Mapped[str] = mapped_column(String(20), default="common")  # common|documents|minutes
     # Documents it rests on: only people who may read all of them see it.
     doc_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
+    # Kept emails it rests on (InboundEmail ids): only people who may read them see it.
+    email_ids: Mapped[list[int]] = mapped_column(JSON, default=list, server_default="[]")
     # open | added | dismissed | withdrawn (a later check found it done or no longer needed)
     status: Mapped[str] = mapped_column(String(20), default="open", index=True)
     created_at: Mapped[datetime] = _ts(default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     duty_id: Mapped[int | None] = mapped_column(ForeignKey("duties.id", ondelete="SET NULL"))
+    # Decided from the weekly review email by an address with no account, and what they
+    # said ("Handled by phone in October"); empty otherwise.
+    decided_by_email: Mapped[str] = mapped_column(String(320), default="", server_default="")
+    decision_note: Mapped[str] = mapped_column(Text, default="", server_default="")
     # The last check against everything the board can read (app/services/suggestion_checks.py),
     # what it found (why it was withdrawn or changed) and the document that showed it.
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

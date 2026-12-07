@@ -58,10 +58,10 @@ def _action_items(db: Session, user: User) -> int:
     """How many action items from minutes wait for this person to add or reject."""
     if not has_perm(user, Perm.DUTIES_MANAGE):
         return 0
-    from app.services import action_items, duty_suggestions
+    from app.services import duty_suggestions
 
     rows = duty_suggestions.open_for(db, user)
-    return sum(1 for r in rows if r.source == action_items.SOURCE)
+    return sum(1 for r in rows if duty_suggestions.is_action_item(r))
 
 
 def _limits(db: Session, user: User) -> dict:

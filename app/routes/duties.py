@@ -78,8 +78,8 @@ def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
         duties=duties,
         next_due={d.id: duty_service.next_due(d, today, done.get(d.id)) for d in duties},
         recently_done=duty_service.recently_done(db),
-        suggestions=[x for x in waiting if x.source != action_items.SOURCE],
-        action_items=[x for x in waiting if x.source == action_items.SOURCE],
+        suggestions=[x for x in waiting if not suggestions.is_action_item(x)],
+        action_items=[x for x in waiting if suggestions.is_action_item(x)],
         withdrawn=[
             x for x in suggestion_checks.recently_withdrawn(db) if suggestions.may_see(user, x, db)
         ],
@@ -269,7 +269,7 @@ def restore_suggestion(
     audit(db, "duty_suggestion.restored", actor=user, target_type="duty_suggestion",
           target_id=row.id, request=request, note=note[:300])  # fmt: skip
     db.commit()
-    anchor = "action-items" if row.source == action_items.SOURCE else "suggestions"
+    anchor = "action-items" if suggestions.is_action_item(row) else "suggestions"
     return _done(request, f"/duties#{anchor}", "Put back. Later checks will leave it alone.")
 
 
@@ -288,6 +288,28 @@ def add_as_is(
                  done=("/duties#action-items", "Added to the calendar."))  # fmt: skip
 
 
+@router.post("/suggestions/{suggestion_id}/done")
+def done_already(
+    request: Request,
+    suggestion_id: int,
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
+):
+    """It was handled already: on the calendar as a one-time duty, marked done."""
+    row = _suggestion(db, user, suggestion_id)
+    if row is None:
+        raise HTTPException(404)
+    try:
+        duty = suggestions.add_as_done(db, row, by=user, today=duty_service.local_today())
+    except duty_service.DutyError as exc:
+        raise HTTPException(400, str(exc)) from None
+    audit(db, "duty_suggestion.done", actor=user, target_type="duty_suggestion",
+          target_id=row.id, request=request, duty=duty.id)  # fmt: skip
+    db.commit()
+    anchor = "action-items" if suggestions.is_action_item(row) else "suggestions"
+    return _done(request, f"/duties#{anchor}", "Marked done. It won't come up again.")
+
+
 @router.post("/suggestions/{suggestion_id}/dismiss")
 def dismiss(
     request: Request,
@@ -302,7 +324,7 @@ def dismiss(
     audit(db, "duty_suggestion.dismissed", actor=user, target_type="duty_suggestion",
           target_id=row.id, request=request)  # fmt: skip
     db.commit()
-    if row.source == action_items.SOURCE:
+    if suggestions.is_action_item(row):
         return _done(request, "/duties#action-items", "Rejected. It won't be suggested again.")
     return _done(request, "/duties#suggestions", "Dismissed. It won't be suggested again.")
 

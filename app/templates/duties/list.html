@@ -30,7 +30,7 @@
     <tbody>{% for x in recently_done %}
       <tr data-title="{{ x.duty.title }}"><td><a href="/duties/{{ x.duty.id }}">{{ x.duty.title }}</a></td>
       <td class="nowrap">{{ x.due.strftime("%b") }} {{ x.due.day }}{% if x.due.year != today.year %}, {{ x.due.year }}{% endif %}</td>
-      <td class="small">{% set at = local_time(x.completed_at) %}{{ at.strftime("%b") }} {{ at.day }}{% if x.completed_by %} by {{ x.completed_by.full_name or x.completed_by.email }}{% endif %}</td>
+      <td class="small">{% set at = local_time(x.completed_at) %}{{ at.strftime("%b") }} {{ at.day }}{% if x.completed_by %} by {{ x.completed_by.full_name or x.completed_by.email }}{% elif x.completed_by_email %} by {{ x.completed_by_email }}{% endif %}{% if x.note %}<div class="muted">{{ x.note }}</div>{% endif %}</td>
       <td class="nowrap"><form method="post" action="/duties/{{ x.duty.id }}/not-done" class="inline" data-inline>{{ csrf_input(request) }}<input type="hidden" name="due" value="{{ x.due.isoformat() }}"><button class="link">Undo</button></form></td></tr>
     {% endfor %}</tbody>
   </table>
@@ -39,9 +39,9 @@
 {% endif %}
 
 <section class="card" id="action-items">
-  <div class="head-row"><h2>Suggested from meeting minutes</h2>
+  <div class="head-row"><h2>Action items</h2>
     <form method="post" action="/duties/suggestions/minutes" class="inline">{{ csrf_input(request) }}<button>Read new minutes</button></form></div>
-  <p class="muted small">The assistant reads new meeting minutes for things someone agreed to do, and suggests each one here with who it thinks is responsible and when it's due. Add it as it is, change who, when or the wording first, or reject it. Nothing goes on the calendar until you add it. Each week it also checks what's waiting against newer documents and board email, and takes off anything they show is done or no longer needed.</p>
+  <p class="muted small">Things someone agreed or was asked to do, found in new meeting minutes and, by the weekly review, in other documents and email. Each is suggested here with who it thinks is responsible and when it's due. Add it as it is, change who, when or the wording first, mark it done if it was handled already, or reject it. Nothing goes on the calendar until you add it, and nothing done or rejected comes up in the weekly review again. Each week it also checks what's waiting against newer documents and board email, and takes off anything they show is done or no longer needed.</p>
   {% if action_items %}
   <div class="table-scroll">
   <table class="table">
@@ -50,9 +50,10 @@
       <tr data-title="{{ x.title }}"><td>{{ x.title }}{% if x.details %}<div class="muted small">{{ x.details }}</div>{% endif %}{% if x.repeat != "none" %}<div class="muted small">Repeats {{ x.repeat }}</div>{% endif %}</td>
       <td class="small">{% for o in x.owners %}{{ owner_label(o, names) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
       <td class="nowrap">{{ x.due.strftime("%b") }} {{ x.due.day }}{% if x.due.year != today.year %}, {{ x.due.year }}{% endif %}</td>
-      <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">Minutes</a>{% endfor %}{% if x.review_note %}<div class="muted">{{ x.review_note }}{% if x.review_doc_id %} <a href="/documents/{{ x.review_doc_id }}">Source</a>{% endif %}</div>{% endif %}</td>
+      <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">{{ "Minutes" if x.source == "minutes" else "Source" }}</a>{% endfor %}{% for i in x.email_ids %} <a href="/inbox/{{ i }}">Email</a>{% endfor %}{% if x.review_note %}<div class="muted">{{ x.review_note }}{% if x.review_doc_id %} <a href="/documents/{{ x.review_doc_id }}">Source</a>{% endif %}</div>{% endif %}</td>
       <td class="nowrap"><form method="post" action="/duties/suggestions/{{ x.id }}/add" class="inline" data-inline>{{ csrf_input(request) }}<button class="primary">Add</button></form>
         <a href="/duties/new?suggestion={{ x.id }}">Edit and add</a>
+        <form method="post" action="/duties/suggestions/{{ x.id }}/done" class="inline" data-inline>{{ csrf_input(request) }}<button class="link">Done already</button></form>
         <form method="post" action="/duties/suggestions/{{ x.id }}/dismiss" class="inline" data-inline>{{ csrf_input(request) }}<button class="link">Reject</button></form></td></tr>
     {% endfor %}</tbody>
   </table>
@@ -88,7 +89,7 @@
   <table class="table">
     <thead><tr><th>Suggestion</th><th>Why it was taken off</th><th></th></tr></thead>
     <tbody>{% for x in withdrawn %}
-      <tr data-title="{{ x.title }}"><td>{{ x.title }}<div class="muted small">{{ "From meeting minutes" if x.source == "minutes" else "Possibly missing" }}</div></td>
+      <tr data-title="{{ x.title }}"><td>{{ x.title }}<div class="muted small">{{ {"minutes": "From meeting minutes", "review": "From the weekly review"}.get(x.source, "Possibly missing") }}</div></td>
       <td class="small">{{ x.review_note }}{% if x.review_doc_id %} <a href="/documents/{{ x.review_doc_id }}">Source</a>{% endif %}</td>
       <td class="nowrap"><form method="post" action="/duties/suggestions/{{ x.id }}/restore" class="inline" data-inline>{{ csrf_input(request) }}<button class="link">Put back</button></form></td></tr>
     {% endfor %}</tbody>

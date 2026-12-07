@@ -7,6 +7,7 @@
    {{ i.action }}
 {% if i.why %}   Why you: {{ i.why }}
 {% endif %}{% for d in i.documents %}   From: {{ d.title }} {{ d.link }}
+{% endfor %}{% for l in i.links %}   {{ l.label }}: {{ l.link }}
 {% endfor %}{% endfor %}
 {% if suggestions %}
 
@@ -17,5 +18,5 @@ Possibly missing from the duty calendar
 Add or dismiss them on the Duties page: {{ suggestions_link }}
 {% endif %}
 
-Done one already, early or late? Mark it done on the duty calendar and it won't come up again.
+Done one already, early or late? Use its Mark done link, with a note if you like, and it won't come up again.
 This review goes out on {{ weekday }}s, and only when something needs you. See the duty calendar: {{ link }}
