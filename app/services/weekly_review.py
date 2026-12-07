@@ -61,7 +61,7 @@ from typing import Protocol
 
 from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.audit import audit
 from app.config import get_settings
@@ -94,6 +94,7 @@ MAX_DOC_CHARS = 15_000
 MAX_EMAIL_CHARS = 6_000
 MAX_EMAIL_ATTACHMENT_CHARS = 6_000  # all of one email's attachments together
 MINUTES = re.compile(r"\bminutes\b", re.I)
+MINUTES_CATEGORY = "meetings.minutes"
 
 
 # --- What the review works from ----------------------------------------------------
@@ -200,6 +201,9 @@ def week_start(day: date) -> date:
 
 
 def is_minutes(doc: Document) -> bool:
+    """Sorted as minutes (app/services/doc_tagging.py), or named or filed as minutes."""
+    if MINUTES_CATEGORY in doc.category_keys:
+        return True
     return bool(MINUTES.search(doc.title) or MINUTES.search(doc.source_path or ""))
 
 
@@ -284,6 +288,7 @@ def _docs(db: Session, role: Role, now: datetime) -> list[Doc]:
             ),
         )
         .order_by(Document.updated_at.desc())
+        .options(selectinload(Document.categories))
     ).all()
     picked = [
         d

@@ -11,6 +11,7 @@ from app.models import (
     AuditLog,
     Document,
     DocumentAccess,
+    DocumentCategory,
     DocumentChunk,
     Duty,
     DutyInstance,
@@ -19,9 +20,9 @@ from app.models import (
     WeeklyReview,
 )
 from app.permissions import Role
+from app.services import doc_tagging, hunter_notes
 from app.services import duties as duty_service
 from app.services import duty_suggestions as ds
-from app.services import hunter_notes
 from app.services import review_links as links
 from app.services import weekly_review as wr
 from app.services.reservations import tz
@@ -58,7 +59,9 @@ def _suggestion(db, title="Send the tree removal notices", *, source="minutes", 
     return row
 
 
-def _minutes(db, title, text, *, met, filed_days_ago=1, roles=(Role.BOARD, Role.MANAGEMENT)):
+def _minutes(
+    db, title, text, *, met, filed_days_ago=1, roles=(Role.BOARD, Role.MANAGEMENT), path=""
+):
     when = MONDAY.astimezone(UTC) - timedelta(days=filed_days_ago)
     doc = Document(
         title=title,
@@ -68,7 +71,7 @@ def _minutes(db, title, text, *, met, filed_days_ago=1, roles=(Role.BOARD, Role.
         sha256="0" * 64,
         storage_key=f"k/{title}",
         status="ready",
-        source_path="/Board/Minutes/x.pdf",
+        source_path=path or "/Board/Minutes/x.pdf",
         doc_date=met,
         updated_at=when,
         access=[DocumentAccess(role=r.value) for r in roles],
@@ -368,6 +371,21 @@ def test_minutes_count_from_the_meeting_not_the_filing(db, make_user, reviewer):
     titles = [d.title for d in aud.docs]
     assert "Board meeting minutes, February" in titles
     assert "Board meeting minutes, July" not in titles
+
+
+def test_minutes_named_any_way_count_once_sorted_as_minutes(db, make_user):
+    make_user(Role.BOARD, "b@example.com")
+    doc_tagging.ensure_categories(db)
+    old = _minutes(db, "Board meeting 2026-07-13", "Get landscaping bids.",
+                   met=TODAY - timedelta(days=200), path="/Board/Meetings/x.pdf")  # fmt: skip
+    assert not wr.is_minutes(old)  # by name alone it's just a document filed yesterday
+    db.add(DocumentCategory(document_id=old.id, category_key=wr.MINUTES_CATEGORY,
+                            primary=True, source="rules"))  # fmt: skip
+    db.commit()
+    db.expire_all()
+    assert wr.is_minutes(db.get(Document, old.id))
+    aud = next(a for a in wr.audiences(db, MONDAY) if a.name == "board")
+    assert "Board meeting 2026-07-13" not in [d.title for d in aud.docs]  # met in July
 
 
 # --- Hunter knows what was done ---------------------------------------------------------
