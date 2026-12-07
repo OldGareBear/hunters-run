@@ -44,6 +44,7 @@ from app.models import (
     Duty,
     DutySuggestion,
     DutySuggestionRun,
+    InboundEmail,
     User,
 )
 from app.permissions import Role, can_view_document
@@ -52,7 +53,11 @@ from app.services.reservations import tz
 
 log = logging.getLogger(__name__)
 
-MAX_OPEN = 5  # suggestions waiting at once
+MAX_OPEN = 5  # suggestions of regular duties waiting at once
+# One-time action items, not regular duties: from the minutes (app/services/action_items.py)
+# and from the weekly review's reading of documents and email (app/services/weekly_review.py).
+# They're listed apart on the Duties page and don't count toward MAX_OPEN.
+ACTION_SOURCES = ("minutes", "review")
 MAX_EXCERPTS = 40
 MAX_EXCERPT_CHARS = 30_000
 MAX_PER_DOC = 6
@@ -394,7 +399,11 @@ def _taken(db: Session) -> list[DutySuggestion]:
 
 def _open(rows: list[DutySuggestion]) -> int:
     """Open suggestions of regular duties; action items from minutes don't count."""
-    return sum(1 for r in rows if r.status == "open" and r.source != "minutes")
+    return sum(1 for r in rows if r.status == "open" and r.source not in ACTION_SOURCES)
+
+
+def is_action_item(suggestion: DutySuggestion) -> bool:
+    return suggestion.source in ACTION_SOURCES
 
 
 def _new(
@@ -589,11 +598,21 @@ def look(db: Session, *, now: datetime | None = None, use_model: bool = True) ->
 
 
 def may_see(user: User | None, suggestion: DutySuggestion, db: Session) -> bool:
-    """Only people who may read every document it rests on, and the one a later check
-    found (app/services/suggestion_checks.py), see it."""
+    """Only people who may read every document and email it rests on, and the one a
+    later check found (app/services/suggestion_checks.py), see it. An email the inbox no
+    longer keeps leaves it to the board, as a removed document does."""
+    from app.services import inbound_email
+
     for doc_id in suggestion.doc_ids or []:
         doc = db.get(Document, doc_id)
         if doc is None or not can_view_document(user, doc):
+            return False
+    for email_id in suggestion.email_ids or []:
+        email = db.get(InboundEmail, email_id)
+        if email is None:
+            if user is None or user.role not in (Role.BOARD.value, Role.ADMIN.value):
+                return False
+        elif not inbound_email.may_see(user, email):
             return False
     if not suggestion.review_doc_id:
         return True
@@ -612,12 +631,66 @@ def open_for(db: Session, user: User) -> list[DutySuggestion]:
     return [r for r in rows if may_see(user, r, db)]
 
 
-def decide(db: Session, suggestion: DutySuggestion, user: User, *, duty: Duty | None) -> None:
-    """Added to the calendar as `duty`, or dismissed when there's no duty."""
+def decide(
+    db: Session,
+    suggestion: DutySuggestion,
+    user: User | None,
+    *,
+    duty: Duty | None,
+    by_email: str = "",
+    note: str = "",
+) -> None:
+    """Added to the calendar as `duty`, or dismissed when there's no duty. From the
+    weekly review email, an address with no account decides as `by_email`."""
     suggestion.status = "added" if duty is not None else "dismissed"
     suggestion.duty_id = duty.id if duty is not None else None
-    suggestion.decided_by_id = user.id
+    suggestion.decided_by_id = user.id if user else None
+    suggestion.decided_by_email = "" if user else by_email[:320]
+    suggestion.decision_note = note.strip()[:500]
     suggestion.decided_at = utcnow()
+
+
+def add_as_done(
+    db: Session,
+    suggestion: DutySuggestion,
+    *,
+    by: User | None,
+    today: date,
+    by_email: str = "",
+    note: str = "",
+) -> Duty:
+    """Accept a suggestion and mark it done at once: it was handled already, perhaps
+    long ago, somewhere the portal can't see (an email to owners, a phone call). It goes
+    on the calendar as a one-time duty, marked done, so everything that reads the
+    calendar (the weekly review, the newsletter, Hunter) knows it's finished.
+
+    A repeating suggestion is the next due date done, and the duty carries on."""
+    from app.services import duties as duty_service
+
+    if suggestion.status != "open":
+        raise duty_service.DutyError("That item has already been decided.")
+    existing = db.scalar(select(Duty).where(Duty.title.ilike(suggestion.title)))
+    if existing is not None:
+        duty = existing
+    else:
+        fields = duty_service.DutyFields(
+            title=suggestion.title,
+            details=suggestion.details,
+            owners=list(suggestion.owners),
+            first_due=suggestion.due,
+            repeat=suggestion.repeat if suggestion.repeat in duty_service.REPEATS else "none",
+        )
+        duty = duty_service.save(db, fields, by=by)
+        if suggestion.due < today:  # the latest due date by now is the one that was done
+            past = list(duty_service.occurrences(duty, suggestion.due, today))
+            duty.tracked_from = past[-1] if past else duty.tracked_from
+        db.flush()
+    due = duty_service.next_due(duty, today, duty_service.marked(db).get(duty.id))
+    if due is None:
+        raise duty_service.DutyError("That duty has no due date left to mark done.")
+    duty_service.mark_done(db, duty, due, by=by, today=today, by_email=by_email, note=note)
+    decide(db, suggestion, by, duty=duty, by_email=by_email, note=note)
+    return duty
 
 
 def form_values(suggestion: DutySuggestion) -> dict:

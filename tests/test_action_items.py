@@ -228,7 +228,7 @@ def item(db):
 def test_board_sees_action_items_on_the_duties_page_and_at_sign_in(client_for, item):
     board = client_for(Role.BOARD, "board@example.com")
     page = board.get("/duties").text
-    assert "Suggested from meeting minutes" in page and "Get quotes for the gate repair" in page
+    assert "Action items" in page and "Get quotes for the gate repair" in page
     assert "Edit and add" in page and "Reject" in page
     home = board.get("/chat").text
     assert "1 action item from meeting minutes is waiting" in home

@@ -19,6 +19,18 @@ What is decided by code, and what by the assistant:
   should act from the people it's given, and may add actions from the documents
   (open action items in minutes, deadlines in letters and contracts). It only emails
   on high signal.
+- Every action rests on something that can be closed: a calendar duty, or a suggested
+  duty (app/services/duty_suggestions.py). The assistant is given the open suggestions
+  to pick from, and the closed ones (done, rejected, put on the calendar) to leave out.
+  An action it finds in a document that isn't a suggestion yet becomes one (source
+  "review", or "minutes" when it came from minutes), for the board to accept or reject
+  on the Duties page. One that matches a closed suggestion, or a duty already on the
+  calendar, is dropped, whatever the assistant says.
+- Each item in the email has a link to close it where it's read: mark done (with an
+  optional note), and for people who keep the calendar, add or reject a suggestion
+  (app/services/review_links.py). Nothing closed that way comes up again.
+- Minutes are dated by their meeting, not by when they were filed: minutes from July
+  that were uploaded in November are July's, and too old for the review to read.
 - If the assistant is turned off, over the monthly budget or fails, the plain version
   goes out instead: the required duties, to their usual owners.
 
@@ -44,12 +56,12 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
 
 from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.audit import audit
 from app.config import get_settings
@@ -66,7 +78,8 @@ from app.models import (
     WeeklyReview,
 )
 from app.permissions import Perm, Role, can_view_document, has_perm
-from app.services import chat_limits, inbound_email
+from app.services import chat_limits, inbound_email, review_links
+from app.services import duty_suggestions as suggestion_service
 from app.services import offices as office_service
 from app.services.duties import OUTSIDE_ROLES, marked, open_dates, overdue_dates, owner_label
 from app.services.reservations import tz
@@ -81,6 +94,7 @@ MAX_DOC_CHARS = 15_000
 MAX_EMAIL_CHARS = 6_000
 MAX_EMAIL_ATTACHMENT_CHARS = 6_000  # all of one email's attachments together
 MINUTES = re.compile(r"\bminutes\b", re.I)
+MINUTES_CATEGORY = "meetings.minutes"
 
 
 # --- What the review works from ----------------------------------------------------
@@ -135,10 +149,19 @@ class Doc:
 
 
 @dataclass
+class SuggestedItem:
+    key: str  # "s1", "s2", ...
+    row: DutySuggestion
+
+
+@dataclass
 class Audience:
     name: str  # "board" or "management"
     people: list[Person]
     docs: list[Doc]
+    # Open suggestions this audience may see, to pick from; closed ones, to leave out.
+    suggested: list[SuggestedItem] = field(default_factory=list)
+    closed: list[DutySuggestion] = field(default_factory=list)
 
 
 @dataclass
@@ -154,6 +177,12 @@ class Action:
     doc_ids: list[int] = field(default_factory=list)
     email_ids: list[int] = field(default_factory=list)
     audience: str = ""
+    duty_id: int | None = None  # a calendar duty, due on `due`
+    suggestion_id: int | None = None  # a suggested duty
+    # Who the assistant picked, as names a suggestion can keep: emails or roles.
+    owner_hints: list[str] = field(default_factory=list)
+    source_title: str = ""  # the document or email it came from, for a new suggestion
+    from_minutes: bool = False
 
 
 @dataclass
@@ -172,6 +201,9 @@ def week_start(day: date) -> date:
 
 
 def is_minutes(doc: Document) -> bool:
+    """Sorted as minutes (app/services/doc_tagging.py), or named or filed as minutes."""
+    if MINUTES_CATEGORY in doc.category_keys:
+        return True
     return bool(MINUTES.search(doc.title) or MINUTES.search(doc.source_path or ""))
 
 
@@ -256,9 +288,14 @@ def _docs(db: Session, role: Role, now: datetime) -> list[Doc]:
             ),
         )
         .order_by(Document.updated_at.desc())
+        .options(selectinload(Document.categories))
     ).all()
-    picked = [d for d in candidates if is_minutes(d) or _aware(d.updated_at) >= since_docs]
-    picked.sort(key=lambda d: (not is_minutes(d), -_aware(d.updated_at).timestamp()))
+    picked = [
+        d
+        for d in candidates
+        if (_dated(d) >= since_minutes if is_minutes(d) else _aware(d.updated_at) >= since_docs)
+    ]
+    picked.sort(key=lambda d: (not is_minutes(d), -_dated(d).timestamp()))
     out: list[Doc] = []
     budget = s.weekly_review_max_chars
     for d in picked:
@@ -271,7 +308,7 @@ def _docs(db: Session, role: Role, now: datetime) -> list[Doc]:
         if not text.strip():
             continue
         kind = "minutes" if is_minutes(d) else "document"
-        out.append(Doc(f"d{d.id}", kind, d.title, _aware(d.updated_at), text, doc=d))
+        out.append(Doc(f"d{d.id}", kind, d.title, _dated(d), text, doc=d))
         budget -= len(text)
         if budget < 500:
             break
@@ -348,19 +385,88 @@ def _aware(ts: datetime) -> datetime:
     return ts if ts.tzinfo else ts.replace(tzinfo=UTC)  # SQLite drops the zone
 
 
+def _dated(doc: Document) -> datetime:
+    """When a document is from: minutes by their meeting date when it's known (minutes
+    from July filed in November are July's), anything else by when it last changed."""
+    if is_minutes(doc) and doc.doc_date is not None:
+        return datetime.combine(doc.doc_date, time(12), tzinfo=tz())
+    return _aware(doc.updated_at)
+
+
+# --- Suggested duties ---------------------------------------------------------------
+
+MAX_SUGGESTED = 30
+MAX_CLOSED = 40
+CLOSED_DAYS = 180  # closed suggestions from no document the review reads still count this long
+
+
+def _audience_may_see(db: Session, role: Role, row: DutySuggestion) -> bool:
+    """Whether everything a suggestion rests on is readable by this audience."""
+    docs = [*(row.doc_ids or []), *([row.review_doc_id] if row.review_doc_id else [])]
+    for doc_id in docs:
+        if not db.scalar(
+            select(DocumentAccess.document_id).where(
+                DocumentAccess.document_id == doc_id, DocumentAccess.role == role.value
+            )
+        ):
+            return False
+    if role == Role.MANAGEMENT:
+        for email_id in row.email_ids or []:
+            email = db.get(InboundEmail, email_id)
+            if email is None or email.audience != "all" or not email.from_staff:
+                return False
+    return True
+
+
+def _suggestions(
+    db: Session, role: Role, docs: list[Doc], now: datetime
+) -> tuple[list[SuggestedItem], list[DutySuggestion]]:
+    """Open suggestions this audience may see, soonest first, and the closed ones that
+    bear on what it reads: from the same documents or emails, or decided lately."""
+    doc_ids = {d.doc.id for d in docs if d.doc is not None}
+    email_ids = {d.email.id for d in docs if d.email is not None}
+    since = now - timedelta(days=CLOSED_DAYS)
+    rows = [
+        r
+        for r in db.scalars(select(DutySuggestion).order_by(DutySuggestion.due, DutySuggestion.id))
+        if _audience_may_see(db, role, r)
+    ]
+    opened = [r for r in rows if r.status == "open"][:MAX_SUGGESTED]
+    closed = [
+        r
+        for r in rows
+        if r.status != "open"
+        and (
+            doc_ids & set(r.doc_ids or [])
+            or email_ids & set(r.email_ids or [])
+            or (r.decided_at is not None and _aware(r.decided_at) >= since)
+            or (r.checked_at is not None and _aware(r.checked_at) >= since)
+        )
+    ][-MAX_CLOSED:]
+    return [SuggestedItem(f"s{i}", r) for i, r in enumerate(opened, start=1)], closed
+
+
 def audiences(db: Session, now: datetime) -> list[Audience]:
     board, management = _people(db)
     out = []
-    if board:
-        out.append(Audience("board", board, _sources(db, Role.BOARD, now)))
-    if management:
-        out.append(Audience("management", management, _sources(db, Role.MANAGEMENT, now)))
+    groups = (("board", board, Role.BOARD), ("management", management, Role.MANAGEMENT))
+    for name, people, role in groups:
+        if not people:
+            continue
+        docs = _sources(db, role, now)
+        suggested, closed = _suggestions(db, role, docs, now)
+        out.append(Audience(name, people, docs, suggested, closed))
     return out
 
 
 def usual_owners(duty: Duty, aud: Audience) -> list[str]:
     """The duty's owner hint, as people in this audience (no one if it points elsewhere)."""
-    hint = duty.owners or [Role.BOARD.value]
+    return owners_for(duty.owners, aud)
+
+
+def owners_for(hints: list[str] | None, aud: Audience) -> list[str]:
+    """Owner hints (emails, roles, offices), as people in this audience."""
+    hint = list(hints or []) or [Role.BOARD.value]
     keys: list[str] = []
     for owner in hint:
         if "@" in owner:
@@ -394,13 +500,18 @@ What to include:
 - A calendar item marked "overdue" was due earlier and nobody has marked it done: say it's \
 overdue and ask the owner to do it or, if it's already done, to mark it done on the Duties page.
 - Anything listed under "Marked done" is done: leave it out, even if a document still \
-mentions it as open.
+mentions it as open. The same for everything under "Closed suggested items": it was done, \
+rejected or put on the calendar, so leave it out even if minutes or emails still mention it.
+- Suggested items are open action items from minutes and other records, waiting for the \
+board to put them on the calendar or reject them. Include one only when acting soon \
+matters, and give its id in suggested_item.
 - Other calendar items only when acting this week matters, for example something that has \
 to be scheduled or booked well ahead.
 - From meeting minutes: action items that were assigned or agreed and are still open, and \
-decisions that need a follow-up soon. Minutes are the most important source after the \
-calendar; weigh the newest minutes most. If the minutes name who took an item, give it to \
-that person when they are in the people list.
+decisions that need a follow-up soon. If one is already a suggested item, use that item's \
+id rather than writing it again; if it's already on the calendar, leave it out. Minutes \
+are the most important source after the calendar; weigh the newest minutes most. If the \
+minutes name who took an item, give it to that person when they are in the people list.
 - From emails (chains a board or management member copied the review's inbox on, with the \
 text of their attachments): requests, promises and deadlines that are still open. Each \
 email says who sent it, and one from someone who isn't a portal member (a vendor, a \
@@ -413,6 +524,9 @@ in the next few weeks.
 Who acts: owners must be ids from the people list, and only people who should act. Use the \
 calendar item's "usually" hint, names and roles in the minutes, and each person's role. If \
 nothing points to a person, give it to the role the hint names. Never invent people.
+
+Every action rests on one thing: a calendar item, a suggested item, or (for something new) \
+the documents and emails it comes from. A new one becomes a suggested item for the board.
 
 Signal: "high" means someone would be worse off for missing it in the next three weeks. Use \
 "low" for anything else. Required calendar items are always included whatever you mark.
@@ -438,6 +552,7 @@ SCHEMA = {
                 "type": "object",
                 "properties": {
                     "calendar_item": {"type": "string"},
+                    "suggested_item": {"type": "string"},
                     "documents": {"type": "array", "items": {"type": "string"}},
                     "title": {"type": "string"},
                     "action": {"type": "string"},
@@ -448,6 +563,7 @@ SCHEMA = {
                 },
                 "required": [
                     "calendar_item",
+                    "suggested_item",
                     "documents",
                     "title",
                     "action",
@@ -475,6 +591,13 @@ _TAG = re.compile(r"(</?\s*)document", re.I)
 def _body(text: str) -> str:
     """A source's text, unable to close its own <document> tag early."""
     return _TAG.sub(lambda m: m.group(1) + "doc-ument", text)
+
+
+CLOSED_WORDS = {
+    "added": "on the calendar",
+    "dismissed": "rejected",
+    "withdrawn": "found done or not needed",
+}
 
 
 def build_prompt(
@@ -516,6 +639,20 @@ def build_prompt(
     if done:
         lines += ["", "Marked done on the calendar (leave these out):"]
         lines += [f"- {_attr(title)}, due {due.isoformat()}" for title, due in done]
+    if aud.suggested:
+        lines += ["", "Suggested items (open action items, ids, first due date, who):"]
+        for x in aud.suggested:
+            r = x.row
+            who = ", ".join(owner_label(o) for o in r.owners or []) or "not set"
+            lines.append(
+                f"- {x.key}: {_attr(r.title)}; due {r.due.isoformat()}; usually: {_attr(who)}"
+                + (f"; {_attr(r.why)}" if r.why else "")
+            )
+    if aud.closed:
+        lines += ["", "Closed suggested items (leave these out):"]
+        for r in aud.closed:
+            state = CLOSED_WORDS.get(r.status, "closed")
+            lines.append(f"- {_attr(r.title)} ({state})")
     lines += ["", "Recent documents:"]
     if not aud.docs:
         lines.append("(none)")
@@ -530,8 +667,8 @@ def build_prompt(
     lines += [
         "",
         "List the next best actions for these people, as the schema describes. Use the ids "
-        "above for calendar_item (or an empty string), documents and owners. due is "
-        "YYYY-MM-DD or an empty string.",
+        "above for calendar_item and suggested_item (or an empty string), documents and "
+        "owners. due is YYYY-MM-DD or an empty string.",
     ]
     return "\n".join(lines)
 
@@ -673,7 +810,9 @@ def validate(data: dict, aud: Audience, items: list[CalendarItem], today: date) 
     """Keep only actions that use the ids given, go to allowed people and rest on a duty
     or a document. Low-signal actions are dropped unless they're a required duty."""
     by_key = {c.key: c for c in items}
-    people = {p.key for p in aud.people}
+    suggested = {x.key: x.row for x in aud.suggested}
+    persons = {p.key: p for p in aud.people}
+    people = set(persons)
     docs = {d.key: d.doc.id for d in aud.docs if d.doc is not None}
     emails = {d.key: d.email.id for d in aud.docs if d.email is not None}
     out: list[Action] = []
@@ -683,12 +822,14 @@ def validate(data: dict, aud: Audience, items: list[CalendarItem], today: date) 
         if not isinstance(a, dict):
             continue
         cal = by_key.get(str(a.get("calendar_item", "")).strip())
+        sug = None if cal else suggested.get(str(a.get("suggested_item", "")).strip())
         cited = [k for k in a.get("documents") or [] if isinstance(k, str)]
         doc_ids = [docs[k] for k in cited if k in docs]
         email_ids = [emails[k] for k in cited if k in emails]
-        if cal is None and not doc_ids and not email_ids:
+        if cal is None and sug is None and not doc_ids and not email_ids:
             continue  # rests on nothing we gave it
-        if cal is not None and cal.key in seen:
+        mark = cal.key if cal else f"sug{sug.id}" if sug else ""
+        if mark and mark in seen:
             continue
         required = cal is not None and cal.required
         if a.get("signal") != "high" and not required:
@@ -696,9 +837,11 @@ def validate(data: dict, aud: Audience, items: list[CalendarItem], today: date) 
         owners = [k for k in a.get("owners") or [] if isinstance(k, str) and k in people]
         if not owners and cal is not None:
             owners = usual_owners(cal.duty, aud)
+        if not owners and sug is not None:
+            owners = _hinted(sug.owners, aud)
         if not owners:
             continue
-        due = cal.due if cal else _date(a.get("due", ""))
+        due = cal.due if cal else sug.due if sug else _date(a.get("due", ""))
         if (
             cal is None
             and due is not None
@@ -708,13 +851,16 @@ def validate(data: dict, aud: Audience, items: list[CalendarItem], today: date) 
         sources = [d.title + "\n" + d.text for d in aud.docs if d.key in cited]
         if cal is not None:
             sources += [cal.duty.title, cal.duty.details or ""]
+        if sug is not None:
+            sources += [sug.title, sug.details or "", sug.why or ""]
         title = drop_unsourced_years(clean(a.get("title", ""), 120), sources)
-        title = title or (cal.duty.title if cal else "")
+        title = title or (cal.duty.title if cal else sug.title if sug else "")
         action = drop_unsourced_years(clean(a.get("action", ""), 400), sources)
         if not title or not action:
             continue
-        if cal is not None:
-            seen.add(cal.key)
+        if mark:
+            seen.add(mark)
+        first = next((d for d in aud.docs if d.key in cited), None)
         out.append(
             Action(
                 title=title,
@@ -728,11 +874,28 @@ def validate(data: dict, aud: Audience, items: list[CalendarItem], today: date) 
                 doc_ids=list(dict.fromkeys(doc_ids)),
                 email_ids=list(dict.fromkeys(email_ids)),
                 audience=aud.name,
+                duty_id=cal.duty.id if cal else None,
+                suggestion_id=sug.id if sug else None,
+                owner_hints=_hints(owners, persons),
+                source_title=first.title if first else "",
+                from_minutes=any(d.minutes for d in aud.docs if d.key in cited),
             )
         )
         if len(out) >= MAX_PER_AUDIENCE:
             break
     return out
+
+
+def _hints(owners: list[str], persons: dict[str, Person]) -> list[str]:
+    """Who acts, as a suggestion keeps it: a member's email, or "management" for a
+    notify address."""
+    out = [persons[k].email if persons[k].user else Role.MANAGEMENT.value for k in owners]
+    return list(dict.fromkeys(out))
+
+
+def _hinted(hints: list[str], aud: Audience) -> list[str]:
+    """A suggestion's owners, as people in this audience."""
+    return owners_for(hints, aud)
 
 
 def plain_action(c: CalendarItem, aud: Audience) -> Action | None:
@@ -755,6 +918,7 @@ def plain_action(c: CalendarItem, aud: Audience) -> Action | None:
         calendar_key=c.key,
         overdue=c.overdue,
         audience=aud.name,
+        duty_id=c.duty.id,
     )
 
 
@@ -787,6 +951,7 @@ def _plain_for(c: CalendarItem, auds: list[Audience]) -> list[Action]:
             calendar_key=c.key,
             overdue=c.overdue,
             audience=board.name,
+            duty_id=c.duty.id,
         )
     return [a]
 
@@ -803,8 +968,79 @@ def _estimate_usd(prompt: str) -> float:
     ) / 1_000_000
 
 
-def plan(db: Session, *, now: datetime | None = None, use_model: bool = True) -> Plan:
-    """Work out this week's emails without sending anything."""
+NEW_ITEM_DAYS = 14  # a new action item with no date of its own is due in two weeks
+
+
+def _same_item(a: Action, row: DutySuggestion) -> bool:
+    """Whether an action the assistant wrote is a suggestion already made: the same
+    words near enough, or a looser match on an item from the same document or email."""
+    if suggestion_service.similar(a.title, row.title):
+        return True
+    docs = set(a.doc_ids) & set(row.doc_ids or [])
+    shared = docs or set(a.email_ids) & set(row.email_ids or [])
+    wa, wb = suggestion_service._words(a.title), suggestion_service._words(row.title)
+    return bool(shared and wa and wb and len(wa & wb) / len(wa | wb) >= 0.34)
+
+
+def _new_suggestion(a: Action, today: date, keys: set[str]) -> DutySuggestion:
+    key = ("review:" + " ".join(sorted(suggestion_service._words(a.title))))[:150]
+    if key in keys:
+        key = f"{key}:{len(keys)}"
+    due = a.due if a.due and a.due >= today else today + timedelta(days=NEW_ITEM_DAYS)
+    return DutySuggestion(
+        key=key,
+        title=a.title[:200],
+        details=a.action,
+        repeat="none",
+        due=due,
+        owners=a.owner_hints or [Role.BOARD.value],
+        why=f"From {a.source_title}." if a.source_title else "From the weekly review.",
+        source="minutes" if a.from_minutes else "review",
+        doc_ids=list(a.doc_ids),
+        email_ids=list(a.email_ids),
+        status="open",
+    )
+
+
+def settle(
+    db: Session, actions: list[Action], auds: list[Audience], today: date, *, save: bool
+) -> list[Action]:
+    """Tie every action the assistant found in the documents to a suggestion, so it can
+    be closed. One that matches a closed suggestion (done, rejected, on the calendar) or a
+    duty already on the calendar is dropped. A new one becomes a suggestion when `save`
+    (a preview saves nothing)."""
+    rows = list(db.scalars(select(DutySuggestion).order_by(DutySuggestion.id)))
+    duties = list(db.scalars(select(Duty)))
+    roles = {aud.name: Role.BOARD if aud.name == "board" else Role.MANAGEMENT for aud in auds}
+    kept: list[Action] = []
+    for a in actions:
+        if a.duty_id or a.suggestion_id:
+            kept.append(a)
+            continue
+        matches = [r for r in rows if _same_item(a, r)]
+        if any(r.status != "open" for r in matches):
+            continue  # done, rejected or put on the calendar: it doesn't come back
+        if any(suggestion_service.similar(a.title, d.title) for d in duties):
+            continue  # on the calendar already, which raises it when it's due
+        role = roles.get(a.audience, Role.BOARD)
+        visible = [r for r in matches if _audience_may_see(db, role, r)]
+        if visible:
+            a.suggestion_id = visible[0].id
+        elif not matches and save:
+            row = _new_suggestion(a, today, {r.key for r in rows})
+            db.add(row)
+            db.flush()
+            rows.append(row)
+            a.suggestion_id = row.id
+        kept.append(a)
+    return kept
+
+
+def plan(
+    db: Session, *, now: datetime | None = None, use_model: bool = True, save: bool = False
+) -> Plan:
+    """Work out this week's emails without sending anything. With `save`, action items
+    found in the documents are saved as suggestions, so the email can link to them."""
     s = get_settings()
     now = (now or datetime.now(tz())).astimezone(tz())
     today = now.date()
@@ -820,7 +1056,7 @@ def plan(db: Session, *, now: datetime | None = None, use_model: bool = True) ->
     for aud in auds:
         if reviewer is None:
             break
-        if not items and not aud.docs:
+        if not items and not aud.docs and not aud.suggested:
             continue
         prompt = build_prompt(aud, items, today, done)
         budget = s.chat_monthly_budget_usd
@@ -863,6 +1099,9 @@ def plan(db: Session, *, now: datetime | None = None, use_model: bool = True) ->
         db.commit()
         used_model = True
         actions += validate(reply.data, aud, items, today)
+    actions = settle(db, actions, auds, today, save=save)
+    if save:
+        db.commit()
 
     # Required duties are never left out.
     covered = {a.calendar_key for a in actions if a.calendar_key}
@@ -938,6 +1177,8 @@ def summary(p: Plan) -> list[dict]:
                     "hard": a.hard,
                     "overdue": a.overdue,
                     "documents": _sources_of(p, a),
+                    "duty_id": a.duty_id,
+                    "suggestion_id": a.suggestion_id,
                 }
                 for a in acts
             ],
@@ -963,6 +1204,28 @@ def _suggestions_for(db: Session, p: Plan, person: Person) -> list[dict]:
     ]
 
 
+LINK_LABELS = {
+    review_links.DONE: "Mark done",
+    review_links.ADD: "Add to the calendar",
+    review_links.REJECT: "Not needed",
+}
+
+
+def item_links(person: Person, a: Action) -> list[dict]:
+    """The links under one item in a person's email, to close it where they read it."""
+    who = review_links.Holder(person.email, person.role, person.user)
+    if a.duty_id is not None and a.due is not None:
+        kind, item, due = review_links.DUTY, a.duty_id, a.due
+    elif a.suggestion_id is not None:
+        kind, item, due = review_links.SUGGESTION, a.suggestion_id, None
+    else:
+        return []
+    return [
+        {"label": LINK_LABELS[c], "link": review_links.url(person.email, kind, item, due, do=c)}
+        for c in review_links.choices(who, kind)
+    ]
+
+
 def send(db: Session, p: Plan, review: WeeklyReview) -> int:
     s = get_settings()
     base = s.base_url.rstrip("/")
@@ -976,6 +1239,7 @@ def send(db: Session, p: Plan, review: WeeklyReview) -> int:
                 "hard": a.hard,
                 "overdue": a.overdue,
                 "documents": _sources_of(p, a, base),
+                "links": item_links(person, a),
             }
             for a in acts
         ]
@@ -1058,7 +1322,7 @@ def run_if_due(db: Session, *, now: datetime | None = None) -> int:
         return 0
     try:
         _read_inbox(db)
-        p = plan(db, now=now)
+        p = plan(db, now=now, save=True)
         p.suggestions = _look_for_missing_duties(db, now)
         sent = send(db, p, review)
         review.status, review.mode, review.note = "sent", p.mode, p.note

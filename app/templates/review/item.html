@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title if item else "Weekly review item" }}{% endblock %}
+{% block content %}
+<section class="card narrow">
+{% if not item %}
+  <h1>This link doesn't work</h1>
+  <p>{{ error }}</p>
+{% else %}
+  <p class="muted small">From the weekly review</p>
+  <h1>{{ item.title }}</h1>
+  {% if item.due %}<p class="muted">Due {{ item.due.strftime("%A, %B") }} {{ item.due.day }}, {{ item.due.year }}</p>{% endif %}
+  {% if item.details %}<p>{{ item.details }}</p>{% endif %}
+  {% if message %}<p class="flash" role="status">{{ message }}</p>{% endif %}
+  {% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
+
+  {% if item.state != "open" %}
+  <p>
+    {% if item.state == "done" %}Marked done{% elif item.state == "added" %}Added to the calendar{% elif item.state == "rejected" %}Marked not needed{% else %}Taken off the list{% endif %}{% if item.closed_by %} by {{ item.closed_by }}{% endif %}{% if item.closed_on %} on {{ item.closed_on.strftime("%B") }} {{ item.closed_on.day }}{% endif %}.
+  </p>
+  {% if item.note %}<p class="muted">“{{ item.note }}”</p>{% endif %}
+  <p class="muted small">It won't come up in the weekly review again. To undo it, use the Duties page.</p>
+  {% else %}
+  <form method="post" action="/review/items/{{ token }}">
+    {{ csrf_input(request) }}
+    {% if "done" in item.choices %}
+    <label>Anything to note? <span class="muted small">(optional)</span>
+      <input type="text" name="note" maxlength="500" placeholder="Sent to owners by email in August">
+    </label>
+    {% endif %}
+    {% for c in item.choices %}
+    <button name="choice" value="{{ c }}" class="{{ 'primary' if c == chosen else '' }}">{{ labels[c] }}</button>
+    {% endfor %}
+  </form>
+  <p class="muted small">Sent to {{ item.sent_to }}. Each choice is recorded with that address and can be undone on the Duties page.</p>
+  {% endif %}
+{% endif %}
+</section>
+{% endblock %}

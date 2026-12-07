@@ -7,7 +7,8 @@
   <li style="margin-bottom:14px"><strong>{{ i.title }}</strong>{% if i.due %} <span style="color:#5b6475">({% if i.overdue %}<strong style="color:#b42318">overdue</strong>, was due{% else %}due{% endif %} {{ i.due }}{% if i.hard %}, <strong>hard deadline</strong>{% endif %})</span>{% endif %}<br>
   {{ i.action }}
   {% if i.why %}<br><span style="font-size:13px;color:#5b6475">Why you: {{ i.why }}</span>{% endif %}
-  {% for d in i.documents %}<br><span style="font-size:13px">From <a href="{{ d.link }}">{{ d.title }}</a></span>{% endfor %}</li>
+  {% for d in i.documents %}<br><span style="font-size:13px">From <a href="{{ d.link }}">{{ d.title }}</a></span>{% endfor %}
+  {% if i.links %}<br><span style="font-size:13px">{% for l in i.links %}<a href="{{ l.link }}">{{ l.label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</li>
 {% endfor %}
 </ol>
 {% if suggestions %}
@@ -19,5 +20,5 @@
 </ul>
 <p style="font-size:13px"><a href="{{ suggestions_link }}">Add or dismiss them on the Duties page</a>.</p>
 {% endif %}
-<p style="font-size:13px;color:#5b6475">Done one already, early or late? Mark it done on the duty calendar and it won't come up again. This review goes out on {{ weekday }}s, and only when something needs you. <a href="{{ link }}">See the duty calendar</a>.</p>
+<p style="font-size:13px;color:#5b6475">Done one already, early or late? Use its Mark done link, with a note if you like, and it won't come up again. This review goes out on {{ weekday }}s, and only when something needs you. <a href="{{ link }}">See the duty calendar</a>.</p>
 {% endblock %}

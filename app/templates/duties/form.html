@@ -10,7 +10,7 @@
   <form method="post" action="{{ '/duties/%d' % duty.id if duty else '/duties' }}">
     {{ csrf_input(request) }}
     {% if suggestion %}<input type="hidden" name="suggestion_id" value="{{ suggestion.id }}">
-    <p class="muted small">{% if suggestion.source == "minutes" %}{{ suggestion.why }} Change who, when or the wording if you need to, then save.{% else %}Suggested because: {{ suggestion.why }} Check the date and details before you save.{% endif %}</p>{% endif %}
+    <p class="muted small">{% if suggestion.source in ("minutes", "review") %}{{ suggestion.why }} Change who, when or the wording if you need to, then save.{% else %}Suggested because: {{ suggestion.why }} Check the date and details before you save.{% endif %}</p>{% endif %}
     <label>Title <input name="title" maxlength="200" value="{{ v.title or '' }}" required></label>
     <label>Details <textarea name="details" rows="3" maxlength="5000">{{ v.details or '' }}</textarea></label>
     {% set cur = (v.owners or '')|trim %}

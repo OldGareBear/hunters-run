@@ -552,12 +552,12 @@ def import_rows(db: Session, rows: list[DutyFields], *, by: User) -> tuple[int, 
     return added, updated
 
 
-def save(db: Session, f: DutyFields, *, by: User, duty: Duty | None = None) -> Duty:
+def save(db: Session, f: DutyFields, *, by: User | None, duty: Duty | None = None) -> Duty:
     clash = db.scalar(select(Duty).where(Duty.title.ilike(f.title)))
     if clash is not None and (duty is None or clash.id != duty.id):
         raise DutyError(f'There is already a duty called "{clash.title}".')
     if duty is None:
-        duty = Duty(created_by_id=by.id)
+        duty = Duty(created_by_id=by.id if by else None)
         db.add(duty)
     _apply(duty, f)
     return duty
@@ -694,6 +694,7 @@ def next_due(duty: Duty, today: date, done: Marked | None = None) -> date | None
 
 
 MARK_AHEAD_DAYS = 366 * 2
+MAX_NOTE = 500  # what someone says about a duty they marked done
 
 
 def can_mark(duty: Duty, due: date, today: date) -> bool:
@@ -704,13 +705,31 @@ def can_mark(duty: Duty, due: date, today: date) -> bool:
     return next(occurrences(duty, due, due), None) == due
 
 
-def mark_done(db: Session, duty: Duty, due: date, *, by: User, today: date) -> DutyInstance:
+def mark_done(
+    db: Session,
+    duty: Duty,
+    due: date,
+    *,
+    by: User | None,
+    today: date,
+    by_email: str = "",
+    note: str = "",
+) -> DutyInstance:
+    """Mark one due date done. `by` is the person; from the weekly review email, an
+    address with no account (a management notify address) is `by_email` instead. `note`
+    is what they said about it, if anything."""
     if not can_mark(duty, due, today):
         raise DutyError("That isn't one of this duty's due dates.")
     row = db.scalar(select(DutyInstance).where(DutyInstance.duty_id == duty.id,
                                                DutyInstance.due == due))  # fmt: skip
     if row is None:
-        row = DutyInstance(duty_id=duty.id, due=due, completed_by_id=by.id)
+        row = DutyInstance(
+            duty_id=duty.id,
+            due=due,
+            completed_by_id=by.id if by else None,
+            completed_by_email="" if by else by_email[:320],
+            note=note.strip()[:MAX_NOTE],
+        )
         db.add(row)
     return row
 
