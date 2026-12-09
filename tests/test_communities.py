@@ -215,6 +215,7 @@ SECURED_BY = (
     "0037_access_tokens",
     "0038_oauth",
     "0039_polls",
+    "0042_board_meetings",
 )
 
 

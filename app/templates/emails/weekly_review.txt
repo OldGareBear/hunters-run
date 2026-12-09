@@ -3,6 +3,8 @@
 {% endif %}{% if name %}Hi {{ name }},
 
 {% endif %}Here's what needs you over the next few weeks.
+
+Duties
 {% for i in items %}
 
 {{ loop.index }}. {{ i.title }}{% if i.due %} ({% if i.overdue %}overdue, was due{% else %}due{% endif %} {{ i.due }}{% if i.hard %}, hard deadline{% endif %}){% endif %}
@@ -11,7 +13,14 @@
 {% endif %}{% for d in i.documents %}   From: {{ d.title }} {{ d.link }}
 {% endfor %}{% for l in i.links %}   {{ l.label }}: {{ l.link }}
 {% endfor %}{% endfor %}
-{% if suggestions %}
+{% if meetings %}
+
+Upcoming meetings and events
+{% for m in meetings %}
+- {{ m.when }}: {{ m.title }}{% if m.board_only %} (board only){% endif %}{% if m.where %}, {{ m.where }}{% endif %}{% if m.note %}. {{ m.note }}{% endif %}
+{% endfor %}
+See them all: {{ calendar_link }}
+{% endif %}{% if suggestions %}
 
 Possibly missing from the duty calendar
 {% for x in suggestions %}

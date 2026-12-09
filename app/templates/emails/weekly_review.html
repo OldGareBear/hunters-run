@@ -3,6 +3,7 @@
 {% if copy_of %}<p style="font-size:13px;color:#5b6475;border-left:3px solid #d0d5dd;padding-left:10px">A copy of the weekly review email for {{ copy_of }}, sent to you only. Its links work for you.</p>{% endif %}
 {% if name %}<p>Hi {{ name }},</p>{% endif %}
 <p>Here's what needs you over the next few weeks.</p>
+<p style="margin-top:18px"><strong>Duties</strong></p>
 <ol style="padding-left:20px">
 {% for i in items %}
   <li style="margin-bottom:14px"><strong>{{ i.title }}</strong>{% if i.due %} <span style="color:#5b6475">({% if i.overdue %}<strong style="color:#b42318">overdue</strong>, was due{% else %}due{% endif %} {{ i.due }}{% if i.hard %}, <strong>hard deadline</strong>{% endif %})</span>{% endif %}<br>
@@ -12,6 +13,15 @@
   {% if i.links %}<br><span style="font-size:13px">{% for l in i.links %}<a href="{{ l.link }}">{{ l.label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</li>
 {% endfor %}
 </ol>
+{% if meetings %}
+<p style="margin-top:18px"><strong>Upcoming meetings and events</strong></p>
+<ul style="padding-left:20px">
+{% for m in meetings %}
+  <li style="margin-bottom:6px">{{ m.when }}: {{ m.title }}{% if m.board_only %} <span style="color:#5b6475">(board only)</span>{% endif %}{% if m.where %}<span style="color:#5b6475">, {{ m.where }}</span>{% endif %}{% if m.note %}<br><span style="font-size:13px;color:#b42318">{{ m.note }}</span>{% endif %}</li>
+{% endfor %}
+</ul>
+<p style="font-size:13px"><a href="{{ calendar_link }}">See them all</a>.</p>
+{% endif %}
 {% if suggestions %}
 <p style="margin-top:18px"><strong>Possibly missing from the duty calendar</strong></p>
 <ul style="padding-left:20px">

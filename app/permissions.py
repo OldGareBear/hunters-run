@@ -82,6 +82,9 @@ class Perm(StrEnum):
     HEAD_STARTS = "head_starts"
     # Put a question to the owners as an anonymous poll, and close one early.
     POLLS_CREATE = "polls.create"
+    # See the board's own meetings, connect the board's calendar, and see the note sent
+    # before each meeting. Board only: its meetings and the note are board material.
+    BOARD_CALENDAR = "board_calendar"
     # Vote in a poll (owners: homeowners and the board). Everyone signed in can see
     # polls, and the results once a poll closes.
     POLLS_VOTE = "polls.vote"
@@ -111,6 +114,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.HEAD_STARTS,
             Perm.POLLS_CREATE,
             Perm.POLLS_VOTE,  # board members are homeowners too
+            Perm.BOARD_CALENDAR,
         }
     ),
     Role.MANAGEMENT: frozenset(

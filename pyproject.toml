@@ -26,6 +26,7 @@ dependencies = [
     "httpx>=0.27",
     "itsdangerous>=2.2",
     "tzdata>=2024.1",
+    "python-dateutil>=2.8",  # repeating meetings in a board's calendar feed
 ]
 
 [project.optional-dependencies]

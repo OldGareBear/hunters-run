@@ -81,8 +81,18 @@ def enqueue(
 # Weekly reviews quote board-only or management-only documents; the review page keeps
 # what was sent, for admins.
 # A submitted form is kept as the submission itself, and a head start's email to the
-# board on its item (it may quote board-only documents).
-UNKEPT_KINDS = ("invite", "reset", "escalation", "weekly", "form", "setup_help", "head_start")
+# board on its item (it may quote board-only documents). The note before a board meeting
+# sums up homeowners' email, which the Inbox page keeps.
+UNKEPT_KINDS = (
+    "invite",
+    "reset",
+    "escalation",
+    "weekly",
+    "form",
+    "setup_help",
+    "head_start",
+    "meeting_brief",
+)
 
 
 # Mail to everyone that a person can turn off on their account page (announcements, and a

@@ -1,7 +1,7 @@
 """Background worker: for every community, reads the inbox people cc (and indexes its
-threads for Hunter), runs the weekly
-review, delivers the email outbox, syncs the document stores, sorts new documents into
-the taxonomy and prunes expired rows.
+threads for Hunter), reads the board's own calendar, runs the weekly review, sends the
+note before each board meeting, delivers the email outbox, syncs the document stores,
+sorts new documents into the taxonomy and prunes expired rows.
 
 Run: python -m app.worker            (loops forever)
      python -m app.worker --once     (one pass, e.g. from cron)
@@ -74,6 +74,35 @@ def maybe_run_weekly_review(db, now: float, *, force: bool = False) -> None:
         return
     if queued:
         log.info("weekly review: queued %d emails", queued)
+
+
+def maybe_sync_board_calendar(db) -> None:
+    """Read the board's own calendar once every BOARD_CALENDAR_SYNC_DAYS (kept in the
+    database, so it holds across restarts and several workers)."""
+    from app.services import board_meetings
+
+    try:
+        result = board_meetings.sync_if_due(db)
+    except Exception:  # an unreadable calendar mustn't stop email delivery
+        db.rollback()
+        log.exception("reading the board's calendar failed")
+        return
+    if result:
+        log.info("board calendar: %s", result)
+
+
+def maybe_send_meeting_briefs(db) -> None:
+    """Send the note before any board meeting it's due for (in the hour or two before)."""
+    from app.services import meeting_briefs
+
+    try:
+        queued = meeting_briefs.run_if_due(db)
+    except Exception:
+        db.rollback()
+        log.exception("the note before a board meeting failed")
+        return
+    if queued:
+        log.info("meeting brief: queued %d emails", queued)
 
 
 def maybe_read_inbox(db) -> None:
@@ -269,7 +298,9 @@ def _run_once(*, force_sync: bool) -> int:
     try:
         maybe_read_inbox(db)
         maybe_index_email(db)
+        maybe_sync_board_calendar(db)
         maybe_run_weekly_review(db, time.monotonic(), force=force_sync)
+        maybe_send_meeting_briefs(db)
         maybe_trial_emails(db)
         maybe_start_head_starts(db)
         sent = deliver_pending(db)

@@ -40,6 +40,7 @@ def index(request: Request, user: User = Depends(require_user), db: Session = De
         upcoming=svc.upcoming(db, today),
         events=events,
         may_manage=may_manage,
+        may_see_board=has_perm(user, Perm.BOARD_CALENDAR),
         kinds=svc.KINDS,
         time_label=svc.time_label,
         repeat_label=svc.repeat_label,

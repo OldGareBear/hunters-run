@@ -181,6 +181,28 @@ def community_for_scope(scope) -> int | None:
 # --- Changes (the CLI) ---------------------------------------------------------------
 
 
+def set_secret(db, community_id: int, name: str, value: str) -> None:
+    """Save one of a community's own secrets, or clear it with an empty value. The
+    caller commits; this process's copy of the settings is cleared straight away."""
+    from app.models import Community
+    from app.security.secretbox import seal, unseal
+
+    if name not in COMMUNITY_SECRETS:
+        raise ValueError(f"{name!r} isn't a community secret")
+    row = db.get(Community, community_id)
+    if row is None:
+        raise ValueError(f"no community {community_id}")
+    ctx = secrets_context(community_id)
+    values = unseal(row.secrets, ctx)
+    if value:
+        values[name] = value
+    else:
+        values.pop(name, None)
+    row.secrets = seal(values, ctx) if values else ""
+    db.flush()
+    clear_cache()
+
+
 def parse_setting(item: str) -> tuple[str, str]:
     key, sep, value = item.partition("=")
     key = key.strip().lower()

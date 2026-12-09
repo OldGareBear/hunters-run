@@ -1,0 +1,28 @@
+{% extends "_layout.html" %}
+{% block body %}
+{% if sample %}<p style="font-size:13px;color:#5b6475;border-left:3px solid #d0d5dd;padding-left:10px">A sample with made-up items, sent to you only. The real note goes to every board member before each meeting.</p>{% endif %}
+{% if name %}<p>Hi {{ name }},</p>{% endif %}
+<p>Before <strong>{{ meeting }}</strong> ({{ when }}): what homeowners asked or raised since {{ since }}.</p>
+{% if not open_items and not answered_items %}<p>Nothing new from homeowners in the board's email since then.</p>{% endif %}
+{% if open_items %}
+<p style="margin-top:18px"><strong>Still open</strong></p>
+<ol style="padding-left:20px">
+{% for i in open_items %}
+  <li style="margin-bottom:14px"><strong>{{ i.topic }}</strong> <span style="color:#5b6475">({{ i.raised_by }})</span><br>
+  {{ i.summary }}
+  {% if i.links %}<br><span style="font-size:13px">{% for l in i.links %}<a href="{{ l }}">Read the thread</a>{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</li>
+{% endfor %}
+</ol>
+{% endif %}
+{% if answered_items %}
+<p style="margin-top:18px"><strong>Already answered</strong></p>
+<ul style="padding-left:20px">
+{% for i in answered_items %}
+  <li style="margin-bottom:8px">{{ i.topic }} <span style="color:#5b6475">({{ i.raised_by }})</span><br><span style="font-size:13px;color:#5b6475">{{ i.summary }}</span>
+  {% if i.links %}<br><span style="font-size:13px">{% for l in i.links %}<a href="{{ l }}">Read the thread</a>{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if plain %}<p style="font-size:13px;color:#5b6475">{% if note %}{{ note }} {% endif %}These are the emails from people outside the board and management, by thread.</p>{% endif %}
+<p style="font-size:13px;color:#5b6475">Every board member gets this same note, put together from the board's email, so everyone starts the meeting knowing the same things. <a href="{{ inbox_link }}">The emails themselves are on the Inbox page</a>.</p>
+{% endblock %}
