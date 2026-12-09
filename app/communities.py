@@ -181,6 +181,14 @@ def community_for_scope(scope) -> int | None:
 # --- Changes (the CLI) ---------------------------------------------------------------
 
 
+def can_keep_secrets() -> bool:
+    """Whether this deployment can seal a community's own secrets (it needs
+    SECRETS_ENCRYPTION_KEY)."""
+    from app.security.secretbox import available
+
+    return available()
+
+
 def set_secret(db, community_id: int, name: str, value: str) -> None:
     """Save one of a community's own secrets, or clear it with an empty value. The
     caller commits; this process's copy of the settings is cleared straight away."""

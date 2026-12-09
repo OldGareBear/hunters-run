@@ -190,6 +190,27 @@ def test_connecting_from_the_page(client_for, db, monkeypatch, open_meeting):
     assert db.scalar(select(func.count(BoardMeeting.id))) == 0
 
 
+def test_without_a_sealing_key_the_page_says_so(client_for, db, monkeypatch):
+    """A deployment with no SECRETS_ENCRYPTION_KEY can't keep the address: the page
+    says what's missing and saving explains it, rather than failing."""
+    from app.security import secretbox
+
+    def no_key():
+        raise secretbox.SecretsUnavailable("SECRETS_ENCRYPTION_KEY isn't set")
+
+    fetched = []
+    monkeypatch.setattr(secretbox, "_key", no_key)
+    monkeypatch.setattr(calendar_feed, "fetch", lambda url, **kw: fetched.append(url) or FEED)
+    board = client_for(Role.BOARD, "board@example.com")
+    page = board.get("/board-meetings").text
+    assert "SECRETS_ENCRYPTION_KEY" in page and "Save and read it" not in page
+
+    resp = board.post_form("/board-meetings/connect", {"address": SECRET})
+    assert resp.status_code == 303 and not fetched
+    communities.clear_cache()
+    assert not svc.configured()
+
+
 def test_only_the_board_has_the_page(client_for, db):
     for role in (Role.HOMEOWNER, Role.MANAGEMENT):
         other = client_for(role, f"{role.value}@example.com")

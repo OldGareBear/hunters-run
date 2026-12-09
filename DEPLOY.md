@@ -508,7 +508,29 @@ To stop it, delete the two variables and run the Deploy workflow, then run step 
 
 ### 20. A board's own calendar, and the note before each meeting
 
-Nothing to set up here: each association does this from its own **Board meetings** page (linked from the Calendar page, board members and admins only).
+Each association does this from its own **Board meetings** page (linked from the Calendar page, board members and admins only). The page keeps the calendar's address sealed, which needs `SECRETS_ENCRYPTION_KEY` in the portal's secret; until it's there, the page says so and won't save an address. If the page says so, add it once, in AWS CloudShell (us-east-1):
+
+1. Make a key and copy what it prints:
+   ```
+   python3 -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+   ```
+2. Copy the secret into a file and open it:
+   ```
+   aws secretsmanager get-secret-value --region us-east-1 --secret-id hoa-portal/production \
+     --query SecretString --output text > ~/hoa-secret.json
+   nano ~/hoa-secret.json
+   ```
+   Add a line `"SECRETS_ENCRYPTION_KEY": "...",` after the opening `{`, with the key from step 1, then save with Ctrl+O and Enter and quit with Ctrl+X.
+3. Check it, store it and remove the file:
+   ```
+   python3 -m json.tool ~/hoa-secret.json > /dev/null && echo OK
+   aws secretsmanager put-secret-value --region us-east-1 \
+     --secret-id hoa-portal/production --secret-string file://$HOME/hoa-secret.json
+   rm ~/hoa-secret.json
+   ```
+4. Run the **Deploy** workflow from the Actions tab, so the functions read the new secret.
+
+Keep that key as it is from then on: everything sealed with it (calendar addresses, a community's own mail passwords) opens only with the same key.
 
 A board member pastes the private address of the calendar the board's meetings are on. In Google Calendar on a computer it's under Settings, the calendar's own settings, **Integrate calendar**, **Secret address in iCal format**; Outlook calls it the ICS link under **Publish a calendar**. The portal reads it once to check it's a calendar, keeps it sealed with the association's other secrets (never shown again, never in the audit log) and reads it again once a week on the hourly pass: meetings it doesn't have are added as board-only meetings, moved ones move and called-off ones are dropped. A meeting that is already on the community calendar (the same day, about the same time) is linked, not listed twice, and the community calendar owners see is never changed from here. Board members' weekly duties emails list the meetings coming up in a section of their own; management's list the community calendar only.
 

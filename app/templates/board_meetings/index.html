@@ -59,6 +59,9 @@
   <form method="post" action="/board-meetings/disconnect" class="inline" data-confirm="Disconnect the board's calendar? The meetings read from it come off this page.">{{ csrf_input(request) }}<button class="button">Disconnect</button></form>
   <details><summary class="small">Use a different calendar address</summary>
   {% endif %}
+  {% if not page.calendar.can_save %}
+  <p class="small bad">This portal can't keep a calendar address sealed yet, so it can't save one. Whoever runs the portal needs to add SECRETS_ENCRYPTION_KEY to its settings first; the deploy guide's step on a board's calendar says how.</p>
+  {% else %}
   <form method="post" action="/board-meetings/connect">{{ csrf_input(request) }}
     {% if not page.calendar.connected %}<p class="small">Connect the calendar the board's meetings are on, and the portal keeps this page, the duties emails and the note before each meeting up to date with it.</p>{% endif %}
     <label for="address">The calendar's private address</label>
@@ -66,6 +69,7 @@
     <p class="muted small">In Google Calendar on a computer: Settings, then the calendar under "Settings for my calendars", then "Integrate calendar", and copy the "Secret address in iCal format". Outlook calls it the ICS link under "Publish a calendar". The address works like a password, so it's kept sealed and never shown again.</p>
     <button class="button primary">Save and read it</button>
   </form>
+  {% endif %}
   {% if page.calendar.connected %}</details>{% endif %}
 </section>
 {% endblock %}
