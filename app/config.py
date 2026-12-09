@@ -359,6 +359,30 @@ class Settings(BaseSettings):
     weekly_review_max_chars: int = Field(default=60_000, ge=5_000, le=400_000)
     weekly_review_max_tokens: int = Field(default=4000, ge=500, le=32_000)
 
+    # --- The board's own calendar and the note before each meeting ---------------
+    # The private calendar address (an iCalendar feed) of the calendar the board's
+    # meetings are on: Google Calendar's "Secret address in iCal format", Outlook's ICS
+    # link and the like. A board member saves it on the Board meetings page; it's sealed
+    # with the community's other secrets. Once a week the portal reads it, adds meetings
+    # it doesn't have yet (as board-only meetings), moves the ones that moved and drops
+    # the ones called off (app/services/board_meetings.py).
+    board_calendar_url: str = _secret()
+    board_calendar_sync_days: int = Field(default=7, ge=1, le=31)
+    board_calendar_days_ahead: int = Field(default=120, ge=14, le=400)
+    # A meeting from the calendar is the same as one already on the portal's calendar
+    # when it's on the same day and starts within this many minutes of it, or overlaps it.
+    board_calendar_match_minutes: int = Field(default=90, ge=0, le=720)
+    # Before each board meeting, the board's email is read for what homeowners asked or
+    # raised since the last note, and every board member gets the same summary
+    # (app/services/meeting_briefs.py). The portal checks hourly, so it goes between
+    # MEETING_BRIEF_MINUTES_BEFORE and an hour more before the meeting.
+    meeting_brief_enabled: bool = True
+    meeting_brief_minutes_before: int = Field(default=60, ge=15, le=24 * 60)
+    meeting_brief_lookback_days: int = Field(default=35, ge=1, le=120)
+    meeting_brief_max_chars: int = Field(default=60_000, ge=5_000, le=400_000)
+    # The weekly duties email lists the meetings and events this many days ahead.
+    weekly_review_meeting_days: int = Field(default=14, ge=1, le=60)
+
     # --- Sorting documents into the taxonomy -----------------------------------
     # Each worker pass sorts up to DOC_SORTING_PER_PASS waiting documents (new, changed,
     # or sorted with an older taxonomy), DOC_SORTING_BATCH to a request to the assistant,
@@ -668,12 +692,19 @@ COMMUNITY_FIELDS = frozenset(
         "weekly_review_lookahead_days",
         "weekly_review_document_days",
         "weekly_review_minutes_days",
+        "weekly_review_meeting_days",
+        "board_calendar_sync_days",
+        "board_calendar_days_ahead",
+        "board_calendar_match_minutes",
+        "meeting_brief_enabled",
+        "meeting_brief_minutes_before",
+        "meeting_brief_lookback_days",
     }
 )
 
 
 # A community's own passwords. Set with `set-community-secret`; sealed in communities.secrets.
-COMMUNITY_SECRETS = frozenset({"smtp_password", "inbox_app_password"})
+COMMUNITY_SECRETS = frozenset({"smtp_password", "inbox_app_password", "board_calendar_url"})
 
 # What a community other than the first never borrows from the deployment: who it is, where
 # it lives, who hears from it, and its mail and inbox credentials. Unset, these are the
@@ -689,6 +720,7 @@ NOT_INHERITED = frozenset(
         "smtp_password",
         "inbox_address",
         "inbox_app_password",
+        "board_calendar_url",
     }
 )
 

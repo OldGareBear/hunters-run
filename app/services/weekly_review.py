@@ -1265,8 +1265,41 @@ def email_for(
         "weekday": s.weekly_review_day.capitalize(),
         "suggestions": _suggestions_for(db, p, person),
         "suggestions_link": f"{base}/duties#suggestions",
+        "meetings": meetings_for(db, person),
+        "calendar_link": f"{base}/board-meetings" if _sees_board(person) else f"{base}/calendar",
         "copy_of": f"{person.label} at {person.email}" if reader else "",
     }
+
+
+def _sees_board(person: Person) -> bool:
+    return person.role in (Role.ADMIN.value, Role.BOARD.value)
+
+
+def _clock(at: datetime) -> str:
+    return at.strftime("%-I:%M %p").replace(":00 ", " ")
+
+
+def meetings_for(db: Session, person: Person, today: date | None = None) -> list[dict]:
+    """The meetings and events coming up, for the email's own section (they aren't
+    duties). Board members and admins see the board's own meetings too; management sees
+    the community calendar everyone sees."""
+    from app.services import board_meetings
+
+    today = today or datetime.now(tz()).date()
+    days = get_settings().weekly_review_meeting_days
+    out = []
+    for m in board_meetings.upcoming(db, today, days, board=_sees_board(person)):
+        where = ", ".join(x for x in (m.location, "online" if m.online_link else "") if x)
+        out.append(
+            {
+                "title": m.title,
+                "when": f"{m.starts_at:%a %b} {m.starts_at.day}, {_clock(m.starts_at)}",
+                "where": where,
+                "board_only": m.board_only,
+                "note": m.note,
+            }
+        )
+    return out
 
 
 def send(db: Session, p: Plan, review: WeeklyReview) -> int:

@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Board meetings{% endblock %}
+{% macro clock(at) %}{{ at.strftime("%-I:%M %p").replace(":00 ", " ") }}{% endmacro %}
+{% block content %}
+<div class="head-row"><h1>Board meetings</h1><a class="button" href="/calendar">Community calendar</a></div>
+<p class="muted">The board's meetings for the next four months, from the community calendar and the board's own calendar. Meetings marked board only are on the board's calendar and nowhere owners can see. Only the board sees this page.</p>
+
+{% for c in page.cancelled %}{% if loop.first %}<section class="card"><h2>Called off on the board's calendar</h2><ul>{% endif %}
+  <li>{{ c.title }}, {{ c.starts_at.strftime("%a %b") }} {{ c.starts_at.day }} at {{ clock(c.starts_at) }}</li>
+{% if loop.last %}</ul></section>{% endif %}{% endfor %}
+
+{% set ns = namespace(month="") %}
+{% for m in page.meetings %}
+  {% set month = m.day.strftime("%B %Y") %}
+  {% if month != ns.month %}{% if not loop.first %}</section>{% endif %}<section class="card"><h2>{{ month }}</h2>{% set ns.month = month %}{% endif %}
+  <div class="event">
+    <div class="event-when"><strong>{{ m.starts_at.strftime("%a %b") }} {{ m.day.day }}</strong><div class="muted small">{{ clock(m.starts_at) }}{% if m.ends_at %} to {{ clock(m.ends_at) }}{% endif %}</div></div>
+    <div class="event-what">
+      <strong>{{ m.title }}</strong>{% if m.board_only %} <span class="pill">Board only</span>{% endif %}
+      {% if m.location %}<div class="small">{{ m.location }}</div>{% endif %}
+      {% if m.online_link %}<div class="small"><a href="{{ m.online_link }}" rel="noopener noreferrer" target="_blank">Join online</a></div>{% endif %}
+      {% if m.note %}<div class="small bad">{{ m.note }}</div>{% endif %}
+      {% if m.event_id %}<div class="small"><a href="/calendar/{{ m.event_id }}.ics">Add to my calendar</a></div>{% endif %}
+    </div>
+  </div>
+  {% if loop.last %}</section>{% endif %}
+{% else %}
+<section class="card"><p class="muted">No meetings in the next four months{% if not page.calendar.connected %}. Connect the board's calendar below to bring its meetings in{% endif %}.</p></section>
+{% endfor %}
+
+<section class="card">
+  <h2>The note before each meeting</h2>
+  {% if page.briefs_on %}
+  <p class="small">About {{ page.minutes_before }} minutes before each board meeting, every board member gets the same email: the questions and concerns homeowners raised in the board's email since the last note, each linked to its thread on the Inbox page. That way everyone on the board starts the meeting knowing the same things.</p>
+  {% else %}
+  <p class="small muted">The note before each meeting is turned off for this community.</p>
+  {% endif %}
+  <form method="post" action="/board-meetings/sample">{{ csrf_input(request) }}<button class="button">Email me a sample</button> <span class="muted small">Made-up items, to you only.</span></form>
+  {% if page.briefs %}
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Meeting</th><th>Note</th></tr></thead>
+    <tbody>{% for b in page.briefs %}
+      <tr><td>{{ b.meeting }}<div class="muted small">{{ b.starts_at.strftime("%b") }} {{ b.starts_at.day }}, {{ clock(b.starts_at) }}</div></td>
+      <td class="small">{% if b.status == "sent" %}Sent to {{ b.emails }} board member{{ "s" if b.emails != 1 }}, {{ b.items }} item{{ "s" if b.items != 1 }}{% if b.mode == "plain" %} (plain version){% endif %}{% elif b.status == "covered" %}Not sent: the note before an earlier meeting that day covered it{% elif b.status == "failed" %}Didn't go: {{ b.note }}{% else %}Being sent{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  </div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>The board's calendar</h2>
+  {% if page.calendar.connected %}
+  <p class="small">Connected to a calendar at <strong>{{ page.calendar.where }}</strong>. The portal reads it every {{ page.sync_days }} day{{ "s" if page.sync_days != 1 }}: it adds meetings it doesn't have, moves the ones that moved and drops the ones called off. It never changes the community calendar owners see.</p>
+  {% if page.calendar.last_read_at %}<p class="small muted">Last read {{ page.calendar.last_read_at.strftime("%b") }} {{ page.calendar.last_read_at.day }} at {{ clock(page.calendar.last_read_at) }}: {{ page.calendar.read }} meeting{{ "s" if page.calendar.read != 1 }}{% if page.calendar.linked %}, {{ page.calendar.linked }} also on the community calendar{% endif %}.</p>{% endif %}
+  {% if page.calendar.last_error %}<p class="small bad">The last read didn't work: {{ page.calendar.last_error }}</p>{% endif %}
+  <form method="post" action="/board-meetings/sync" class="inline">{{ csrf_input(request) }}<button class="button">Read it now</button></form>
+  <form method="post" action="/board-meetings/disconnect" class="inline" data-confirm="Disconnect the board's calendar? The meetings read from it come off this page.">{{ csrf_input(request) }}<button class="button">Disconnect</button></form>
+  <details><summary class="small">Use a different calendar address</summary>
+  {% endif %}
+  <form method="post" action="/board-meetings/connect">{{ csrf_input(request) }}
+    {% if not page.calendar.connected %}<p class="small">Connect the calendar the board's meetings are on, and the portal keeps this page, the duties emails and the note before each meeting up to date with it.</p>{% endif %}
+    <label for="address">The calendar's private address</label>
+    <input id="address" name="address" type="password" autocomplete="off" spellcheck="false" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" required>
+    <p class="muted small">In Google Calendar on a computer: Settings, then the calendar under "Settings for my calendars", then "Integrate calendar", and copy the "Secret address in iCal format". Outlook calls it the ICS link under "Publish a calendar". The address works like a password, so it's kept sealed and never shown again.</p>
+    <button class="button primary">Save and read it</button>
+  </form>
+  {% if page.calendar.connected %}</details>{% endif %}
+</section>
+{% endblock %}

@@ -910,6 +910,57 @@ class Event(CommunityOwned, Base):
     updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
 
 
+class BoardMeeting(CommunityOwned, Base):
+    """One dated meeting read from the board's own calendar (its private calendar
+    address; app/services/board_meetings.py). Board only: these are never on the
+    community calendar everyone sees. A meeting the portal's calendar already has (the
+    open board meeting, on the same day at about the same time) is kept here too, with
+    `event_id` naming it, so it is not listed twice.
+
+    `key` is the feed's event and original date: it stays the same when a meeting is
+    moved. A meeting gone from the feed (called off, or deleted) is kept as "cancelled"
+    while its date is still ahead, so the board can see what changed."""
+
+    __tablename__ = "board_meetings"
+    __table_args__ = (UniqueConstraint("community_id", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(300))
+    title: Mapped[str] = mapped_column(String(200))
+    starts_at: Mapped[datetime] = _ts(index=True)
+    ends_at: Mapped[datetime] = _ts()
+    location: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    online_link: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    status: Mapped[str] = mapped_column(String(20), default="scheduled")  # scheduled|cancelled
+    # The portal calendar event this is the same meeting as, if any.
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id", ondelete="SET NULL"))
+    first_seen_at: Mapped[datetime] = _ts(default=utcnow)
+    synced_at: Mapped[datetime] = _ts(default=utcnow)
+
+
+class MeetingBrief(CommunityOwned, Base):
+    """The note to the whole board before one meeting, summing up what homeowners asked
+    or raised in the board's email (app/services/meeting_briefs.py). The unique meeting
+    key is what stops a second worker sending it twice. Only counts are kept here: what
+    the note said is in the emails themselves."""
+
+    __tablename__ = "meeting_briefs"
+    __table_args__ = (UniqueConstraint("community_id", "meeting_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # "event:<id>:<YYYY-MM-DD>" for a portal calendar meeting, "feed:<key>" otherwise.
+    meeting_key: Mapped[str] = mapped_column(String(320))
+    title: Mapped[str] = mapped_column(String(200))
+    starts_at: Mapped[datetime] = _ts()
+    status: Mapped[str] = mapped_column(String(20), default="running")  # running|sent|failed
+    mode: Mapped[str] = mapped_column(String(20), default="")  # model|plain
+    emails: Mapped[int] = mapped_column(Integer, default=0)
+    items: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(Text, default="")
+    started_at: Mapped[datetime] = _ts(default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class DutyReminder(CommunityOwned, Base):
     """One reminder sent for one occurrence of a duty, by the previous release's fixed
     reminders. No longer written; kept so that release can still run."""

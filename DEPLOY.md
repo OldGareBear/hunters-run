@@ -506,6 +506,14 @@ To check it works, send an email from a board member's own address to the associ
 
 To stop it, delete the two variables and run the Deploy workflow, then run step 1's command with `board_email_domain=` (nothing after the `=`). Mail already filed stays in the portal on the usual 90-day schedule.
 
+### 20. A board's own calendar, and the note before each meeting
+
+Nothing to set up here: each association does this from its own **Board meetings** page (linked from the Calendar page, board members and admins only).
+
+A board member pastes the private address of the calendar the board's meetings are on. In Google Calendar on a computer it's under Settings, the calendar's own settings, **Integrate calendar**, **Secret address in iCal format**; Outlook calls it the ICS link under **Publish a calendar**. The portal reads it once to check it's a calendar, keeps it sealed with the association's other secrets (never shown again, never in the audit log) and reads it again once a week on the hourly pass: meetings it doesn't have are added as board-only meetings, moved ones move and called-off ones are dropped. A meeting that is already on the community calendar (the same day, about the same time) is linked, not listed twice, and the community calendar owners see is never changed from here. Board members' weekly duties emails list the meetings coming up in a section of their own; management's list the community calendar only.
+
+Before each board meeting, in the hour or two before it, the portal reads the board's email (step 10's inbox and step 19's address) and sends every active board member and admin the same note: what homeowners asked or raised since the last note, each linked to its thread on the Inbox page. Management and homeowners never get it. Turn it off for an association with `MEETING_BRIEF_ENABLED=false` (`python -m app.cli set-community SLUG MEETING_BRIEF_ENABLED=false`).
+
 ## Day to day
 
 - **Deploys** happen on every merge to `main`. A failed test stops the deploy before anything changes. After the image is built, the tasks function moves to the new code and runs the migrations; only then does the web function move. So a failed migration leaves the web pages on the previous code and the workflow fails; fix it and merge again. Until then the tasks function runs the new code against the old schema, and on Lambda it does all the email and Dropbox work: if the release touches a table the migration was meant to change, password resets, invitations, notifications and syncs may fail until the fix deploys.

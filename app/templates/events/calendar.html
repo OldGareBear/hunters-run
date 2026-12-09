@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Calendar{% endblock %}
 {% block content %}
-<div class="head-row"><h1>Calendar</h1>{% if may_manage %}<a class="button primary" href="/calendar/new">Add an event</a>{% endif %}</div>
+<div class="head-row"><h1>Calendar</h1><span>{% if may_see_board %}<a class="button" href="/board-meetings">Board meetings</a> {% endif %}{% if may_manage %}<a class="button primary" href="/calendar/new">Add an event</a>{% endif %}</span></div>
 <p class="muted">Open board meetings, the annual meeting and community events for the next six months. Use "Add to my calendar" to put one in your own calendar app; a repeating meeting comes with all its dates.</p>
 {% set ns = namespace(month="") %}
 {% for u in upcoming %}

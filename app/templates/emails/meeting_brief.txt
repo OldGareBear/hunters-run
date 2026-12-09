@@ -1,0 +1,22 @@
+{% if sample %}A sample with made-up items, sent to you only. The real note goes to every board member before each meeting.
+
+{% endif %}{% if name %}Hi {{ name }},
+
+{% endif %}Before {{ meeting }} ({{ when }}): what homeowners asked or raised since {{ since }}.
+{% if not open_items and not answered_items %}
+Nothing new from homeowners in the board's email since then.
+{% endif %}{% if open_items %}
+Still open
+{% for i in open_items %}
+{{ loop.index }}. {{ i.topic }} ({{ i.raised_by }})
+   {{ i.summary }}
+{% for l in i.links %}   Read the thread: {{ l }}
+{% endfor %}{% endfor %}{% endif %}{% if answered_items %}
+Already answered
+{% for i in answered_items %}
+- {{ i.topic }} ({{ i.raised_by }}): {{ i.summary }}
+{% for l in i.links %}  Read the thread: {{ l }}
+{% endfor %}{% endfor %}{% endif %}{% if plain %}
+{% if note %}{{ note }} {% endif %}These are the emails from people outside the board and management, by thread.
+{% endif %}
+Every board member gets this same note, put together from the board's email, so everyone starts the meeting knowing the same things. The emails themselves are on the Inbox page: {{ inbox_link }}
