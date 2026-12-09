@@ -41,6 +41,15 @@ def _key() -> bytes:
     return key
 
 
+def available() -> bool:
+    """Whether this deployment has a usable key, so secrets can be saved here."""
+    try:
+        _key()
+    except SecretsUnavailable:
+        return False
+    return True
+
+
 def seal(values: dict[str, str], context: str) -> str:
     if not values:
         return ""

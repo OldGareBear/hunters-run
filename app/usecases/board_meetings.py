@@ -31,6 +31,12 @@ from app.usecases.base import Actor, Done, UseCaseError
 
 DAYS_SHOWN = 120
 
+NO_KEY = (
+    "Not saved: this portal can't keep the address sealed yet. Whoever runs the portal "
+    "needs to add SECRETS_ENCRYPTION_KEY to its settings first (the deploy guide's step "
+    "on a board's calendar says how)."
+)
+
 
 @dataclass(frozen=True)
 class MeetingView:
@@ -55,6 +61,7 @@ class CancelledView:
 @dataclass(frozen=True)
 class CalendarStatus:
     connected: bool
+    can_save: bool  # the deployment can seal the address (SECRETS_ENCRYPTION_KEY is set)
     where: str  # the calendar's host, never its address
     last_read_at: datetime | None
     last_error: str
@@ -93,6 +100,7 @@ def _status(db: Session) -> CalendarStatus:
     summary = (state.last_summary if state else None) or {}
     return CalendarStatus(
         connected=svc.configured(),
+        can_save=communities.can_keep_secrets(),
         where=svc.calendar_label(),
         last_read_at=as_utc(state.last_finished_at).astimezone(tz())
         if state and state.last_finished_at
@@ -173,6 +181,8 @@ def connect(db: Session, actor: Actor, *, address: str, now: datetime | None = N
     """Save the board calendar's private address, after reading it once to check it's
     a calendar, and read its meetings in."""
     actor.require(Perm.BOARD_CALENDAR)
+    if not communities.can_keep_secrets():
+        raise UseCaseError(NO_KEY, code="secrets_unavailable")
     try:
         url = calendar_feed.clean_address(address)
         text = calendar_feed.fetch(url)
