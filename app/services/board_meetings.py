@@ -173,7 +173,7 @@ def sync(db: Session, *, now: datetime | None = None, fetcher: Fetcher | None = 
             state.last_error = str(exc)[:500]
             db.commit()
         raise
-    state.last_finished_at = utcnow()
+    state.last_finished_at = now  # the clock the read was run on, so tests can set it
     state.last_summary = asdict(result)
     state.last_error = ""
     db.commit()

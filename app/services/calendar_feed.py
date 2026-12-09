@@ -23,6 +23,7 @@ are left out.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -87,12 +88,46 @@ def public_host(host: str) -> bool:
     )
 
 
+class _HideAddresses(logging.Filter):
+    """The HTTP client logs every address it fetches. A calendar's private address
+    works like a password, so while one is being read its log lines show only the
+    host."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.secret: set[str] = set()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if self.secret and isinstance(record.args, tuple):
+            record.args = tuple(
+                f"{address_label(str(a))}/(private address)" if self._hides(str(a)) else a
+                for a in record.args
+            )
+        return True
+
+    def _hides(self, text: str) -> bool:
+        return any(text == u or (urlsplit(u).path or u) in text for u in self.secret)
+
+
+_hide = _HideAddresses()
+logging.getLogger("httpx").addFilter(_hide)
+
+
 def fetch(url: str, *, timeout: float = 20.0) -> str:
     """The feed's text. Redirects are followed only to other https addresses on the
-    public internet."""
+    public internet. The address never reaches the logs."""
+    url = clean_address(url)
+    _hide.secret.add(url)
+    try:
+        return _fetch(url, timeout)
+    finally:
+        _hide.secret.discard(url)
+
+
+def _fetch(url: str, timeout: float) -> str:
     import httpx
 
-    url = clean_address(url)
+    seen = [url]
     try:
         with httpx.Client(timeout=timeout, follow_redirects=False) as client:
             for _ in range(4):
@@ -103,6 +138,8 @@ def fetch(url: str, *, timeout: float = 20.0) -> str:
                         url = clean_address(str(r.next_request.url)) if r.next_request else ""
                         if not url:
                             raise CalendarFeedError("the calendar address redirected nowhere")
+                        _hide.secret.add(url)  # a redirect can carry the secret too
+                        seen.append(url)
                         continue
                     if r.status_code in (401, 403, 404):
                         raise CalendarFeedError(
@@ -123,6 +160,9 @@ def fetch(url: str, *, timeout: float = 20.0) -> str:
             raise CalendarFeedError("the calendar address redirected too many times")
     except httpx.HTTPError as exc:
         raise CalendarFeedError(f"the calendar couldn't be reached: {type(exc).__name__}") from exc
+    finally:
+        for u in seen[1:]:
+            _hide.secret.discard(u)
 
 
 # --- Reading the text ----------------------------------------------------------------
