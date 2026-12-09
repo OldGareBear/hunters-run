@@ -184,3 +184,34 @@ def test_addresses_off_the_public_internet_are_never_read(monkeypatch):
         "socket.getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("142.250.80.46", 443))]
     )
     assert feed.public_host("calendar.google.com")
+
+
+def test_the_private_address_never_reaches_the_logs(monkeypatch, caplog):
+    """The HTTP client logs each address it fetches; a calendar's private address
+    must show only its host, redirects included."""
+    import logging
+
+    import httpx
+
+    secret = (
+        "https://calendar.google.com/calendar/ical/board%40example.com/private-s3cret/basic.ics"
+    )
+    moved = "https://calendar.google.com/calendar/ical/board%40example.com/private-s3cret2/b.ics"
+    body = calendar(vevent(INTERNAL_UID, "20261221T191500", "20261221T201500", "Board"))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == secret:
+            return httpx.Response(302, headers={"Location": moved})
+        return httpx.Response(200, text=body)
+
+    real = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(answer), **kw)
+    )
+    monkeypatch.setattr(feed, "public_host", lambda host: True)
+    with caplog.at_level(logging.INFO, logger="httpx"):
+        assert "BEGIN:VCALENDAR" in feed.fetch(secret)
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert "HTTP Request" in logged and "calendar.google.com" in logged
+    assert "s3cret" not in logged
+    assert not feed._hide.secret
