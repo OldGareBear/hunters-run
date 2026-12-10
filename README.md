@@ -2,6 +2,7 @@
 
 A private, invite-only website for a homeowners association. It has six parts:
 
+- **Home page.** Signing in lands on a dashboard: a box to ask Hunter, the meetings and events coming up, polls waiting for a vote and results just in, the household's bookings and the newest documents. The board and management also see overdue duties and the ones due in the next two weeks (with the ones assigned to them marked, and a Done button), action items waiting to be sorted, and booking requests waiting for a decision; the board also sees its own meetings from the board's calendar and what Hunter has prepared for a duty. Each card follows the same permissions as the page behind it, and the page is one thin layer over `app/usecases/dashboard.py`, so another client can show the same thing.
 - **Document library.** The board keeps documents in a Dropbox folder. The portal picks them up automatically, and the subfolder a file is in decides who can see it.
 - **Hunter, the chatbot.** It answers questions from the documents the person asking is allowed to read, and cites its sources.
 - **Email announcements.** The board can send them to homeowners, with a preview and an audit trail.

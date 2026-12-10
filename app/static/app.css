@@ -312,3 +312,15 @@ label.check:has(a) { align-items: flex-start; }
 .slice-7 { fill: var(--chart-7); background: var(--chart-7); }
 .slice-8 { fill: var(--chart-8); background: var(--chart-8); }
 .slice-9 { fill: var(--chart-9); background: var(--chart-9); }
+/* The home page: a box to ask Hunter, then a card for each thing coming up or waiting. */
+.dash-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; margin-bottom: .5rem; }
+.dash-head h1 { margin: 0; }
+.dash-note { padding: .7rem 1rem; border-radius: 8px; margin-bottom: 1rem; background: var(--surface); border: 1px solid var(--accent); }
+.dash-recent { margin: .75rem 0 0; }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
+.dash-grid .card { margin: 0; }
+.dash-list { list-style: none; margin: 0 0 .75rem; padding: 0; }
+.dash-list li { padding: .5rem 0; border-top: 1px solid var(--line); }
+.dash-list li:first-child { border-top: 0; padding-top: 0; }
+.dash-sub { font-size: .95rem; margin: .75rem 0 .5rem; }
+.dash-duty { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
