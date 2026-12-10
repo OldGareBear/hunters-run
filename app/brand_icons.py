@@ -1,9 +1,11 @@
 """The small pictures an HOA can put beside its name in the portal's top bar.
 
-Plain shapes any community could pick: a home, trees, a flower, the sun, hills, a
-mailbox. Nothing that reads as a faith's symbol (no stars, crescents or crosses). Each
-is a 24 by 24 line drawing in the colour of the text around it, so the page's own
-colours (light or dark) decide how it looks.
+The portal's own logo (the badge on the public site: two homes sharing a tree on the
+common green) unless the HOA picks another, or plain shapes any community could pick: a
+home, trees, a flower, the sun, hills, a mailbox. Nothing that reads as a faith's symbol
+(no stars, crescents or crosses). The plain shapes are 24 by 24 line drawings in the
+colour of the text around them, so the page's own colours (light or dark) decide how
+they look; the logo keeps its own colours.
 
 This module only knows the drawings; who may choose one is app/usecases/portal_look.py,
 and the HOA's choice is its TOPBAR_ICON setting (app/config.py).
@@ -18,7 +20,27 @@ from dataclasses import dataclass
 class Icon:
     name: str
     label: str
-    body: str  # the SVG's insides, drawn with currentColor
+    body: str  # the SVG's insides: a line drawing in currentColor, or the logo's own colours
+    logo: bool = False  # drawn in its own colours on a 120 by 120 badge
+
+
+# The public site's logo (app/static/platform/mark.svg), with the green ground drawn as
+# its own shape so the drawing needs no ids and can sit on a page more than once.
+_LOGO = (
+    '<circle cx="60" cy="60" r="54" fill="#e9efe3"/>'
+    '<path d="M10.7 82H109.3A54 54 0 0 1 10.7 82Z" fill="#2f6b4f"/>'
+    '<circle cx="60" cy="60" r="54" fill="none" stroke="#2f6b4f" stroke-width="6"/>'
+    '<path d="M60 82V60" stroke="#1f2a24" stroke-width="5" stroke-linecap="round"/>'
+    '<circle cx="60" cy="47" r="16" fill="#2f6b4f"/>'
+    '<path d="M22 82V67l11-10 11 10v15z" fill="#fffdf8" stroke="#1f2a24" stroke-width="4" '
+    'stroke-linejoin="round"/>'
+    '<path d="M18 69 33 55l15 14" fill="none" stroke="#c0703f" stroke-width="6" '
+    'stroke-linecap="round" stroke-linejoin="round"/>'
+    '<path d="M76 82V67l11-10 11 10v15z" fill="#fffdf8" stroke="#1f2a24" stroke-width="4" '
+    'stroke-linejoin="round"/>'
+    '<path d="M72 69 87 55l15 14" fill="none" stroke="#c0703f" stroke-width="6" '
+    'stroke-linecap="round" stroke-linejoin="round"/>'
+)
 
 
 _SOFT = 'fill="currentColor" fill-opacity=".16"'
@@ -26,6 +48,7 @@ _SOFT = 'fill="currentColor" fill-opacity=".16"'
 _HILLS = "M2.5 19.5c1.8-4 4.4-6.5 7.5-6.5 2.4 0 4.3 1.5 5.7 3.6 1-1 2.2-1.6 3.4-1.6.9 0 1.7.3 2.4.8"
 
 ICONS: tuple[Icon, ...] = (
+    Icon("logo", "The portal's logo", _LOGO, logo=True),
     Icon(
         "house",
         "A home",
@@ -80,7 +103,7 @@ ICONS: tuple[Icon, ...] = (
 )
 
 BY_NAME: dict[str, Icon] = {icon.name: icon for icon in ICONS}
-DEFAULT = "house"
+DEFAULT = "logo"
 NONE = "none"  # the HOA's name on its own
 CHOICES: tuple[str, ...] = (*BY_NAME, NONE)
 
@@ -91,6 +114,12 @@ def svg(name: str, *, size: int = 24) -> str:
     icon = BY_NAME.get(name)
     if icon is None:
         return ""
+    if icon.logo:
+        return (
+            f'<svg class="brand-icon brand-logo" xmlns="http://www.w3.org/2000/svg" '
+            f'viewBox="0 0 120 120" width="{size}" height="{size}" aria-hidden="true" '
+            f'focusable="false">{icon.body}</svg>'
+        )
     return (
         f'<svg class="brand-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
         f'width="{size}" height="{size}" fill="none" stroke="currentColor" stroke-width="1.8" '
