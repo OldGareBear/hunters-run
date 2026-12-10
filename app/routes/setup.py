@@ -16,6 +16,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.models import Conversation, User
 from app.permissions import Perm
+from app.routes import cases
 from app.security.auth import require_perm
 from app.services import billing
 from app.services import chat as chat_service
@@ -23,6 +24,7 @@ from app.services import dropbox_connect as connect
 from app.services import setup as svc
 from app.stores import StoreError
 from app.tenancy import require_community
+from app.usecases import portal_look
 from app.web import kick_outbox, redirect, render
 
 router = APIRouter(prefix="/setup")
@@ -48,6 +50,20 @@ def index(request: Request, user: User = Depends(admin), db: Session = Depends(g
         billing_open=billing.offered(billing.PLAN) or billing.offered(billing.SETUP),
         dropbox=connect.pending(db),
         everything=svc.EVERYTHING,
+        look=portal_look.top_bar_icon(cases.actor(request, user)),
+    )
+
+
+@router.post("/top-bar-icon")
+def top_bar_icon(
+    request: Request,
+    icon: str = Form(""),
+    user: User = Depends(admin),
+    db: Session = Depends(get_db),
+):
+    return cases.run(
+        "/setup#look",
+        lambda: portal_look.set_top_bar_icon(db, cases.actor(request, user), name=icon),
     )
 
 
