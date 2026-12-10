@@ -306,7 +306,7 @@ def test_results_stay_hidden_until_the_poll_closes(db, people, client_for):
         assert uc.get_poll(db, Actor(people[who]), poll.id).results == ()
     board = client_for(Role.BOARD, "chair@example.com")
     page = board.get(f"/polls/{poll.id}").text
-    assert "1 of" in page and "Results" not in page and "<svg" not in page
+    assert "1 of" in page and "Results" not in page and 'class="pie"' not in page
 
 
 def test_no_votes_after_it_closes(db, people):
@@ -360,7 +360,7 @@ def test_a_closed_poll_with_no_votes_says_so(client_for, db, people):
     poll = _open(db, people["board"])
     _close(db, poll)
     page = client_for(Role.HOMEOWNER, "voter@example.com").get(f"/polls/{poll.id}").text
-    assert "No one voted" in page and "<svg" not in page
+    assert "No one voted" in page and 'class="pie"' not in page
 
 
 def test_the_pie_chart():
