@@ -1,17 +1,19 @@
 :root {
-  --bg: #f4f5f7; --surface: #ffffff; --text: #1d2433; --muted: #5b6475; --line: #dde1e8;
-  --accent: #1f5f99; --accent-ink: #ffffff; --danger: #b42318; --ok-bg: #e7f4ea; --ok: #1e6b34;
-  --err-bg: #fdecea; --pill: #eef1f6; --user-bubble: #e8f0f8; --field: #7d8696; --code-bg: #f7f7f5;
+  /* The brand's colours, as on the public site (platform.css): cream pages, deep green. */
+  --bg: #f7f4ec; --surface: #fffdf8; --text: #1f2a24; --muted: #4f5b53; --line: #e2dccd;
+  --accent: #2f6b4f; --accent-ink: #ffffff; --danger: #b42318; --ok-bg: #e7f4ea; --ok: #1e6b34;
+  --err-bg: #fdecea; --pill: #edf2ea; --user-bubble: #e9efe3; --field: #7b857d; --code-bg: #f1ede2;
   /* The results chart: one colour per answer, each at least 3 to 1 on the page. */
-  --chart-0: #1f5f99; --chart-1: #c2571a; --chart-2: #1e7a46; --chart-3: #b8336a; --chart-4: #6a4fb3;
+  --chart-0: #2f6b4f; --chart-1: #c2571a; --chart-2: #1f5f99; --chart-3: #b8336a; --chart-4: #6a4fb3;
   --chart-5: #8a6d00; --chart-6: #13797a; --chart-7: #8c564b; --chart-8: #5b6878; --chart-9: #4d7c0f;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #14171c; --surface: #1c2027; --text: #e7e9ee; --muted: #9aa3b2; --line: #2e343e;
-    --accent: #5aa0e0; --accent-ink: #0d1117; --danger: #f07167; --ok-bg: #1a3324; --ok: #8fd19e;
-    --err-bg: #3a1d1b; --pill: #262b34; --user-bubble: #1f2c3b; --field: #7a8394; --code-bg: #262b34;
-    --chart-0: #5aa0e0; --chart-1: #f0995e; --chart-2: #5cc28a; --chart-3: #e06a9a; --chart-4: #a58de6;
+  /* The same greens and creams after dark: a deep green-grey page and sage accents. */
+  :root { --bg: #161b17; --surface: #1e2520; --text: #ebe7dc; --muted: #a7b0a6; --line: #333c35;
+    --accent: #8cc6a4; --accent-ink: #0f1511; --danger: #f07167; --ok-bg: #1b3324; --ok: #8fd19e;
+    --err-bg: #3a1d1b; --pill: #28302a; --user-bubble: #243128; --field: #7f8a80; --code-bg: #28302a;
+    --chart-0: #8cc6a4; --chart-1: #f0995e; --chart-2: #5aa0e0; --chart-3: #e06a9a; --chart-4: #a58de6;
     --chart-5: #e3c45a; --chart-6: #5cc9c9; --chart-7: #c08a7e; --chart-8: #9aa7ba; --chart-9: #a3d65c; }
 }
 * { box-sizing: border-box; }
@@ -19,12 +21,17 @@ body { margin: 0; background: var(--bg); color: var(--text);
   font: 1rem/1.55 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
 a { color: var(--accent); text-underline-offset: .15em; }
 h1 { font-size: 1.5rem; margin: 0 0 .75rem; } h2 { font-size: 1.15rem; margin: 0 0 .75rem; }
+/* Headings and the HOA's name in the brand's serif, as on the public site. */
+h1, h2, .topbar .brand { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  letter-spacing: -.01em; }
+h1, h2 { font-weight: 600; }
 .topbar { display: flex; gap: 1.25rem; align-items: center; flex-wrap: wrap; padding: .75rem 1.25rem;
   background: var(--surface); border-bottom: 1px solid var(--line); }
-.topbar .brand { font-weight: 650; text-decoration: none; color: var(--text);
-  display: inline-flex; align-items: center; gap: .5rem; }
+.topbar .brand { font-weight: 600; font-size: 1.15rem; text-decoration: none; color: var(--text);
+  display: inline-flex; align-items: center; gap: .55rem; }
 /* The HOA's icon (TOPBAR_ICON): a line drawing in the accent colour, about the name's height. */
 .brand-icon { width: 1.5rem; height: 1.5rem; flex: none; color: var(--accent); }
+.brand-logo { width: 2rem; height: 2rem; }
 .icon-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .5rem; }
 .icon-choices legend { margin-bottom: .25rem; }
 .icon-choice { display: flex; align-items: center; gap: .5rem; margin: 0; font-weight: 400;
@@ -35,7 +42,7 @@ h1 { font-size: 1.5rem; margin: 0 0 .75rem; } h2 { font-size: 1.15rem; margin: 0
 .who { display: flex; gap: .5rem; align-items: center; }
 .page { max-width: 960px; margin: 1.5rem auto; padding: 0 1rem; }
 .page.wide { max-width: 1200px; }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1.25rem; margin-bottom: 1rem; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 1.25rem; margin-bottom: 1rem; }
 .card.narrow { max-width: 440px; margin: 3rem auto; }
 label { display: block; margin: 0 0 .9rem; font-weight: 550; }
 label.check { font-weight: 400; display: flex; gap: .5rem; align-items: center; }
@@ -49,7 +56,8 @@ legend { font-weight: 550; padding: 0 .25rem; }
 button, .button { display: inline-block; font: inherit; padding: .5rem 1rem; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--field); background: var(--surface); color: var(--text); text-decoration: none;
   min-height: 2.75rem; line-height: 1.3; }
-button.primary, .button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.primary, .button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+  border-radius: 999px; padding-inline: 1.25rem; }
 button.danger { color: var(--danger); border-color: var(--danger); }
 button.link { border: 0; background: none; padding: 0; color: var(--accent); min-height: 1.5rem;
   text-decoration: underline; text-underline-offset: .15em; }

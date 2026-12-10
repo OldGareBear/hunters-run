@@ -130,7 +130,8 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "production"] = "development"
     hoa_name: str = "HOA Portal"
     # The little picture beside the HOA's name in the top bar: one of app/brand_icons.py's
-    # names (house, tree, leaf, flower, sun, hills, mailbox), or "none" for the name alone.
+    # names (logo, the public site's logo; house, tree, leaf, flower, sun, hills, mailbox),
+    # or "none" for the name alone.
     # An administrator picks it on the Setup page.
     topbar_icon: str = brand_icons.DEFAULT
     base_url: str = "http://localhost:8000"

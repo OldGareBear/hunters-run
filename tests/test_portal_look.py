@@ -1,5 +1,6 @@
 """The icon beside each HOA's name in the top bar (app/brand_icons.py,
-app/usecases/portal_look.py): a home unless the HOA picks another, set by administrators."""
+app/usecases/portal_look.py): the portal's logo unless the HOA picks another, set by
+administrators."""
 
 from __future__ import annotations
 
@@ -21,24 +22,25 @@ def test_every_icon_is_a_self_contained_drawing_hidden_from_screen_readers():
     for icon in brand_icons.ICONS:
         drawing = brand_icons.svg(icon.name)
         assert drawing.startswith("<svg ") and drawing.endswith("</svg>")
-        assert 'aria-hidden="true"' in drawing and "currentColor" in drawing
-        assert "<script" not in drawing and "href" not in drawing
+        assert 'aria-hidden="true"' in drawing
+        assert ("currentColor" in drawing) != icon.logo  # line drawings follow the theme
+        assert "<script" not in drawing and "href" not in drawing and " id=" not in drawing
     assert brand_icons.svg(brand_icons.NONE) == ""
     assert brand_icons.svg("nonsense") == ""
 
 
 def test_the_setting_takes_only_a_known_icon():
-    assert base_settings().topbar_icon == "house"
+    assert base_settings().topbar_icon == "logo"
     assert with_overrides(base_settings(), {"topbar_icon": " Tree "}).topbar_icon == "tree"
-    assert with_overrides(base_settings(), {"topbar_icon": ""}).topbar_icon == "house"
+    assert with_overrides(base_settings(), {"topbar_icon": ""}).topbar_icon == "logo"
     with pytest.raises(ValueError, match="TOPBAR_ICON"):
         with_overrides(base_settings(), {"topbar_icon": "crescent"})
 
 
-def test_the_top_bar_shows_a_home_by_default(client):
+def test_the_top_bar_shows_the_portals_logo_by_default(client):
     page = client.get("/login").text
-    assert 'class="brand-icon"' in page
-    assert brand_icons.BY_NAME["house"].body in page
+    assert 'class="brand-icon brand-logo"' in page
+    assert brand_icons.BY_NAME["logo"].body in page
 
 
 def test_an_administrator_picks_the_icon_on_the_setup_page(client_for, db):
@@ -47,7 +49,7 @@ def test_an_administrator_picks_the_icon_on_the_setup_page(client_for, db):
     assert "An icon beside your HOA" in page
     for name in brand_icons.CHOICES:
         assert f'value="{name}"' in page
-    assert 'value="house" checked' in page
+    assert 'value="logo" checked' in page
 
     resp = admin.post_form("/setup/top-bar-icon", {"icon": "tree"})
     assert resp.status_code == 303 and resp.headers["location"].endswith("/setup#look")
@@ -58,11 +60,11 @@ def test_an_administrator_picks_the_icon_on_the_setup_page(client_for, db):
     assert 'value="tree" checked' in page
     assert brand_icons.BY_NAME["tree"].body in page.split("</header>")[0]
     entry = db.scalar(select(AuditLog).where(AuditLog.action == "community.topbar_icon"))
-    assert entry.details == {"icon": "tree", "was": "house"} and entry.actor_id == admin.user.id
+    assert entry.details == {"icon": "tree", "was": "logo"} and entry.actor_id == admin.user.id
 
     admin.post_form("/setup/top-bar-icon", {"icon": "none"})
     header = admin.get("/setup").text.split("</header>")[0]
-    assert 'class="brand-icon"' not in header
+    assert "brand-icon" not in header
 
 
 def test_only_administrators_change_the_icon(client_for, db, make_user):
@@ -97,5 +99,5 @@ def test_each_hoa_keeps_its_own_icon(db, make_user):
     admin = Actor(make_user(Role.ADMIN, "a3@example.com"))
     portal_look.set_top_bar_icon(db, admin, name="flower")  # the first HOA
     with for_community(2):
-        assert get_settings().topbar_icon == "house"  # not borrowed from the first HOA
+        assert get_settings().topbar_icon == "logo"  # not borrowed from the first HOA
     assert get_settings().topbar_icon == "flower"
