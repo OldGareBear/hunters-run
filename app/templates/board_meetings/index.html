@@ -33,7 +33,7 @@
   {% if page.briefs_on %}
   <p class="small">About {{ page.minutes_before }} minutes before each board meeting, every board member gets the same email: the questions and concerns homeowners raised in the board's email since the last note, each linked to its thread on the Inbox page. That way everyone on the board starts the meeting knowing the same things.</p>
   {% else %}
-  <p class="small muted">The note before each meeting is turned off for this community.</p>
+  <p class="small muted">What homeowners raised goes to the board as todos in the weekly email, so there's no separate note before each meeting for this community.</p>
   {% endif %}
   <form method="post" action="/board-meetings/sample">{{ csrf_input(request) }}<button class="button">Email me a sample</button> <span class="muted small">Made-up items, to you only.</span></form>
   {% if page.briefs %}

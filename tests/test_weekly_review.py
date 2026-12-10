@@ -454,3 +454,58 @@ def test_no_greeting_by_email_address(db, make_user):
     assert mails[pat.email].text_body.startswith("Hi Pat,")
     body = mails[nameless.email].text_body
     assert "b2@example.com" not in body and body.startswith("Here's what needs you")
+
+
+# --- one email: todos from the calendar, inferred todos, and what homeowners raised ------
+
+
+class SystemReviewer:
+    """Keeps each audience's instructions, and answers with nothing."""
+
+    def __init__(self):
+        self.systems: dict[str, str] = {}
+
+    def review(self, *, system, prompt):
+        audience = "board" if "for its board" in system else "management"
+        self.systems[audience] = system
+        return wr.ModelReply({"actions": []}, model="claude-test")
+
+
+def test_the_board_takes_up_what_homeowners_raise_and_management_doesnt(db, make_user, monkeypatch):
+    make_user(Role.BOARD, "pat@example.com", name="Pat")
+    make_user(Role.MANAGEMENT, "mgr@example.com", name="Morgan")
+    _duty(db, "Gutters", TODAY + timedelta(days=3), owners=("board", "management"))
+    fake = SystemReviewer()
+    monkeypatch.setattr(wr, "get_reviewer", lambda: fake)
+
+    wr.plan(db, now=MONDAY)
+    assert "homeowner or resident raised" in fake.systems["board"]
+    assert "homeowner or resident raised" not in fake.systems["management"]
+    assert "{homeowner_rule}" not in fake.systems["management"]
+
+    monkeypatch.setattr(get_settings(), "weekly_review_homeowner_items", False)
+    wr.plan(db, now=MONDAY)
+    assert "homeowner or resident raised" not in fake.systems["board"]
+
+
+def test_the_email_lists_calendar_todos_apart_from_inferred_ones(db, make_user):
+    from app.email.outbox import render
+
+    pat = make_user(Role.BOARD, "pat@example.com", name="Pat")
+    duty = _duty(db, "Gutters", TODAY + timedelta(days=3))
+    person = wr.reader_for(pat)
+    acts = [
+        wr.Action("Gutters", "Book the gutter cleaning.", "", [person.key],
+                  due=TODAY + timedelta(days=3), duty_id=duty.id, calendar_key="c1"),
+        wr.Action("Pool hours question", "Answer the question about pool hours.", "",
+                  [person.key], audience="board"),
+    ]  # fmt: skip
+    ctx = wr.email_for(db, wr.Plan("model", "", []), person, acts)
+    assert [i["title"] for i in ctx["calendar_items"]] == ["Gutters"]
+    assert [i["title"] for i in ctx["inferred_items"]] == ["Pool hours question"]
+    text, html = render("weekly_review", **ctx)
+    cal, inferred = text.index("Todos from the calendar"), text.index("Inferred todos")
+    assert cal < text.index("1. Gutters") < inferred < text.index("1. Pool hours question")
+    assert "Book the gutter cleaning." in text.split("1. Gutters", 1)[1].splitlines()[1]
+    assert "Duties\n" not in text and "Inferred todos" in html
+    assert wr.subject(acts) == "This week: 2 todos for you"

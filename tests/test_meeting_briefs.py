@@ -56,6 +56,12 @@ def _email(db, **kw) -> InboundEmail:
     return email
 
 
+@pytest.fixture(autouse=True)
+def note_on(monkeypatch):
+    """The note before each meeting is off unless an association turns it on."""
+    monkeypatch.setattr(get_settings(), "meeting_brief_enabled", True)
+
+
 @pytest.fixture
 def people(make_user):
     return {

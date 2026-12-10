@@ -185,7 +185,8 @@ def _close_action_item(db: Session, actor: Actor, args: dict[str, Any]) -> dict[
 
 def _preview_review(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     return plain(weekly_review.preview(db, actor, role=_optional_str(args, "role"),
-                                       email_me=_bool(args, "email_me")))  # fmt: skip
+                                       email_me=_bool(args, "email_me"),
+                                       items=_bool(args, "items", True)))  # fmt: skip
 
 
 def _polls(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
@@ -505,12 +506,16 @@ TOOLS: tuple[Tool, ...] = (
             "and email are saved, as the weekly run saves them. With email_me, the person "
             "signed in gets a copy of each email, with links that work for them; no one "
             "else gets anything. role keeps only the emails to board, management or admin. "
-            "The real review still goes out once a week on its own."
+            "With items false, each email comes back with its counts only (todos from the "
+            "calendar, and inferred ones, which include what homeowners raised), and what "
+            "it says stays in the email. The real review still goes out once a week on its "
+            "own."
         ),
         run=_preview_review,
         properties={
             "role": {"type": "string", "enum": list(weekly_review.ROLES)},
             "email_me": {"type": "boolean", "default": False},
+            "items": {"type": "boolean", "default": True},
         },
         allowed=_can(Perm.WEEKLY_REVIEW),
         scope=WRITE,

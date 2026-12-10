@@ -364,6 +364,9 @@ class Settings(BaseSettings):
     # Cap on the document text sent per audience (board, management), in characters.
     weekly_review_max_chars: int = Field(default=60_000, ge=5_000, le=400_000)
     weekly_review_max_tokens: int = Field(default=4000, ge=500, le=32_000)
+    # The board's weekly email also lists, as inferred todos, what homeowners raised in the
+    # board's email that still needs the board.
+    weekly_review_homeowner_items: bool = True
 
     # --- The board's own calendar and the note before each meeting ---------------
     # The private calendar address (an iCalendar feed) of the calendar the board's
@@ -381,8 +384,10 @@ class Settings(BaseSettings):
     # Before each board meeting, the board's email is read for what homeowners asked or
     # raised since the last note, and every board member gets the same summary
     # (app/services/meeting_briefs.py). The portal checks hourly, so it goes between
-    # MEETING_BRIEF_MINUTES_BEFORE and an hour more before the meeting.
-    meeting_brief_enabled: bool = True
+    # MEETING_BRIEF_MINUTES_BEFORE and an hour more before the meeting. Off unless turned
+    # on: the weekly email carries what homeowners raised (WEEKLY_REVIEW_HOMEOWNER_ITEMS),
+    # so this is for an association whose meetings fall long after its review day.
+    meeting_brief_enabled: bool = False
     meeting_brief_minutes_before: int = Field(default=60, ge=15, le=24 * 60)
     meeting_brief_lookback_days: int = Field(default=35, ge=1, le=120)
     meeting_brief_max_chars: int = Field(default=60_000, ge=5_000, le=400_000)
@@ -708,6 +713,7 @@ COMMUNITY_FIELDS = frozenset(
         "weekly_review_document_days",
         "weekly_review_minutes_days",
         "weekly_review_meeting_days",
+        "weekly_review_homeowner_items",
         "board_calendar_sync_days",
         "board_calendar_days_ahead",
         "board_calendar_match_minutes",
