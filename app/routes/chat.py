@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import audit
@@ -24,19 +23,7 @@ def _own_conversation(db: Session, user: User, conv_id: int) -> Conversation:
 
 
 def _recent(db: Session, user: User) -> list[Conversation]:
-    return list(
-        db.scalars(
-            select(Conversation)
-            .where(Conversation.user_id == user.id)
-            .order_by(Conversation.updated_at.desc())
-            .limit(30)
-        )
-    )
-
-
-@router.get("/")
-def home(user: User = Depends(require_user)):
-    return redirect("/chat")
+    return chat_service.recent(db, user)
 
 
 @router.get("/chat")

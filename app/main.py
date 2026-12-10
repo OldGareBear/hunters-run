@@ -34,6 +34,7 @@ from app.routes import (
     form_admin,
     forms,
     head_starts,
+    home,
     hunter_notes,
     inbox,
     legal,
@@ -354,6 +355,7 @@ def create_app() -> FastAPI:
     modules = (
         auth,
         legal,
+        home,
         chat,
         documents,
         reservations,

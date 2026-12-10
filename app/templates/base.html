@@ -22,6 +22,7 @@
   <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="site-menu"><span class="bars" aria-hidden="true"></span>Menu</button>
   <div class="site-menu" id="site-menu">
   <nav aria-label="Main">
+    {{ navlink("/", "Home") }}
     {% if has_perm(user, Perm.CHAT) %}{{ navlink("/chat", "Ask Hunter") }}{% endif %}
     {{ navlink("/documents", "Documents") }}
     {{ navlink("/calendar", "Calendar") }}

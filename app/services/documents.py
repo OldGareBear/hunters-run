@@ -188,12 +188,19 @@ def soft_delete(db: Session, doc: Document) -> None:
         log.exception("could not purge stored file for document %s", doc.id)
 
 
-def list_visible(db: Session, user: User) -> list[Document]:
-    q = select(Document).where(Document.deleted_at.is_(None)).order_by(Document.created_at.desc())
+def list_visible(db: Session, user: User, limit: int | None = None) -> list[Document]:
+    """The documents this person may read, newest first (the first `limit`, if given)."""
+    q = (
+        select(Document)
+        .where(Document.deleted_at.is_(None))
+        .order_by(Document.created_at.desc(), Document.id.desc())
+    )
     if Role(user.role) != Role.ADMIN:
         q = q.where(
             Document.id.in_(
                 select(DocumentAccess.document_id).where(DocumentAccess.role == user.role)
             )
         )
+    if limit is not None:
+        q = q.limit(limit)
     return list(db.scalars(q))

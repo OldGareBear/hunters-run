@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -66,6 +67,18 @@ def _render(answer_text: str, sources: list[Source], cited_quotes: dict[int, str
         for idx, n in sorted(numbering.items(), key=lambda kv: kv[1])
     ]
     return text, citations
+
+
+def recent(db: Session, user: User, limit: int = 30) -> list[Conversation]:
+    """This person's own conversations with Hunter, the latest first."""
+    return list(
+        db.scalars(
+            select(Conversation)
+            .where(Conversation.user_id == user.id)
+            .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+            .limit(limit)
+        )
+    )
 
 
 def title_from(question: str) -> str:

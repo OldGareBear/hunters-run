@@ -158,6 +158,17 @@ def owner_label(owner: str, names: dict[str, str] | None = None) -> str:
     return GROUP_LABELS.get(owner) or OUTSIDE_ROLES.get(owner) or owner
 
 
+def is_for(owners: list[str] | None, user: User) -> bool:
+    """Whether a duty with these owners is this person's: it names their email address,
+    their role as a group (board, management) or a board office they hold now. The same
+    test the duty emails use to pick who hears about it."""
+    wanted = {o.strip().lower() for o in owners or []}
+    held = {o[len(OFFICE_PREFIX) :] for o in wanted if o.startswith(OFFICE_PREFIX)}
+    return (
+        user.email.lower() in wanted or user.role in wanted or bool(held & set(user.offices or []))
+    )
+
+
 @dataclass
 class AssigneeChoices:
     groups: list[tuple[str, str]]

@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+{% block main_class %}page wide{% endblock %}
+{% macro day(d) %}{{ d.strftime("%a, %b") }} {{ d.day }}{% endmacro %}
+{% macro more(shown, total, href, label) %}{% if total > shown %}<p class="small"><a href="{{ href }}">{{ total - shown }} more {{ label }}</a></p>{% endif %}{% endmacro %}
+{% block content %}
+<div class="dash-head">
+  <h1>Hi, {{ dash.name }}</h1>
+  <p class="muted">{{ dash.today.strftime("%A, %B") }} {{ dash.today.day }}</p>
+</div>
+{% if dash.needs_setup %}<p class="dash-note">Your portal is new. <a href="/setup">Answer a few setup questions</a> to get it ready.</p>{% endif %}
+
+{% if dash.hunter %}
+<section class="card dash-hunter" aria-labelledby="w-hunter">
+  <h2 id="w-hunter">Ask Hunter</h2>
+  {% if dash.hunter.blocked_reason %}
+  <p class="muted">{{ dash.hunter.blocked_reason }}{% if has_perm(user, Perm.ASK_MANAGEMENT) %} <a href="/ask-management">Ask management</a>.{% endif %}</p>
+  {% else %}
+  <form method="post" action="/chat" class="ask" data-busy="Hunter is looking through the documents...">
+    {{ csrf_input(request) }}
+    <label for="dash-question" class="visually-hidden">Your question for Hunter</label>
+    <textarea id="dash-question" name="question" rows="2" maxlength="4000" placeholder="Ask about the rules, the documents, the budget, or book an amenity" required></textarea>
+    <button class="primary">Ask</button>
+  </form>
+  {% endif %}
+  {% if dash.hunter.recent %}
+  <p class="small dash-recent">Pick up where you left off:
+    {% for c in dash.hunter.recent %}<a href="/chat/{{ c.id }}">{{ c.title }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<div class="dash-grid">
+
+{% if dash.polls_to_vote %}
+<section class="card" aria-labelledby="w-vote">
+  <h2 id="w-vote">Waiting for your vote</h2>
+  <ul class="dash-list">{% for p in dash.polls_to_vote %}
+    <li><a href="/polls/{{ p.id }}">{{ p.question }}</a><div class="muted small">Closes {{ p.closes_words }}</div></li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if dash.duties is not none %}
+{% set d = dash.duties %}
+<section class="card" id="duties" aria-labelledby="w-duties">
+  <h2 id="w-duties">Duties</h2>
+  {% if not d.overdue and not d.due_soon %}
+  <p class="muted">Nothing overdue and nothing due in the next {{ d.days }} days.</p>
+  {% else %}
+  {% if d.yours_total %}<p class="small">{{ d.yours_total }} of these {{ "is" if d.yours_total == 1 else "are" }} yours.</p>{% endif %}
+  {% for title, rows, total in [("Overdue", d.overdue, d.overdue_total), ("Due in the next " ~ d.days ~ " days", d.due_soon, d.due_soon_total)] if rows %}
+  <h3 class="dash-sub{% if title == 'Overdue' %} bad{% endif %}">{{ title }}</h3>
+  <ul class="dash-list">{% for x in rows %}
+    <li class="dash-duty">
+      <div><a href="/duties/{{ x.duty_id }}">{{ x.title }}</a>{% if x.yours %} <span class="pill">Yours</span>{% endif %}{% if x.hard_deadline %} <span class="pill">Firm date</span>{% endif %}
+        <div class="muted small">Due {{ day(x.due) }}{% if x.due.year != dash.today.year %}, {{ x.due.year }}{% endif %}{% if x.owners %} · {{ x.owners|join(", ") }}{% endif %}</div></div>
+      <form method="post" action="/home/duties/{{ x.duty_id }}/done" class="inline">{{ csrf_input(request) }}<input type="hidden" name="due" value="{{ x.due.isoformat() }}"><button aria-label="Mark {{ x.title }} done for {{ day(x.due) }}">Done</button></form>
+    </li>
+  {% endfor %}</ul>
+  {{ more(rows|length, total, "/duties", "on the Duties page") }}
+  {% endfor %}
+  {% endif %}
+  {% if d.action_items %}<p class="small"><a href="/duties#action-items">{{ d.action_items }} action item{{ "s" if d.action_items != 1 }} waiting to be added or rejected</a></p>{% endif %}
+</section>
+{% endif %}
+
+{% if dash.prepared %}
+<section class="card" aria-labelledby="w-prepared">
+  <h2 id="w-prepared">Prepared by Hunter</h2>
+  <ul class="dash-list">{% for h in dash.prepared %}
+    <li><a href="/duties/{{ h.duty_id }}">{{ h.duty_title }}</a><div class="muted small">Due {{ day(h.due) }} · {{ h.waiting }} thing{{ "s" if h.waiting != 1 }} to look at</div></li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if dash.booking_requests is not none %}
+<section class="card" aria-labelledby="w-requests">
+  <h2 id="w-requests">Booking requests</h2>
+  {% if dash.booking_requests %}
+  <ul class="dash-list">{% for r in dash.booking_requests %}
+    <li><a href="/reservations/r/{{ r.id }}">{{ r.space.name }}</a><div class="muted small">{{ fmt_when(r.start, r.end) }}</div></li>
+  {% endfor %}</ul>
+  {{ more(dash.booking_requests|length, dash.booking_requests_total, "/reservations/manage", "waiting") }}
+  {% else %}<p class="muted">No requests waiting for a decision.</p>{% endif %}
+</section>
+{% endif %}
+
+<section class="card" aria-labelledby="w-coming">
+  <h2 id="w-coming">Coming up</h2>
+  {% if dash.coming_up %}
+  <ul class="dash-list">{% for h in dash.coming_up %}
+    <li><strong>{{ h.title }}</strong>{% if h.board_only %} <span class="pill">Board only</span>{% endif %}
+      <div class="muted small">{{ day(h.starts_at) }}, {{ fmt_time(h.starts_at) }}{% if h.location %} · {{ h.location }}{% endif %}</div>
+      {% if h.online_link %}<div class="small"><a href="{{ h.online_link }}" rel="noopener noreferrer" target="_blank">Join online</a></div>{% endif %}
+      {% if h.note %}<div class="small bad">{{ h.note }}</div>{% endif %}</li>
+  {% endfor %}</ul>
+  {{ more(dash.coming_up|length, dash.coming_up_total, "/calendar", "in the next month") }}
+  {% else %}<p class="muted">Nothing on the calendar in the next month.</p>{% endif %}
+  <p class="small"><a href="/calendar">See the calendar</a>{% if has_perm(user, Perm.BOARD_CALENDAR) %} · <a href="/board-meetings">Board meetings</a>{% endif %}</p>
+</section>
+
+{% if dash.bookings is not none %}
+<section class="card" aria-labelledby="w-bookings">
+  <h2 id="w-bookings">Your bookings</h2>
+  {% if dash.bookings %}
+  <ul class="dash-list">{% for r in dash.bookings %}
+    <li><a href="/reservations/r/{{ r.id }}">{{ r.space.name }}</a>{% if r.status == "pending" %} <span class="status pending">Waiting for approval</span>{% endif %}<div class="muted small">{{ fmt_when(r.start, r.end) }}</div></li>
+  {% endfor %}</ul>
+  {{ more(dash.bookings|length, dash.bookings_total, "/reservations", "booked") }}
+  {% else %}<p class="muted">Nothing booked.</p>{% endif %}
+  <p class="small"><a href="/reservations">Book an amenity</a></p>
+</section>
+{% endif %}
+
+{% if dash.poll_results %}
+<section class="card" aria-labelledby="w-results">
+  <h2 id="w-results">Poll results are in</h2>
+  <ul class="dash-list">{% for p in dash.poll_results %}
+    <li><a href="/polls/{{ p.id }}">{{ p.question }}</a><div class="muted small">{{ p.votes_cast }} household{{ "s" if p.votes_cast != 1 }} voted</div></li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
+
+<section class="card" aria-labelledby="w-docs">
+  <h2 id="w-docs">New documents</h2>
+  {% if dash.new_documents %}
+  <ul class="dash-list">{% for doc in dash.new_documents %}
+    <li><a href="/documents/{{ doc.id }}">{{ doc.title }}</a><div class="muted small">Added {{ day(doc.added_at) }}{% if doc.added_at.year != dash.today.year %}, {{ doc.added_at.year }}{% endif %}</div></li>
+  {% endfor %}</ul>
+  {% else %}<p class="muted">No documents yet.</p>{% endif %}
+  <p class="small"><a href="/documents">All documents</a></p>
+</section>
+
+</div>
+{% endblock %}
