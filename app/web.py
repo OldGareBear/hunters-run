@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, URLSafeSerializer
 from markupsafe import Markup, escape
 
-from app import answer_format, brand_icons
+from app import answer_format, appearance, brand_icons
 from app.config import get_settings
 from app.db import session_factory
 from app.permissions import ALL_ROLES, SHAREABLE_ROLES, Perm, Role, has_perm
@@ -112,10 +112,22 @@ def topbar_icon() -> Markup:
     return Markup(brand_icons.svg(get_settings().topbar_icon))  # noqa: S704 (our own drawing)
 
 
+def page_theme(user) -> str | None:
+    """The signed-in person's own light or dark choice, for <html data-theme>; None
+    follows the device (and is what signed-out pages get)."""
+    return appearance.theme(getattr(user, "appearance", None))
+
+
+def appearance_choices() -> dict[str, str]:
+    return appearance.CHOICES
+
+
 templates.env.globals.update(
     asset=asset,
     icon_data=icon_data,
     topbar_icon=topbar_icon,
+    page_theme=page_theme,
+    appearance_choices=appearance_choices,
     csrf_input=csrf_input,
     landing_photo=landing_photo,
     has_perm=has_perm,

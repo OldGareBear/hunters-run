@@ -13,9 +13,9 @@ from app.security.passwords import hash_password, password_problems, verify_pass
 from app.services import access_tokens as token_service
 from app.services import accounts
 from app.usecases import access_tokens as tokens
-from app.usecases import connected_apps
+from app.usecases import appearance, connected_apps
 from app.usecases.base import UseCaseError
-from app.web import public_url, redirect, render
+from app.web import public_url, redirect, render, safe_next
 
 router = APIRouter(prefix="/account")
 
@@ -34,6 +34,7 @@ def _page(request: Request, db: Session, user: User, status: int = 200, **ctx):
         apps=connected_apps.mine(db, cases.actor(request, user)),
         lifetimes=token_service.LIFETIMES,
         mcp_url=_mcp_url(request),
+        look=appearance.mine(cases.actor(request, user)),
         **ctx,
     )
 
@@ -93,6 +94,18 @@ def profile(
     user.email_opt_out_announcements = announcements != "1"
     db.commit()
     return redirect("/account", "Saved.")
+
+
+@router.post("/appearance")
+def choose_appearance(
+    request: Request,
+    choice: str = Form("", alias="appearance"),
+    next: str = Form(""),
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    back = safe_next(next, "/account#appearance")
+    return cases.run(back, lambda: appearance.choose(db, cases.actor(request, user), choice=choice))
 
 
 @router.post("/password")

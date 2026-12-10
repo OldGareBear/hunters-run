@@ -2,7 +2,8 @@
 <a href="{{ href }}"{% if request.url.path == href or request.url.path.startswith(href ~ "/") %} aria-current="page"{% endif %}>{{ label }}</a>
 {%- endmacro -%}
 <!doctype html>
-<html lang="en">
+{%- set theme = page_theme(user) %}
+<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -40,6 +41,12 @@
   <div class="who">
     <a href="/account">{{ user.display_name }}</a>
     <span class="pill">{{ role_label(user.role) }}</span>
+    <form method="post" action="/account/appearance" class="appearance-toggle" role="group" aria-label="Light or dark pages">
+      {{ csrf_input(request) }}<input type="hidden" name="next" value="{{ request.url.path }}">
+      {%- for name, label in appearance_choices().items() %}
+      <button class="link" name="appearance" value="{{ name }}" aria-pressed="{{ 'true' if (user.appearance or 'device') == name else 'false' }}"{% if name == 'device' %} title="{{ label }}"{% endif %}>{{ 'Device' if name == 'device' else label }}</button>
+      {%- endfor %}
+    </form>
     <form method="post" action="/logout" class="inline">{{ csrf_input(request) }}<button class="link">Sign out</button></form>
   </div>
   </div>
