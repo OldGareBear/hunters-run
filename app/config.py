@@ -23,6 +23,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from app import brand_icons
 from app.amenities import DEFAULT_AMENITIES, AmenityGroup, parse_amenities
 
 DEV_SECRET = "dev-insecure-secret-change-me"  # noqa: S105
@@ -128,6 +129,10 @@ class Settings(BaseSettings):
     # --- App ---------------------------------------------------------------
     app_env: Literal["development", "test", "production"] = "development"
     hoa_name: str = "HOA Portal"
+    # The little picture beside the HOA's name in the top bar: one of app/brand_icons.py's
+    # names (house, tree, leaf, flower, sun, hills, mailbox), or "none" for the name alone.
+    # An administrator picks it on the Setup page.
+    topbar_icon: str = brand_icons.DEFAULT
     base_url: str = "http://localhost:8000"
     # The domain each community's address is a name under, e.g. "zencommons.com" for
     # huntersrun.zencommons.com (DEPLOY.md, step 9). An address under it that is no
@@ -531,6 +536,14 @@ class Settings(BaseSettings):
     def model_info(self) -> ModelInfo | None:
         return MODELS.get(self.anthropic_model)
 
+    @field_validator("topbar_icon", mode="before")
+    @classmethod
+    def _known_icon(cls, v: Any) -> Any:
+        name = str(v or "").strip().lower() or brand_icons.DEFAULT
+        if name not in brand_icons.CHOICES:
+            raise ValueError(f"TOPBAR_ICON {v!r} isn't one of: {', '.join(brand_icons.CHOICES)}")
+        return name
+
     @field_validator("chat_price_input_per_mtok", "chat_price_output_per_mtok", mode="before")
     @classmethod
     def _blank_price(cls, v: Any) -> Any:
@@ -676,6 +689,7 @@ def _amenity_groups(raw: str) -> list[AmenityGroup]:
 COMMUNITY_FIELDS = frozenset(
     {
         "hoa_name",
+        "topbar_icon",
         "base_url",
         "hoa_timezone",
         "management_notify_emails",
@@ -712,6 +726,7 @@ COMMUNITY_SECRETS = frozenset({"smtp_password", "inbox_app_password", "board_cal
 NOT_INHERITED = frozenset(
     {
         "hoa_name",
+        "topbar_icon",
         "base_url",
         "management_notify_emails",
         "email_from",

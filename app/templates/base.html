@@ -17,7 +17,7 @@
 {% set waiting_polls = poll_notice(user) %}
 <a class="skip" href="#main">Skip to main content</a>
 <header class="topbar">
-  <a class="brand" href="/">{{ settings().hoa_name }}</a>
+  <a class="brand" href="/">{{ topbar_icon() }}<span>{{ settings().hoa_name }}</span></a>
   {% if user %}
   <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="site-menu"><span class="bars" aria-hidden="true"></span>Menu</button>
   <div class="site-menu" id="site-menu">

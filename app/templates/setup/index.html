@@ -74,6 +74,21 @@
   {% endif %}
 </section>
 {% endfor %}
+<section class="card" id="look">
+  <h2>An icon beside your HOA's name</h2>
+  <p class="muted small">Everyone in your HOA sees it in the top bar of every page. You can change it any time.</p>
+  <form method="post" action="/setup/top-bar-icon" class="stack">
+    {{ csrf_input(request) }}
+    <fieldset class="icon-choices">
+      <legend>Icon</legend>
+      {% for c in look.choices %}
+      <label class="icon-choice"><input type="radio" name="icon" value="{{ c.name }}"{% if c.name == look.current %} checked{% endif %}>
+        {% if c.svg %}{{ c.svg|safe }}{% endif %}<span>{{ c.label }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <button class="primary">Save</button>
+  </form>
+</section>
 <form method="post" action="/setup/finish" class="inline">
   {{ csrf_input(request) }}
   {% if finished %}<input type="hidden" name="done" value="0"><button class="link">Open setup again</button>

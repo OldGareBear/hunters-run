@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, URLSafeSerializer
 from markupsafe import Markup, escape
 
-from app import answer_format
+from app import answer_format, brand_icons
 from app.config import get_settings
 from app.db import session_factory
 from app.permissions import ALL_ROLES, SHAREABLE_ROLES, Perm, Role, has_perm
@@ -106,9 +106,16 @@ def icon_data() -> str:
     return f"data:image/png;base64,{data}"
 
 
+def topbar_icon() -> Markup:
+    """The HOA's icon for the top bar (its TOPBAR_ICON setting), or nothing. The drawing is
+    our own markup, never anything an HOA typed, so it's safe to put in the page as is."""
+    return Markup(brand_icons.svg(get_settings().topbar_icon))  # noqa: S704 (our own drawing)
+
+
 templates.env.globals.update(
     asset=asset,
     icon_data=icon_data,
+    topbar_icon=topbar_icon,
     csrf_input=csrf_input,
     landing_photo=landing_photo,
     has_perm=has_perm,
