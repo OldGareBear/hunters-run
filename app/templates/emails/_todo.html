@@ -1,0 +1,7 @@
+{% macro todo(n, i) %}
+  <li style="margin-bottom:14px"><strong>{{ i.title }}</strong>{% if i.due %} <span style="color:#5b6475">({% if i.overdue %}<strong style="color:#b42318">overdue</strong>, was due{% else %}due{% endif %} {{ i.due }}{% if i.hard %}, <strong>hard deadline</strong>{% endif %})</span>{% endif %}<br>
+  {{ i.action }}
+  {% if i.why %}<br><span style="font-size:13px;color:#5b6475">Why you: {{ i.why }}</span>{% endif %}
+  {% for d in i.documents %}<br><span style="font-size:13px">From <a href="{{ d.link }}">{{ d.title }}</a></span>{% endfor %}
+  {% if i.links %}<br><span style="font-size:13px">{% for l in i.links %}<a href="{{ l.link }}">{{ l.label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</li>
+{% endmacro %}

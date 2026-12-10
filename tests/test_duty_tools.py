@@ -262,3 +262,12 @@ def test_marking_a_duty_done_through_the_tool(client, db, make_user):
     answer = _mcp(client, token, "tools/call", {"name": "mark_duty_done", "arguments": args})
     assert not answer["result"].get("isError"), answer
     assert db.scalar(select(DutyInstance)).due == due
+
+
+def test_a_preview_can_give_counts_only(db, staff):
+    p = review.preview(db, staff, email_me=True, items=False, now=MONDAY)
+    morgan = next(e for e in p.emails if e.to == "mgr@example.com")
+    assert morgan.items == () and (morgan.from_calendar, morgan.inferred) == (1, 0)
+    mails = db.scalars(select(EmailMessage)).all()
+    assert {m.to_email for m in mails} == {"gary@example.com"}
+    assert any("Send the spring newsletter" in m.text_body for m in mails)  # it's in the email

@@ -1,23 +1,20 @@
-{% if copy_of %}A copy of the weekly review email for {{ copy_of }}, sent to you only. Its links work for you.
+{% from "_todo.txt" import todo %}{% if copy_of %}A copy of the weekly review email for {{ copy_of }}, sent to you only. Its links work for you.
 
 {% endif %}{% if name %}Hi {{ name }},
 
 {% endif %}Here's what needs you over the next few weeks.
 
-Duties
-{% for i in items %}
+{% if calendar_items %}Todos from the calendar
+{% for i in calendar_items %}{{ todo(loop.index, i) }}{% endfor %}
+{% endif %}{% if inferred_items %}{% if calendar_items %}
 
-{{ loop.index }}. {{ i.title }}{% if i.due %} ({% if i.overdue %}overdue, was due{% else %}due{% endif %} {{ i.due }}{% if i.hard %}, hard deadline{% endif %}){% endif %}
-   {{ i.action }}
-{% if i.why %}   Why you: {{ i.why }}
-{% endif %}{% for d in i.documents %}   From: {{ d.title }} {{ d.link }}
-{% endfor %}{% for l in i.links %}   {{ l.label }}: {{ l.link }}
-{% endfor %}{% endfor %}
-{% if meetings %}
+{% endif %}Inferred todos, from minutes, documents and the board's email
+{% for i in inferred_items %}{{ todo(loop.index, i) }}{% endfor %}
+{% endif %}{% if meetings %}
 
 Upcoming meetings and events
 {% for m in meetings %}
-- {{ m.when }}: {{ m.title }}{% if m.board_only %} (board only){% endif %}{% if m.where %}, {{ m.where }}{% endif %}{% if m.note %}. {{ m.note }}{% endif %}
+- {{ m.when }}: {{ m.title }}{% if m.board_only %} (board only){% endif %}{% if m.where %}, {{ m.where }}{% endif %}{% if m.note %}. {{ m.note }}{% endif +%}
 {% endfor %}
 See them all: {{ calendar_link }}
 {% endif %}{% if suggestions %}
@@ -30,4 +27,4 @@ Add or dismiss them on the Duties page: {{ suggestions_link }}
 {% endif %}
 
 Done one already, early or late? Use its Mark done link, with a note if you like, and it won't come up again.
-This review goes out on {{ weekday }}s, and only when something needs you. See the duty calendar: {{ link }}
+This email goes out on {{ weekday }}s, and only when something needs you. See the calendar of todos: {{ link }}

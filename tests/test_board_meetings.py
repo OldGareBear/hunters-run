@@ -244,6 +244,6 @@ def test_duties_email_lists_the_meetings_coming_up(db, make_user, open_meeting):
     ctx = wr.email_for(db, p, board, [])
     ctx["meetings"] = for_board
     text, html = render("weekly_review", **ctx)
-    assert "Duties" in text and "Upcoming meetings and events" in text
+    assert "Upcoming meetings and events" in text
     assert "Mon Dec 21, 7:15 PM: Hunters Run Board Meeting, Internal (board only)" in text
     assert "Upcoming meetings and events" in html

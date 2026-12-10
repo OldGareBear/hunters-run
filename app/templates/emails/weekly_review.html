@@ -1,18 +1,21 @@
 {% extends "_layout.html" %}
 {% block body %}
+{% from "_todo.html" import todo %}
 {% if copy_of %}<p style="font-size:13px;color:#5b6475;border-left:3px solid #d0d5dd;padding-left:10px">A copy of the weekly review email for {{ copy_of }}, sent to you only. Its links work for you.</p>{% endif %}
 {% if name %}<p>Hi {{ name }},</p>{% endif %}
 <p>Here's what needs you over the next few weeks.</p>
-<p style="margin-top:18px"><strong>Duties</strong></p>
+{% if calendar_items %}
+<p style="margin-top:18px"><strong>Todos from the calendar</strong></p>
 <ol style="padding-left:20px">
-{% for i in items %}
-  <li style="margin-bottom:14px"><strong>{{ i.title }}</strong>{% if i.due %} <span style="color:#5b6475">({% if i.overdue %}<strong style="color:#b42318">overdue</strong>, was due{% else %}due{% endif %} {{ i.due }}{% if i.hard %}, <strong>hard deadline</strong>{% endif %})</span>{% endif %}<br>
-  {{ i.action }}
-  {% if i.why %}<br><span style="font-size:13px;color:#5b6475">Why you: {{ i.why }}</span>{% endif %}
-  {% for d in i.documents %}<br><span style="font-size:13px">From <a href="{{ d.link }}">{{ d.title }}</a></span>{% endfor %}
-  {% if i.links %}<br><span style="font-size:13px">{% for l in i.links %}<a href="{{ l.link }}">{{ l.label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</li>
-{% endfor %}
+{% for i in calendar_items %}{{ todo(loop.index, i) }}{% endfor %}
 </ol>
+{% endif %}
+{% if inferred_items %}
+<p style="margin-top:18px"><strong>Inferred todos</strong> <span style="font-size:13px;color:#5b6475">from minutes, documents and the board's email</span></p>
+<ol style="padding-left:20px">
+{% for i in inferred_items %}{{ todo(loop.index, i) }}{% endfor %}
+</ol>
+{% endif %}
 {% if meetings %}
 <p style="margin-top:18px"><strong>Upcoming meetings and events</strong></p>
 <ul style="padding-left:20px">
@@ -31,5 +34,5 @@
 </ul>
 <p style="font-size:13px"><a href="{{ suggestions_link }}">Add or dismiss them on the Duties page</a>.</p>
 {% endif %}
-<p style="font-size:13px;color:#5b6475">Done one already, early or late? Use its Mark done link, with a note if you like, and it won't come up again. This review goes out on {{ weekday }}s, and only when something needs you. <a href="{{ link }}">See the duty calendar</a>.</p>
+<p style="font-size:13px;color:#5b6475">Done one already, early or late? Use its Mark done link, with a note if you like, and it won't come up again. This email goes out on {{ weekday }}s, and only when something needs you. <a href="{{ link }}">See the calendar of todos</a>.</p>
 {% endblock %}

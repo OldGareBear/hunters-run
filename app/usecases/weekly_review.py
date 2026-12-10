@@ -42,7 +42,9 @@ class ReviewEmail:
     name: str
     role: str
     subject: str
-    items: tuple[ReviewItem, ...]
+    items: tuple[ReviewItem, ...]  # empty when asked for counts only
+    from_calendar: int  # how many todos come from the calendar
+    inferred: int  # how many were inferred from minutes, documents and email
 
 
 @dataclass(frozen=True)
@@ -59,11 +61,14 @@ def preview(
     *,
     role: str = "",
     email_me: bool = False,
+    items: bool = True,
     now: datetime | None = None,
 ) -> ReviewPreview:
     """What this week's review would send now, to whom. `role` keeps only the emails to
     people with that role (board, management or admin). With `email_me`, the person gets
-    a copy of each of those emails, and no one else gets anything."""
+    a copy of each of those emails, and no one else gets anything. Without `items`, each
+    email comes back with its counts only: what it says stays in the email, for an app
+    that shouldn't read it."""
     actor.require(Perm.WEEKLY_REVIEW)
     if role and role not in ROLES:
         raise UseCaseError("Role is board, management or admin.")
@@ -86,6 +91,8 @@ def preview(
                 name=person.name,
                 role=person.role,
                 subject=svc.subject(acts),
+                from_calendar=sum(1 for a in acts if svc.from_calendar(a)),
+                inferred=sum(1 for a in acts if not svc.from_calendar(a)),
                 items=tuple(
                     ReviewItem(
                         title=a.title,
@@ -99,7 +106,9 @@ def preview(
                         action_item_id=a.suggestion_id,
                     )
                     for a in acts
-                ),
+                )
+                if items
+                else (),
             )
             for person, acts in p.digests
         ),
