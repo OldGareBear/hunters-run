@@ -8,9 +8,18 @@
   --chart-5: #8a6d00; --chart-6: #13797a; --chart-7: #8c564b; --chart-8: #5b6878; --chart-9: #4d7c0f;
   color-scheme: light dark;
 }
+/* A person's own choice on their account (app/appearance.py) wins over the device's:
+   <html data-theme="light"> or "dark". The dark colours here match the block below. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { --bg: #161b17; --surface: #1e2520; --text: #ebe7dc; --muted: #a7b0a6; --line: #333c35;
+    --accent: #8cc6a4; --accent-ink: #0f1511; --danger: #f07167; --ok-bg: #1b3324; --ok: #8fd19e;
+    --err-bg: #3a1d1b; --pill: #28302a; --user-bubble: #243128; --field: #7f8a80; --code-bg: #28302a;
+    --chart-0: #8cc6a4; --chart-1: #f0995e; --chart-2: #5aa0e0; --chart-3: #e06a9a; --chart-4: #a58de6;
+    --chart-5: #e3c45a; --chart-6: #5cc9c9; --chart-7: #c08a7e; --chart-8: #9aa7ba; --chart-9: #a3d65c;
+  color-scheme: dark; }
 @media (prefers-color-scheme: dark) {
   /* The same greens and creams after dark: a deep green-grey page and sage accents. */
-  :root { --bg: #161b17; --surface: #1e2520; --text: #ebe7dc; --muted: #a7b0a6; --line: #333c35;
+  :root:not([data-theme="light"]) { --bg: #161b17; --surface: #1e2520; --text: #ebe7dc; --muted: #a7b0a6; --line: #333c35;
     --accent: #8cc6a4; --accent-ink: #0f1511; --danger: #f07167; --ok-bg: #1b3324; --ok: #8fd19e;
     --err-bg: #3a1d1b; --pill: #28302a; --user-bubble: #243128; --field: #7f8a80; --code-bg: #28302a;
     --chart-0: #8cc6a4; --chart-1: #f0995e; --chart-2: #5aa0e0; --chart-3: #e06a9a; --chart-4: #a58de6;
@@ -37,6 +46,10 @@ h1, h2 { font-weight: 600; }
 .icon-choice { display: flex; align-items: center; gap: .5rem; margin: 0; font-weight: 400;
   min-height: 2.75rem; padding: .25rem .5rem; border: 1px solid var(--line); border-radius: 8px; }
 .icon-choice:has(input:checked) { border-color: var(--accent); }
+/* Light, Dark or Device, beside the person's name: the one in use is underlined. */
+.appearance-toggle { display: inline-flex; gap: .6rem; font-size: .85rem; }
+.appearance-toggle button.link { color: var(--muted); }
+.appearance-toggle button[aria-pressed="true"] { color: var(--text); font-weight: 600; text-decoration: underline; }
 .topbar nav { display: flex; gap: 1rem; flex-wrap: wrap; flex: 1; }
 .topbar nav a { text-decoration: none; }
 .who { display: flex; gap: .5rem; align-items: center; }

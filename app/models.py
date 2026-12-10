@@ -134,6 +134,9 @@ class User(CommunityOwned, Base):
     # The version of the terms this person last agreed to, and when (app/services/terms.py).
     terms_version: Mapped[str] = mapped_column(String(40), default="", server_default="")
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Light or dark pages for this person on every device ("device" follows the
+    # device's own setting). One of app/appearance.py's CHOICES.
+    appearance: Mapped[str] = mapped_column(String(10), default="device", server_default="device")
 
     @property
     def display_name(self) -> str:

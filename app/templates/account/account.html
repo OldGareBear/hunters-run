@@ -14,6 +14,20 @@
     <button>Save</button>
   </form>
 </section>
+<section class="card" id="appearance">
+  <h2>Light or dark pages</h2>
+  <form method="post" action="/account/appearance">
+    {{ csrf_input(request) }}
+    <input type="hidden" name="next" value="/account#appearance">
+    <fieldset>
+      <legend class="muted">Your choice shows on every phone and computer you sign in on.</legend>
+      {% for c in look.choices %}
+      <label class="check"><input type="radio" name="appearance" value="{{ c.name }}"{% if c.name == look.current %} checked{% endif %}> {{ c.label }}</label>
+      {% endfor %}
+    </fieldset>
+    <button>Save</button>
+  </form>
+</section>
 <section class="card">
   <h2>Change password</h2>
   <form method="post" action="/account/password">
