@@ -404,13 +404,23 @@ def subject(brief: Brief, title: str) -> str:
     return f"{head}Before {title}: {n} open homeowner item{'s' if n != 1 else ''}"
 
 
-def send(db: Session, brief: Brief, *, title: str, starts_at: datetime, to: list[User]) -> int:
+def send(
+    db: Session,
+    brief: Brief,
+    *,
+    title: str,
+    starts_at: datetime,
+    to: list[User],
+    preview: bool = False,
+) -> int:
     ctx = email_ctx(brief, title=title, starts_at=starts_at)
+    ctx["preview"] = preview
+    head = "Preview: " if preview else ""
     for u in to:
         enqueue(
             db,
             to=u.email,
-            subject=subject(brief, title),
+            subject=head + subject(brief, title),
             template="meeting_brief",
             kind="meeting_brief",
             name=(u.full_name or "").strip(),
@@ -425,6 +435,60 @@ def send_sample(db: Session, user: User, *, now: datetime | None = None) -> None
     now = now or utcnow()
     brief = sample(now)
     send(db, brief, title="the next board meeting", starts_at=now + timedelta(hours=1), to=[user])
+
+
+PREVIEW_DAYS = 60
+
+
+@dataclass
+class Preview:
+    """What a preview sent: the meeting and the counts, never the items themselves."""
+
+    meeting: str
+    starts_at: datetime
+    mode: str
+    since: datetime
+    open_items: int
+    answered_items: int
+    note: str
+    sent_to: str
+    board_recipients: int
+
+
+def next_meeting(db: Session, now: datetime) -> board_meetings.Upcoming | None:
+    """The next board meeting that hasn't started, within PREVIEW_DAYS."""
+    local = now.astimezone(tz())
+    for m in board_meetings.upcoming(db, local.date(), PREVIEW_DAYS, board=True):
+        if m.is_meeting and m.starts_at > now:
+            return m
+    return None
+
+
+def send_preview(
+    db: Session, user: User, *, now: datetime | None = None, use_model: bool = True
+) -> Preview | None:
+    """Email one person the note before the next meeting as it would read if it went now:
+    the inbox is read and the board's email summarized, as the real run does. Nobody else
+    gets anything, and nothing is recorded as sent, so the real note still goes before
+    the meeting and still covers the same email. None when no meeting is coming up."""
+    now = (now or utcnow()).astimezone(UTC)
+    m = next_meeting(db, now)
+    if m is None:
+        return None
+    _read_inbox(db)
+    brief = make(db, now=now, use_model=use_model)
+    send(db, brief, title=m.title, starts_at=m.starts_at, to=[user], preview=True)
+    return Preview(
+        meeting=m.title,
+        starts_at=m.starts_at,
+        mode=brief.mode,
+        since=brief.since,
+        open_items=len([i for i in brief.items if not i.answered]),
+        answered_items=len([i for i in brief.items if i.answered]),
+        note=brief.note,
+        sent_to=user.email,
+        board_recipients=len(recipients(db)),
+    )
 
 
 def _read_inbox(db: Session) -> None:

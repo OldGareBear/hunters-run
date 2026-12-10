@@ -36,6 +36,7 @@
   <p class="small muted">The note before each meeting is turned off for this community.</p>
   {% endif %}
   <form method="post" action="/board-meetings/sample">{{ csrf_input(request) }}<button class="button">Email me a sample</button> <span class="muted small">Made-up items, to you only.</span></form>
+  <form method="post" action="/board-meetings/preview">{{ csrf_input(request) }}<button class="button">Email me a preview</button> <span class="muted small">The note before the next meeting as it would read now, from the board's email, to you only.</span></form>
   {% if page.briefs %}
   <div class="table-scroll">
   <table class="table">

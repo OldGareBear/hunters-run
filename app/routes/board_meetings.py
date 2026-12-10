@@ -64,3 +64,8 @@ def sync(request: Request, user: User = Depends(board), db: Session = Depends(ge
 @router.post("/sample")
 def sample(request: Request, user: User = Depends(board), db: Session = Depends(get_db)):
     return _run(lambda: uc.email_me_a_sample(db, cases.actor(request, user)))
+
+
+@router.post("/preview")
+def preview(request: Request, user: User = Depends(board), db: Session = Depends(get_db)):
+    return _run(lambda: uc.email_me_a_preview(db, cases.actor(request, user)))

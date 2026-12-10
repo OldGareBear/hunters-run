@@ -1,4 +1,6 @@
-{% if sample %}A sample with made-up items, sent to you only. The real note goes to every board member before each meeting.
+{% if preview %}A preview, sent to you only: the note as it would read if it went now. The real note goes to every board member before the meeting and covers the email up to then.
+
+{% endif %}{% if sample %}A sample with made-up items, sent to you only. The real note goes to every board member before each meeting.
 
 {% endif %}{% if name %}Hi {{ name }},
 

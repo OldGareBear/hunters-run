@@ -18,7 +18,15 @@ from sqlalchemy.orm import Session
 
 from app.mcp.encode import plain
 from app.permissions import Perm, has_perm
-from app.usecases import calendar, documents, duties, polls, reservations, weekly_review
+from app.usecases import (
+    board_meetings,
+    calendar,
+    documents,
+    duties,
+    polls,
+    reservations,
+    weekly_review,
+)
 from app.usecases.base import Actor, UseCaseError
 
 READ = "read"
@@ -186,6 +194,10 @@ def _close_action_item(db: Session, actor: Actor, args: dict[str, Any]) -> dict[
 def _preview_review(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     return plain(weekly_review.preview(db, actor, role=_optional_str(args, "role"),
                                        email_me=_bool(args, "email_me")))  # fmt: skip
+
+
+def _preview_note(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return plain(board_meetings.preview_next_note(db, actor))
 
 
 def _polls(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
@@ -516,6 +528,22 @@ TOOLS: tuple[Tool, ...] = (
         scope=WRITE,
         consent="run the weekly review to see what it would send, saving the action items "
         "it finds, and email you a copy",
+    ),
+    Tool(
+        name="email_me_meeting_note_preview",
+        title="Email me a preview of the note before the next board meeting",
+        description=(
+            "Email the person signed in, and no one else, the note every board member gets "
+            "before the next board meeting, as it would read if it went now: the questions "
+            "and concerns homeowners raised in the board's email since the last note. The "
+            "result gives the meeting, how many open and answered items the note has, and "
+            "where it went, never the items themselves: they are in the email. Nothing is "
+            "recorded as sent, so the real note still goes before the meeting."
+        ),
+        run=_preview_note,
+        allowed=_can(Perm.BOARD_CALENDAR),
+        scope=WRITE,
+        consent="email you a preview of the note before the next board meeting",
     ),
 )
 

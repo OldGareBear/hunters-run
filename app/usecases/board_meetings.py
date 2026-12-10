@@ -85,6 +85,22 @@ class BriefView:
 
 
 @dataclass(frozen=True)
+class NotePreview:
+    """What a preview of the note before the next meeting sent, and to whom. It holds
+    counts only: what homeowners wrote stays in the email."""
+
+    meeting: str
+    starts_at: datetime  # local
+    mode: str  # model (the assistant summarized the email) or plain
+    since: datetime  # local: the email it covers starts here
+    open_items: int
+    answered_items: int
+    note: str
+    sent_to: str
+    board_recipients: int  # how many get the real note before the meeting
+
+
+@dataclass(frozen=True)
 class BoardCalendarPage:
     calendar: CalendarStatus
     meetings: tuple[MeetingView, ...]
@@ -252,3 +268,41 @@ def email_me_a_sample(db: Session, actor: Actor) -> Done:
     audit(db, "meeting_brief.sample_sent", actor=actor.user, ip=actor.ip)
     db.commit()
     return Done(f"Sent a sample to {actor.user.email}. It has made-up items only.")
+
+
+def preview_next_note(db: Session, actor: Actor, *, now: datetime | None = None) -> NotePreview:
+    """Email the person, and no one else, the note before the next board meeting as it
+    would read if it went now, from the board's real email. Nothing is recorded as sent,
+    so the real note still goes to every board member before the meeting."""
+    actor.require(Perm.BOARD_CALENDAR)
+    if not get_settings().email_kept:
+        raise UseCaseError(
+            "The board's email isn't kept on this portal, so there's nothing to preview."
+        )
+    p = meeting_briefs.send_preview(db, actor.user, now=now)
+    if p is None:
+        raise UseCaseError("No board meeting is coming up in the next two months.")
+    zone = tz()
+    audit(db, "meeting_brief.previewed", actor=actor.user, ip=actor.ip, meeting=p.meeting,
+          mode=p.mode, items=p.open_items + p.answered_items)  # fmt: skip
+    db.commit()
+    return NotePreview(
+        meeting=p.meeting,
+        starts_at=p.starts_at.astimezone(zone),
+        mode=p.mode,
+        since=p.since.astimezone(zone),
+        open_items=p.open_items,
+        answered_items=p.answered_items,
+        note=p.note,
+        sent_to=p.sent_to,
+        board_recipients=p.board_recipients,
+    )
+
+
+def email_me_a_preview(db: Session, actor: Actor, *, now: datetime | None = None) -> Done:
+    p = preview_next_note(db, actor, now=now)
+    when = f"{p.starts_at:%b} {p.starts_at.day}"
+    return Done(
+        f"Sent {p.sent_to} the note before {p.meeting} ({when}) as it would read now. "
+        "No one else got it, and the real note still goes before the meeting."
+    )

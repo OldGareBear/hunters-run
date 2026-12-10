@@ -509,7 +509,8 @@ def test_the_board_can_let_an_app_start_polls_with_a_separate_tick(client, clien
     assert hints["create_poll"]["openWorldHint"] is False  # a draft reaches no one
     assert hints["update_poll"]["destructiveHint"] is True  # it replaces what was there
     assert tools["create_poll"]["inputSchema"]["required"] == ["question", "options", "closes_on"]
-    writes = changes | {"mark_duty_done", "close_action_item"}  # the board keeps duties too
+    # the board keeps duties too, and can preview the note before its next meeting
+    writes = changes | {"mark_duty_done", "close_action_item", "email_me_meeting_note_preview"}
     assert "mark duties and action items done" in page
     assert all(t["annotations"]["readOnlyHint"] for n, t in tools.items() if n not in writes)
     assert not any(tools[n]["annotations"]["readOnlyHint"] for n in writes)

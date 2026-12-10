@@ -1,5 +1,6 @@
 {% extends "_layout.html" %}
 {% block body %}
+{% if preview %}<p style="font-size:13px;color:#5b6475;border-left:3px solid #d0d5dd;padding-left:10px">A preview, sent to you only: the note as it would read if it went now. The real note goes to every board member before the meeting and covers the email up to then.</p>{% endif %}
 {% if sample %}<p style="font-size:13px;color:#5b6475;border-left:3px solid #d0d5dd;padding-left:10px">A sample with made-up items, sent to you only. The real note goes to every board member before each meeting.</p>{% endif %}
 {% if name %}<p>Hi {{ name }},</p>{% endif %}
 <p>Before <strong>{{ meeting }}</strong> ({{ when }}): what homeowners asked or raised since {{ since }}.</p>

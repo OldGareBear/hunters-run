@@ -17,6 +17,8 @@ from app.permissions import Role
 from app.services import inbound_email
 from app.services import meeting_briefs as mb
 from app.services import weekly_review as wr
+from app.usecases import board_meetings as uc
+from app.usecases.base import Actor
 
 START = datetime(2027, 1, 19, 0, 15, tzinfo=UTC)  # Monday Jan 18, 7:15 PM in New York
 DUE = START - timedelta(minutes=90)
@@ -248,3 +250,54 @@ def test_a_sample_goes_to_the_asker_only(client_for, db, people):
     assert db.scalar(select(func.count(MeetingBrief.id))) == 0
     owner = client_for(Role.HOMEOWNER, "owner2@example.com")
     assert owner.post_form("/board-meetings/sample").status_code == 403
+
+
+def test_a_preview_goes_to_the_asker_only_and_leaves_the_real_note(
+    make_user, db, people, inbox, reviewer
+):
+    _meeting(db)
+    _email(db, subject="Pool hours")
+    reviewer(lambda prompt: {"items": []})
+    asker = make_user(Role.BOARD, "previewer@example.com")
+
+    p = uc.preview_next_note(db, Actor(asker), now=DUE - timedelta(days=2))
+    assert (p.meeting, p.sent_to, p.open_items, p.answered_items) == (
+        "Board Meeting, Internal", "previewer@example.com", 0, 0)  # fmt: skip
+    assert p.board_recipients == 3  # board, admin and the asker; not management or owners
+    assert inbox == [1]  # read the latest email, as the real run does
+    (mail,) = _sent(db)
+    assert mail.to_email == "previewer@example.com" and mail.subject.startswith("Preview: Before")
+    assert "A preview, sent to you only" in mail.text_body
+    assert db.scalar(select(func.count(MeetingBrief.id))) == 0  # nothing recorded as sent
+
+    assert mb.run_if_due(db, now=DUE) == 3  # the real note still goes to the whole board
+    assert db.scalar(select(MeetingBrief.status)) == "sent"
+
+
+def test_a_preview_names_counts_only(db, people, inbox, reviewer):
+    _meeting(db)
+    home = _email(db, subject="Pool hours")
+    reviewer(lambda prompt: {"items": [
+        {"topic": "Pool hours", "summary": "Asks for longer hours.", "raised_by": "Olive",
+         "answered": False, "email_ids": [f"e{home.id}"]}]})  # fmt: skip
+    p = mb.send_preview(db, people["admin"], now=DUE - timedelta(days=1))
+    assert (p.open_items, p.answered_items, p.mode) == (1, 0, "model")
+    assert "Pool hours" not in repr(p) and "Olive" not in repr(p)
+    (mail,) = _sent(db)
+    assert mail.to_email == "a1@example.com" and "Pool hours" in mail.text_body
+
+
+def test_a_preview_through_the_page(client_for, db, people, inbox, reviewer):
+    _meeting(db, starts_at=datetime.now(UTC) + timedelta(days=3))
+    reviewer(lambda prompt: {"items": []})
+    board = client_for(Role.BOARD, "pager@example.com")
+    resp = board.post_form("/board-meetings/preview")
+    assert resp.status_code == 303
+    assert [m.to_email for m in _sent(db)] == ["pager@example.com"]
+    owner = client_for(Role.HOMEOWNER, "owner3@example.com")
+    assert owner.post_form("/board-meetings/preview").status_code == 403
+
+
+def test_no_meeting_coming_up_says_so(db, people, inbox):
+    assert mb.send_preview(db, people["admin"], now=DUE) is None
+    assert _sent(db) == []
