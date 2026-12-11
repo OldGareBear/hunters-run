@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import utcnow
 from app.email.providers import EmailSendError, OutgoingEmail, get_provider
-from app.models import EmailAttachment, EmailMessage
+from app.email.subjects import with_prefix
+from app.models import EmailAttachment, EmailMessage, User
+from app.permissions import Role
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +38,25 @@ def render(template: str, **ctx) -> tuple[str, str]:
     return text, html
 
 
+def _addresses(field: str) -> set[str]:
+    return {a.strip().lower() for a in field.split(",") if a.strip()}
+
+
+def management_addresses(db: Session) -> set[str]:
+    """The management company: active management users and MANAGEMENT_NOTIFY_EMAILS."""
+    users = db.scalars(
+        select(User.email).where(User.is_active.is_(True), User.role == Role.MANAGEMENT.value)
+    )
+    return {e.lower() for e in users} | {e.lower() for e in get_settings().management_notify_list}
+
+
+def subject_for(db: Session, subject: str, to: str, cc: str = "") -> str:
+    """The subject as sent: with the community's prefix whenever management is on it."""
+    if (_addresses(to) | _addresses(cc)) & management_addresses(db):
+        return with_prefix(subject, get_settings().management_prefix)
+    return subject
+
+
 def enqueue(
     db: Session,
     *,
@@ -50,6 +71,7 @@ def enqueue(
     **ctx,
 ) -> EmailMessage:
     """Queue one message. `to` and `cc` may hold several addresses, comma separated.
+    With management on To or Cc, the subject starts with the community's prefix.
     `attachments` are (filename, content type, bytes); they're kept only until the
     message has gone."""
     text, html = render(template, **ctx)
@@ -57,7 +79,7 @@ def enqueue(
         to_email=to,
         cc_email=cc,
         reply_to=reply_to,
-        subject=subject,
+        subject=subject_for(db, subject, to, cc),
         text_body=text,
         html_body=html,
         kind=kind,

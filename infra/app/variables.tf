@@ -153,6 +153,12 @@ variable "management_notify_emails" {
   default     = ""
 }
 
+variable "management_subject_prefix" {
+  description = "What every email to the management company starts its subject with. Empty means hoa_name."
+  type        = string
+  default     = ""
+}
+
 variable "hoa_timezone" {
   type    = string
   default = "America/New_York"

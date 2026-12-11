@@ -33,6 +33,7 @@ jobs:
       TF_VAR_email_provider: ${{ vars.EMAIL_PROVIDER }}
       TF_VAR_email_domain: ${{ vars.EMAIL_DOMAIN }}
       TF_VAR_management_notify_emails: ${{ vars.MANAGEMENT_NOTIFY_EMAILS }}
+      TF_VAR_management_subject_prefix: ${{ vars.MANAGEMENT_SUBJECT_PREFIX }}
       TF_VAR_inbox_address: ${{ vars.INBOX_ADDRESS }}
       TF_VAR_platform_email_from: ${{ vars.PLATFORM_EMAIL_FROM }}
       TF_VAR_platform_email_provider: ${{ vars.PLATFORM_EMAIL_PROVIDER }}

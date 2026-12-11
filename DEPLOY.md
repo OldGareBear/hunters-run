@@ -168,7 +168,10 @@ gh variable set TF_STATE_BUCKET --body hoa-portal-tfstate-123456789012
 gh variable set HOA_NAME --body "Your HOA name"
 gh variable set EMAIL_FROM --body "Your HOA <yourhoa@gmail.com>"
 gh variable set MANAGEMENT_NOTIFY_EMAILS --body "office@yourmanagementcompany.com"
+gh variable set MANAGEMENT_SUBJECT_PREFIX --body "Your HOA name"
 ```
+
+Every email to the management company starts its subject with `MANAGEMENT_SUBJECT_PREFIX` ("Your HOA name: …"), so a firm with many associations can tell them apart. Leave it unset to use `HOA_NAME`.
 
 `EMAIL_FROM` must be the Gmail account's own address, or Gmail replaces it with that address. Deploys are skipped until `AWS_DEPLOY_ROLE_ARN` is set, so nothing happens before this step.
 

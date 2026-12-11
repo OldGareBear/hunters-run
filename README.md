@@ -39,6 +39,8 @@ People join by invitation only. There is no public sign-up.
 | Leave feedback on management | ✓ | | | ✓ |
 | Read owners' feedback on management | ✓ | ✓ | | |
 
+Every email that goes to the management company (a management user or a `MANAGEMENT_NOTIFY_EMAILS` address on To or Cc) starts its subject with the community's prefix, like "Hunter's Run: Hot tub", so a firm that manages many associations can tell which one wrote. The prefix is the `MANAGEMENT_SUBJECT_PREFIX` setting, or the community's name when that's empty. It's added in one place, the outbox, so new kinds of email get it too.
+
 The whole policy lives in `app/permissions.py`. Every route checks it on the server, so hiding a button is never the only protection. If someone opens a document they aren't allowed to see, they get a 404 rather than a 403, so the portal doesn't reveal that the document exists.
 
 ## How the chatbot stays inside permissions

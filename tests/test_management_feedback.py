@@ -216,7 +216,7 @@ def test_board_meeting_week_summarises_feedback_for_the_board_only(db, people, f
     board = mails["b1@example.com"]
     assert board.subject == "Board meeting Thursday: owners' feedback"
     for m in managers:
-        assert mails[m].subject == "This week: 1 todo for you"
+        assert mails[m].subject == "HOA Portal: This week: 1 todo for you"
         assert "feedback" not in mails[m].text_body.lower()
 
     # The assistant never learns who wrote a note.
