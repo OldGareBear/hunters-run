@@ -120,11 +120,11 @@ def mark_done(db: Session, actor: Actor, duty_id: int, due: date, *, note: str =
 
 
 def close_action_item(
-    db: Session, actor: Actor, item_id: int, choice: str, *, note: str = ""
+    db: Session, actor: Actor, item_id: int, choice: str, *, note: str = "", title: str = ""
 ) -> Done:
     """Mark an action item done (it goes on the calendar as done), add it to the calendar
-    as it is, or reject it. Either way it won't be suggested or come up in the weekly
-    review again."""
+    (as it is, or under new wording, as the Duties page's form allows), or reject it.
+    Either way it won't be suggested or come up in the weekly review again."""
     actor.require(Perm.DUTIES_MANAGE)
     if choice not in CHOICES:
         raise UseCaseError("Choose done, add or reject.")
@@ -134,6 +134,9 @@ def close_action_item(
     if row.status != "open":
         raise UseCaseError("That action item was already decided.")
     note = _note(note)
+    title = " ".join(title.split())
+    if title and choice != ADD:
+        raise UseCaseError("New wording only goes with add.")
     duty = None
     try:
         if choice == DONE:
@@ -141,12 +144,15 @@ def close_action_item(
                                            note=note)  # fmt: skip
             message = f'Marked "{row.title}" done. It won\u2019t come up in the review again.'
         elif choice == ADD:
-            fields = svc.parse_fields(**suggestions.form_values(row))
+            values = suggestions.form_values(row)
+            if title:
+                values["title"] = title
+            fields = svc.parse_fields(**values)
             duty = svc.save(db, fields, by=actor.user)
             db.flush()
             suggestions.decide(db, row, actor.user, duty=duty, note=note)
             due = fields.first_due
-            message = f'Added "{row.title}" to the calendar, due {due:%B} {due.day}, {due.year}.'
+            message = f'Added "{duty.title}" to the calendar, due {due:%B} {due.day}, {due.year}.'
         else:
             suggestions.decide(db, row, actor.user, duty=None, note=note)
             message = f'Rejected "{row.title}". It won\u2019t be suggested or come up again.'

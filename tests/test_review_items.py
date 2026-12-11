@@ -400,3 +400,15 @@ def test_hunter_hears_what_was_marked_done(db, make_user):
     notes = hunter_notes.finished_prompt(db, board)
     assert "Hazardous tree notices: marked done" in notes and "Emailed owners" in notes
     assert hunter_notes.finished_prompt(db, owner) == ""
+
+
+def test_the_review_sees_who_owes_a_suggested_item(db, make_user, reviewer):
+    make_user(Role.MANAGEMENT, "mgr@example.com", name="Morgan")
+    row = _suggestion(db, "Follow up with Green Acres for the signed price sheet")
+    row.details = "Green Acres owes this to management."
+    db.commit()
+    fake = reviewer(lambda audience, prompt: {"actions": []})
+    wr.plan(db, now=MONDAY)
+    line = next(ln for ln in fake.prompts["management"].splitlines() if "Green Acres" in ln)
+    assert "details: Green Acres owes this to management." in line
+    assert "Who owes whom" in wr.SYSTEM_PROMPT and "never to send it to B" in wr.SYSTEM_PROMPT

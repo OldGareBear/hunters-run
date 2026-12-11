@@ -271,3 +271,15 @@ def test_a_preview_can_give_counts_only(db, staff):
     mails = db.scalars(select(EmailMessage)).all()
     assert {m.to_email for m in mails} == {"gary@example.com"}
     assert any("Send the spring newsletter" in m.text_body for m in mails)  # it's in the email
+
+
+def test_add_can_put_an_item_on_the_calendar_under_new_wording(db, make_user):
+    row = _suggestion(db, due=TODAY + timedelta(days=10))
+    board = Actor(make_user(Role.BOARD, "chair@example.com"))
+    with pytest.raises(UseCaseError, match="only goes with add"):
+        cases.close_action_item(db, board, row.id, cases.REJECT, title="Something else")
+    wording = "  Follow up with the roofer\nfor the contract "
+    done = cases.close_action_item(db, board, row.id, cases.ADD, title=wording)
+    assert 'Added "Follow up with the roofer for the contract"' in done.message
+    db.refresh(row)
+    assert db.get(Duty, row.duty_id).title == "Follow up with the roofer for the contract"
