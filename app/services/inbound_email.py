@@ -19,6 +19,10 @@ What it keeps, and what it never does:
   mailing lists and the portal's own mail are skipped and not stored. Messages from
   people who aren't members are kept for the board only: Hunter's board-only index and
   the board's weekly review read them, management's review doesn't.
+- A sender an automation watches (app/services/automations.py), like the village's
+  notices, is kept too, mailing list or not and with no board member on it, as long as
+  it passes the same SPF or DKIM check. It's kept for the board, like other outside
+  senders, and handed to the automations watching it.
 - Kept is the text (the plain-text part, or the HTML part as text, capped at
   INBOX_MAX_BODY_CHARS) and the text read from up to INBOX_MAX_ATTACHMENTS attachments
   Hunter can read (PDF, Word, Excel, .csv, .txt, .md). The files themselves stay in the
@@ -315,10 +319,30 @@ def _staff(db: Session) -> dict[str, User]:
     return {u.email.lower(): u for u in users}
 
 
-def _staff_print(staff: dict[str, User]) -> str:
-    """Who counts as staff, in short: a skip made under a different list is read again."""
+def _staff_print(staff: dict[str, User], watched: frozenset[str] = frozenset()) -> str:
+    """Who counts as staff, and which senders automations watch, in short: a skip made
+    under a different list is read again."""
     who = "\n".join(sorted(f"{email} {u.role}" for email, u in staff.items()))
+    if watched:
+        who += "\nwatched " + " ".join(sorted(watched))
     return hashlib.sha256(who.encode()).hexdigest()
+
+
+def _watched(db: Session) -> frozenset[str]:
+    from app.services import automations
+
+    return automations.watched_senders(db)
+
+
+def _catch(db: Session, checked: Checked, raw: bytes, watched: frozenset[str]) -> None:
+    """Hand a kept message from a watched sender to the automations watching it."""
+    from app.services import automations
+
+    if checked.sender is None and automations.is_watched(checked.from_email, watched):
+        automations.catch(
+            db, message_id=checked.message_id, from_email=checked.from_email,
+            subject=checked.subject, raw=raw,
+        )  # fmt: skip
 
 
 def _skip_key(uid: str, message_id: str) -> str:
@@ -397,13 +421,20 @@ def attachments(msg: Mime) -> tuple[list[Attachment], dict[str, int]]:
 
 
 def check(
-    raw: bytes, staff: dict[str, User], *, authserv: str | None = None, verified: bool = False
+    raw: bytes,
+    staff: dict[str, User],
+    *,
+    authserv: str | None = None,
+    verified: bool = False,
+    watched: frozenset[str] = frozenset(),
 ) -> Checked:
     """Decide whether to keep one message, and what to keep of it.
 
     authserv is the mail server whose Authentication-Results header counts (the inbox's
     by default). verified=True is the receiving server's own word, outside the message,
-    that the From address's domain checked out (SES's DMARC verdict)."""
+    that the From address's domain checked out (SES's DMARC verdict). watched are the
+    senders an automation watches (app/services/automations.py): their mail is kept even
+    from a mailing list, with no board member on it, as long as the sender checks out."""
     s = get_settings()
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     message_id = (msg.get("Message-ID") or "").strip()
@@ -427,7 +458,9 @@ def check(
         if a.strip()
     }
     sender = staff.get(address)
-    if sender is None:
+    from app.services.automations import is_watched
+
+    if sender is None and not is_watched(address, watched):
         bulk = (msg.get("Precedence") or "").strip().lower() in ("bulk", "list", "junk")
         if msg.get("List-Id") or msg.get("List-Unsubscribe") or bulk:
             return Checked(False, "a mailing list or newsletter", message_id)
@@ -612,7 +645,8 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
             )
         )
         staff = _staff(db)
-        staff_print = _staff_print(staff)
+        watched = _watched(db)
+        staff_print = _staff_print(staff, watched)
         passed = {
             k: v for k, v in db.execute(select(InboxSkip.message_key, InboxSkip.staff)).tuples()
         }
@@ -632,7 +666,8 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
                 result.skip("too big")
                 _remember_skip(db, passed, key, "too big", staff_print)
                 continue
-            checked = check(box.fetch(uid), staff)
+            raw = box.fetch(uid)
+            checked = check(raw, staff, watched=watched)
             if not checked.keep:
                 result.skip(checked.reason)
                 _remember_skip(db, passed, key, checked.reason, staff_print)
@@ -644,6 +679,7 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
                 continue
             if not _keep(db, checked):  # kept by another worker meanwhile
                 continue
+            _catch(db, checked, raw, watched)
             known.add(checked.message_id)
             result.kept += 1
             result.attachments += len(checked.attachments)
@@ -795,13 +831,16 @@ def _file(raw: bytes, delivery: Delivery) -> str:
     s = get_settings()
     db = session_factory()()
     try:
+        watched = _watched(db)
         checked = check(
-            raw, _staff(db), authserv=s.board_email_authserv_id, verified=delivery.dmarc == "PASS"
-        )
+            raw, _staff(db), authserv=s.board_email_authserv_id,
+            verified=delivery.dmarc == "PASS", watched=watched,
+        )  # fmt: skip
         if not checked.keep:
             return f"skipped ({checked.reason})"
         if not _keep(db, checked):
             return "already kept"
+        _catch(db, checked, raw, watched)
         db.commit()
         try:  # Hunter knows of it straight away, not at the next hourly pass
             from app.services import email_index

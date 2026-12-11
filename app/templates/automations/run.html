@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ r.subject or "Forward" }}{% endblock %}
+{% block content %}
+<section class="card">
+  <p class="small"><a href="/automations/{{ r.automation_id }}">{{ r.automation_name }}</a></p>
+  <h1>{{ r.subject or "(no subject)" }}</h1>
+  <p class="muted">From {{ r.from_email }} · {{ r.when }}</p>
+  <p><span class="pill">{{ r.status_words }}</span>{% if r.decided_by %} <span class="muted small">by {{ r.decided_by.full_name or r.decided_by.email }}</span>{% endif %}</p>
+  {% if r.reason %}<p>{{ r.reason }}</p>{% endif %}
+  {% if r.quote %}<h2>Why it fits</h2><p>&ldquo;{{ r.quote }}&rdquo;</p>{% endif %}
+  {% if r.facts %}<h2>Dates and details</h2><ul>{% for f in r.facts %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
+  {% if r.note %}<h2>The note to management</h2>{{ r.note | nl2p }}{% endif %}
+  {% if r.may_decide %}
+  <div class="page-actions">
+    <form method="post" action="/automations/runs/{{ r.id }}/approve" class="inline">{{ csrf_input(request) }}<button class="primary">Forward it to management</button></form>
+    <form method="post" action="/automations/runs/{{ r.id }}/decline" class="inline">{{ csrf_input(request) }}<button class="link">Don't send it</button></form>
+  </div>
+  {% elif r.status == "waiting_approval" %}
+  <p class="muted">A board member approves this one.</p>
+  {% endif %}
+</section>
+{% endblock %}

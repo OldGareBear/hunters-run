@@ -217,6 +217,7 @@ SECURED_BY = (
     "0039_polls",
     "0042_board_meetings",
     "0044_management_feedback",
+    "0045_automations",
 )
 
 

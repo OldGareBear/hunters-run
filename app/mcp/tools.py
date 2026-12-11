@@ -18,7 +18,15 @@ from sqlalchemy.orm import Session
 
 from app.mcp.encode import plain
 from app.permissions import Perm, has_perm
-from app.usecases import calendar, documents, duties, polls, reservations, weekly_review
+from app.usecases import (
+    automations,
+    calendar,
+    documents,
+    duties,
+    polls,
+    reservations,
+    weekly_review,
+)
 from app.usecases.base import Actor, UseCaseError
 
 READ = "read"
@@ -162,6 +170,13 @@ def _duties(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
 
 def _action_items(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     return {"action_items": plain(duties.action_items(db, actor))}
+
+
+def _automations(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    out = []
+    for a in automations.everything(db, actor):
+        out.append(plain(automations.one(db, actor, a.id, runs=10)))
+    return {"automations": out, "waiting_for_approval": plain(automations.waiting(db, actor))}
 
 
 def _bool(args: dict[str, Any], name: str, default: bool = False) -> bool:
@@ -502,6 +517,20 @@ TOOLS: tuple[Tool, ...] = (
         allowed=_can(Perm.DUTIES_MANAGE),
         scope=WRITE,
         hints={"destructiveHint": True},
+    ),
+    Tool(
+        name="list_automations",
+        title="Automations",
+        description=(
+            "The automations the board and management wrote in plain words: each one's own "
+            "words, the card it runs by (whose mail it watches, the test an email must pass, "
+            "what the note to management asks), whether it's on, paused or off, and what it "
+            "did with the last ten emails it looked at. Also the forwards waiting for a board "
+            "member's approval. Changing, approving or turning one on is done on the "
+            "Automations page."
+        ),
+        run=_automations,
+        allowed=_can(Perm.AUTOMATIONS_MANAGE),
     ),
     Tool(
         name="preview_weekly_review",

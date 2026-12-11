@@ -92,6 +92,11 @@ class Perm(StrEnum):
     MANAGEMENT_FEEDBACK_GIVE = "management_feedback.give"
     # Read what owners wrote about management (the board, as part of its oversight).
     MANAGEMENT_FEEDBACK_READ = "management_feedback.read"
+    # Write automations in plain words and see what they did (board and management; an
+    # automation management writes may reach only management, which today is all of them).
+    AUTOMATIONS_MANAGE = "automations.manage"
+    # Approve an automation's first forwards (the board).
+    AUTOMATIONS_APPROVE = "automations.approve"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {
@@ -120,6 +125,8 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.POLLS_VOTE,  # board members are homeowners too
             Perm.BOARD_CALENDAR,
             Perm.MANAGEMENT_FEEDBACK_READ,
+            Perm.AUTOMATIONS_MANAGE,
+            Perm.AUTOMATIONS_APPROVE,
         }
     ),
     Role.MANAGEMENT: frozenset(
@@ -134,6 +141,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.INBOX_VIEW,
             Perm.EVENTS_MANAGE,
             Perm.HUNTER_NOTES_MANAGE,
+            Perm.AUTOMATIONS_MANAGE,
         }
     ),
     Role.HOMEOWNER: frozenset(

@@ -1362,3 +1362,70 @@ class ManagementFeedback(CommunityOwned, Base):
     outcome: Mapped[str] = mapped_column(String(20), default="", server_default="")
 
     author: Mapped[User | None] = relationship()
+
+
+class Automation(CommunityOwned, Base):
+    """Something the board (or management) wrote in plain words for the portal to do on
+    its own, kept as the card they confirmed (app/services/automations.py).
+
+    The card is what runs: which senders' mail it watches, the plain-language test an
+    email must pass, and what the note to management asks. `wrote` keeps their own words
+    for the record. Only "forward_to_management" exists as an action so far, and its
+    recipients are always the portal's management list, never an address in the card.
+    `approvals_left` counts the forwards that still wait for a board member's yes."""
+
+    __tablename__ = "automations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    wrote: Mapped[str] = mapped_column(Text, default="")
+    senders: Mapped[list[str]] = mapped_column(JSON, default=list)  # addresses or @domains
+    test: Mapped[str] = mapped_column(Text, default="")
+    note_ask: Mapped[str] = mapped_column(Text, default="")
+    action: Mapped[str] = mapped_column(String(40), default="forward_to_management")
+    # draft|on|paused|off. Paused keeps its place and comes back as it was; off is cancelled.
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    # A built-in (the weekly email, say) that came set up: its key. Empty for one written here.
+    builtin: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    approvals_left: Mapped[int] = mapped_column(Integer, default=0)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    turned_on_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    created_by: Mapped[User | None] = relationship()
+
+
+class AutomationRun(CommunityOwned, Base):
+    """One email an automation looked at, and what it did with it. The unique key is what
+    stops one email being forwarded twice. `raw` is the original message, kept only until
+    the run is finished (sent, skipped or declined), so its files can go with the forward.
+    """
+
+    __tablename__ = "automation_runs"
+    __table_args__ = (UniqueConstraint("automation_id", "message_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    automation_id: Mapped[int] = mapped_column(
+        ForeignKey("automations.id", ondelete="CASCADE"), index=True
+    )
+    message_key: Mapped[str] = mapped_column(String(500))
+    from_email: Mapped[str] = mapped_column(String(320), default="")
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    # waiting_check|skipped|waiting_approval|sent|declined|failed
+    status: Mapped[str] = mapped_column(String(30), default="waiting_check", index=True)
+    reason: Mapped[str] = mapped_column(Text, default="")  # why skipped or failed
+    quote: Mapped[str] = mapped_column(Text, default="")  # the email's words that fit the test
+    facts: Mapped[list[str]] = mapped_column(JSON, default=list)  # its dates and details
+    note: Mapped[str] = mapped_column(Text, default="")  # the note to management
+    raw: Mapped[bytes | None] = mapped_column(LargeBinary)
+    email_id: Mapped[int | None] = mapped_column(Integer)  # the forward in the outbox
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    decided_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    automation: Mapped[Automation] = relationship()
+    decided_by: Mapped[User | None] = relationship()

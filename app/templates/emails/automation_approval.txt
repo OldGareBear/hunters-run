@@ -1,0 +1,13 @@
+Hi {{ name }},
+
+The automation "{{ automation_name }}" wants to forward an email to management. Its first forwards wait for a board member's yes ({{ approvals_left }} still to approve, then it sends on its own).
+
+Email: {{ subject_line }}
+From: {{ from_email }}
+
+Why it fits: "{{ quote }}"
+
+The note to management:
+{{ note }}
+
+Approve or decline it here: {{ url }}
