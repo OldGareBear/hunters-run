@@ -22,13 +22,26 @@
   </ul>
 </section>
 {% endif %}
+{% set yours = automations | rejectattr("builtin") | list %}
+{% set built_in = automations | selectattr("builtin") | list %}
 <section class="card">
   <h2>Your automations</h2>
-  {% if not automations %}<p class="muted">None yet.</p>{% endif %}
+  {% if not yours %}<p class="muted">None yet.</p>{% endif %}
   <ul>
-  {% for a in automations %}
+  {% for a in yours %}
     <li><a href="/automations/{{ a.id }}">{{ a.name }}</a> <span class="pill">{{ a.status_words }}</span></li>
   {% endfor %}
   </ul>
 </section>
+{% if built_in %}
+<section class="card">
+  <h2>Built in</h2>
+  <p class="muted small">What the portal does on its own. The board can pause or turn off any of these, or change one by rewriting it in plain words.</p>
+  <ul>
+  {% for a in built_in %}
+    <li><a href="/automations/{{ a.id }}">{{ a.name }}</a> <span class="pill">{{ a.status_words }}</span></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% endblock %}

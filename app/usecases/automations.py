@@ -7,6 +7,11 @@ The board and management may write automations (Perm.AUTOMATIONS_MANAGE). Every 
 an automation has today reaches only management, so management may write any of them;
 an action that reaches owners would need the board. Only the board approves forwards
 (Perm.AUTOMATIONS_APPROVE).
+
+The portal's own automations (the weekly todo email, inferred todos, the note before
+board meetings: app/services/starter_automations.py) are listed with the rest. They reach
+the board, so only the board pauses, turns off or rewrites them; their words change the
+community's settings for them, and the card says, from those settings, what they do.
 """
 
 from __future__ import annotations
@@ -18,9 +23,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import audit
+from app.config import get_settings
 from app.models import Automation, AutomationRun, as_utc
 from app.permissions import Perm, has_perm
 from app.services import automations as svc
+from app.services import starter_automations as starters
 from app.services.reservations import tz
 from app.usecases.base import Actor, Done, NotFound, Person, UseCaseError
 
@@ -76,6 +83,9 @@ class AutomationView:
     builtin: str
     created_by: Person | None
     runs: tuple[RunView, ...] = ()
+    does: str = ""  # a starter: what it does, written from the settings in force
+    never: str = ""
+    may_change: bool = True
 
 
 @dataclass(frozen=True)
@@ -86,6 +96,13 @@ class TrialView:
     fits: bool
     why: str
     note: str
+
+
+STARTER_WORDS = {
+    svc.ON: "It's on.",
+    svc.PAUSED: "Paused. It won't run until someone turns it back on.",
+    svc.OFF: "Turned off. Turn it back on here whenever you like.",
+}
 
 
 def _enabled() -> None:
@@ -119,6 +136,8 @@ def _run_view(run: AutomationRun, actor: Actor) -> RunView:
 
 
 def _view(row: Automation, actor: Actor, runs: list[AutomationRun] | None = None) -> AutomationView:
+    st = starters.starter(row)
+    may = has_perm(actor.user, Perm.AUTOMATIONS_APPROVE if st else Perm.AUTOMATIONS_MANAGE)
     return AutomationView(
         id=row.id,
         name=row.name,
@@ -132,6 +151,9 @@ def _view(row: Automation, actor: Actor, runs: list[AutomationRun] | None = None
         builtin=row.builtin,
         created_by=Person.of(row.created_by),
         runs=tuple(_run_view(r, actor) for r in runs or []),
+        does=st.describe(get_settings()) if st else "",
+        never=st.never if st else "",
+        may_change=may,
     )
 
 
@@ -153,6 +175,8 @@ def everything(db: Session, actor: Actor) -> tuple[AutomationView, ...]:
     """Every automation, the ones on first."""
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
+    starters.ensure(db)
+    db.commit()
     order = {svc.ON: 0, svc.DRAFT: 1, svc.PAUSED: 2, svc.OFF: 3}
     rows = db.scalars(select(Automation).order_by(Automation.created_at.desc())).all()
     return tuple(_view(r, actor) for r in sorted(rows, key=lambda r: order.get(r.status, 9)))
@@ -175,6 +199,9 @@ def one(db: Session, actor: Actor, automation_id: int, runs: int = 50) -> Automa
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
     row = _get(db, automation_id)
+    if row.builtin:
+        starters.ensure(db)
+        db.commit()
     recent = db.scalars(
         select(AutomationRun)
         .where(AutomationRun.automation_id == row.id)
@@ -208,6 +235,8 @@ def rewrite(db: Session, actor: Actor, automation_id: int, *, wrote: str) -> Don
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
     row = _get(db, automation_id)
+    if row.builtin:
+        return _rewrite_starter(db, actor, row, wrote)
     was_on = row.status == svc.ON
     card = _compile(db, wrote)
     svc.update_from_words(db, row, wrote, card)
@@ -219,18 +248,41 @@ def rewrite(db: Session, actor: Actor, automation_id: int, *, wrote: str) -> Don
     return Done("Saved. Check the card, then turn it on.", row.id)
 
 
+def _rewrite_starter(db: Session, actor: Actor, row: Automation, wrote: str) -> Done:
+    """A starter's new words, read into its settings. Only the board, since it reaches
+    the board."""
+    actor.require(Perm.AUTOMATIONS_APPROVE)
+    try:
+        changed = starters.rewrite(db, row, actor.user, wrote)
+    except svc.CompileError as exc:
+        raise UseCaseError(str(exc)) from exc
+    audit(db, "automation.rewritten", actor=actor.user, ip=actor.ip, target_type="automation",
+          target_id=row.id, name=row.name, changed=changed)  # fmt: skip
+    db.commit()
+    if not changed:
+        return Done("Saved your words. What it does didn't change.", row.id)
+    return Done(f"Saved. Changed {', '.join(changed)}. The card shows what it does now.", row.id)
+
+
 def set_status(db: Session, actor: Actor, automation_id: int, *, status: str) -> Done:
     """Turn it on, pause it, or turn it off."""
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
     row = _get(db, automation_id)
+    if row.builtin:
+        actor.require(Perm.AUTOMATIONS_APPROVE)
     try:
-        svc.set_status(row, status)
-    except svc.RunError as exc:
+        if row.builtin:
+            starters.set_status(db, row, status)
+        else:
+            svc.set_status(row, status)
+    except (svc.RunError, svc.CompileError) as exc:
         raise UseCaseError(str(exc)) from exc
     audit(db, f"automation.{status}", actor=actor.user, ip=actor.ip,
           target_type="automation", target_id=row.id)  # fmt: skip
     db.commit()
+    if row.builtin:
+        return Done(STARTER_WORDS[status], row.id)
     words = {
         svc.ON: "It's on. It looks at new mail each hour.",
         svc.PAUSED: "Paused. Mail it already caught waits until you turn it back on.",
@@ -244,6 +296,8 @@ def try_it(db: Session, actor: Actor, automation_id: int) -> tuple[TrialView, ..
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
     row = _get(db, automation_id)
+    if row.builtin:
+        raise UseCaseError("This one doesn't read mail, so there's nothing to try it on.")
     try:
         trials = svc.try_on_recent(db, row)
     except svc.CompileError as exc:

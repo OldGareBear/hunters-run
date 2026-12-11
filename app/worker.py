@@ -185,8 +185,12 @@ def maybe_sort_documents(db) -> None:
 
 
 def maybe_read_minutes(db) -> None:
-    """Read new meeting minutes for action items, a few a pass (each is a model call)."""
+    """Read new meeting minutes for action items, a few a pass (each is a model call).
+    Not while the board has inferred todos paused or off."""
     from app.services import action_items
+
+    if not get_settings().inferred_todos_enabled:
+        return
 
     try:
         found = action_items.read_minutes(db)

@@ -359,6 +359,8 @@ class Settings(BaseSettings):
     ] = "monday"
     duty_reminder_hour: int = Field(default=7, ge=0, le=23)
     weekly_review_enabled: bool = True
+    # The hour the weekly email goes from, when it differs from DUTY_REMINDER_HOUR.
+    weekly_review_hour: int | None = Field(default=None, ge=0, le=23)
     # Calendar duties this many days ahead are considered.
     weekly_review_lookahead_days: int = Field(default=21, ge=7, le=90)
     # Documents added or changed this many days back are read; meeting minutes from
@@ -371,6 +373,9 @@ class Settings(BaseSettings):
     # The board's weekly email also lists, as inferred todos, what homeowners raised in the
     # board's email that still needs the board.
     weekly_review_homeowner_items: bool = True
+    # Inferred todos: what the weekly email finds still needs doing in minutes, documents
+    # and email, and the minutes reader's action items. Off, it lists calendar duties only.
+    inferred_todos_enabled: bool = True
 
     # --- The board's own calendar and the note before each meeting ---------------
     # The private calendar address (an iCalendar feed) of the calendar the board's
@@ -739,6 +744,8 @@ COMMUNITY_FIELDS = frozenset(
         "weekly_review_minutes_days",
         "weekly_review_meeting_days",
         "weekly_review_homeowner_items",
+        "weekly_review_hour",
+        "inferred_todos_enabled",
         "management_feedback_enabled",
         "management_feedback_per_week",
         "automations_enabled",
