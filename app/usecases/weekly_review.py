@@ -53,6 +53,11 @@ class ReviewPreview:
     note: str  # why it's plain, if it is
     emails: tuple[ReviewEmail, ...]
     copies_sent_to: str  # the person's own address, when copies were emailed to them
+    # The board meeting before next week's email ("Thursday, December 17 at 7 PM"), or
+    # "" in a week without one. In a week with one, the board's emails say so and carry
+    # a summary of owners' feedback on management.
+    board_meeting: str = ""
+    feedback_notes: int = 0  # notes on management that summary covers
 
 
 def preview(
@@ -90,7 +95,7 @@ def preview(
                 to=person.email,
                 name=person.name,
                 role=person.role,
-                subject=svc.subject(acts),
+                subject=svc.subject_for(p, person, acts),
                 from_calendar=sum(1 for a in acts if svc.from_calendar(a)),
                 inferred=sum(1 for a in acts if not svc.from_calendar(a)),
                 items=tuple(
@@ -113,4 +118,6 @@ def preview(
             for person, acts in p.digests
         ),
         copies_sent_to=copies_to,
+        board_meeting=svc.meeting_view(p.meeting)["when"] if p.meeting else "",
+        feedback_notes=p.feedback.total if p.feedback else 0,
     )

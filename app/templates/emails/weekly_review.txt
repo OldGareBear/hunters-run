@@ -2,7 +2,7 @@
 
 {% endif %}{% if name %}Hi {{ name }},
 
-{% endif %}Here's what needs you over the next few weeks.
+{% endif %}{% if board_meeting %}The board meets {{ board_meeting.when }}{% if board_meeting.where %} ({{ board_meeting.where }}){% endif %}.{% if calendar_items or inferred_items %} Here's what needs you over the next few weeks{% if feedback %}, and what owners said about management, for the meeting{% endif %}.{% elif feedback %} Here's what owners said about management, for the meeting.{% endif %}{% else %}Here's what needs you over the next few weeks.{% endif %}
 
 {% if calendar_items %}Todos from the calendar
 {% for i in calendar_items %}{{ todo(loop.index, i) }}{% endfor %}
@@ -10,7 +10,16 @@
 
 {% endif %}Inferred todos, from minutes, documents and the board's email
 {% for i in inferred_items %}{{ todo(loop.index, i) }}{% endfor %}
-{% endif %}{% if meetings %}
+{% endif %}{% if feedback %}{% if calendar_items or inferred_items %}
+
+{% endif %}Owners' feedback on management, for the meeting
+{{ feedback.intro }}{% if feedback.plain %} They couldn't be summarized this week.{% endif +%}
+{% for t in feedback.themes %}
+- {{ t.topic }} ({{ t.count }}). {{ t.summary }}
+{% endfor %}{% if feedback.left_out %}{{ feedback.left_out }}
+{% endif %}{% if feedback.total %}Read what owners wrote: {{ feedback.link }}
+Management doesn't get this.
+{% endif %}{% endif %}{% if meetings %}
 
 Upcoming meetings and events
 {% for m in meetings %}
@@ -24,7 +33,8 @@ Possibly missing from the duty calendar
 - {{ x.title }} ({{ x.repeat }}). {{ x.why }}
 {% endfor %}
 Add or dismiss them on the Duties page: {{ suggestions_link }}
-{% endif %}
+{% endif %}{% if calendar_items or inferred_items %}
 
-Done one already, early or late? Use its Mark done link, with a note if you like, and it won't come up again.
+Done one already, early or late? Use its Mark done link, with a note if you like, and it won't come up again.{% endif %}
+
 This email goes out on {{ weekday }}s, and only when something needs you. See the calendar of todos: {{ link }}

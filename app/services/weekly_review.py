@@ -64,7 +64,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
@@ -85,11 +85,14 @@ from app.models import (
     WeeklyReview,
 )
 from app.permissions import Perm, Role, can_view_document, has_perm
-from app.services import chat_limits, inbound_email, review_links
+from app.services import board_meetings, chat_limits, inbound_email, review_links
 from app.services import duty_suggestions as suggestion_service
 from app.services import offices as office_service
 from app.services.duties import OUTSIDE_ROLES, marked, open_dates, overdue_dates, owner_label
 from app.services.reservations import tz
+
+if TYPE_CHECKING:  # it imports this module
+    from app.services import management_feedback
 
 log = logging.getLogger(__name__)
 
@@ -201,6 +204,10 @@ class Plan:
     emails: dict[int, InboundEmail] = field(default_factory=dict)
     # Duties this week's look found missing from the calendar (board emails mention them).
     suggestions: list[DutySuggestion] = field(default_factory=list)
+    # The board meeting before next week's email, if there is one: the board's emails
+    # then say so, and carry the summary of owners' feedback on management.
+    meeting: board_meetings.Upcoming | None = None
+    feedback: management_feedback.Summary | None = None
 
 
 def week_start(day: date) -> date:
@@ -1157,12 +1164,52 @@ def plan(
             ):
                 continue  # belt and braces: audiences already keep these apart
             per_person.setdefault(key, []).append(a)
+    # In a week with a board meeting, the board's emails carry owners' feedback on
+    # management, so every board member gets one when there's any, todos or not.
+    meeting, feedback = _meeting_and_feedback(db, auds, now, use_model)
+    if feedback is not None and feedback.total:
+        if feedback.note:
+            notes.append(feedback.note)
+        for aud in auds:
+            if aud.name == "board":
+                for p in aud.people:
+                    if gets_feedback(p):
+                        per_person.setdefault(p.key, [])
     digests = []
     for key, acts in per_person.items():
         acts.sort(key=lambda a: (a.due or date.max, not a.hard, a.title.lower()))
         digests.append((people[key][0], acts[:MAX_PER_PERSON]))
     digests.sort(key=lambda d: d[0].email)
-    return Plan("model" if used_model else "plain", " ".join(notes), digests, docs, emails)
+    return Plan(
+        "model" if used_model else "plain",
+        " ".join(notes),
+        digests,
+        docs,
+        emails,
+        meeting=meeting,
+        feedback=feedback,
+    )
+
+
+def _meeting_and_feedback(
+    db: Session, auds: list[Audience], now: datetime, use_model: bool
+) -> tuple[board_meetings.Upcoming | None, management_feedback.Summary | None]:
+    """This week's board meeting, and the summary of owners' feedback on management for
+    it (only in a week with one, and only for the board)."""
+    from app.services import management_feedback
+
+    if not any(aud.name == "board" for aud in auds):
+        return None, None
+    meeting = management_feedback.meeting_this_week(db, now.date())
+    if meeting is None or not management_feedback.enabled():
+        return meeting, None
+    return meeting, management_feedback.summarize(db, now=now, use_model=use_model)
+
+
+def gets_feedback(person: Person) -> bool:
+    """Owners' feedback on management goes to board members and administrators: never to
+    management, nor to a management notify address."""
+    return person.user is not None and person.role in (Role.BOARD.value, Role.ADMIN.value)
 
 
 def _may_read(person: Person, doc: Document) -> bool:
@@ -1267,9 +1314,28 @@ def item_links(person: Person, a: Action, reader: Person | None = None) -> list[
     ]
 
 
-def subject(acts: list[Action]) -> str:
+def subject(acts: list[Action], meeting: board_meetings.Upcoming | None = None) -> str:
     n = len(acts)
-    return f"This week: {n} todo{'s' if n != 1 else ''} for you"
+    todos = f"{n} todo{'s' if n != 1 else ''} for you"
+    if meeting is None:
+        return f"This week: {todos}"
+    day = f"{meeting.starts_at:%A}"
+    return f"Board meeting {day}: {todos}" if n else f"Board meeting {day}: owners' feedback"
+
+
+def subject_for(p: Plan, person: Person, acts: list[Action]) -> str:
+    """The subject of one person's email: the board's says when there's a board meeting
+    this week; management's never changes."""
+    return subject(acts, p.meeting if _sees_board(person) else None)
+
+
+def meeting_view(m: board_meetings.Upcoming) -> dict:
+    where = ", ".join(x for x in (m.location, "online" if m.online_link else "") if x)
+    return {
+        "title": m.title,
+        "when": f"{m.starts_at:%A, %B} {m.starts_at.day} at {_clock(m.starts_at)}",
+        "where": where,
+    }
 
 
 def from_calendar(a: Action) -> bool:
@@ -1309,7 +1375,18 @@ def email_for(
         "meetings": meetings_for(db, person),
         "calendar_link": f"{base}/board-meetings" if _sees_board(person) else f"{base}/calendar",
         "copy_of": f"{person.label} at {person.email}" if reader else "",
+        # The board-meeting week: said at the top, with owners' feedback on management.
+        "board_meeting": meeting_view(p.meeting) if p.meeting and _sees_board(person) else None,
+        "feedback": _feedback_view(p, person, base),
     }
+
+
+def _feedback_view(p: Plan, person: Person, base: str) -> dict | None:
+    from app.services import management_feedback
+
+    if p.feedback is None or p.meeting is None or not gets_feedback(person):
+        return None
+    return management_feedback.email_view(p.feedback, base)
 
 
 def _sees_board(person: Person) -> bool:
@@ -1348,7 +1425,7 @@ def send(db: Session, p: Plan, review: WeeklyReview) -> int:
         enqueue(
             db,
             to=person.email,
-            subject=subject(acts),
+            subject=subject_for(p, person, acts),
             template="weekly_review",
             kind="weekly",
             **email_for(db, p, person, acts),
@@ -1378,7 +1455,7 @@ def send_copies(db: Session, p: Plan, reader: Person) -> int:
         enqueue(
             db,
             to=reader.email,
-            subject=f"Copy for {person.name}: {subject(acts)}",
+            subject=f"Copy for {person.name}: {subject_for(p, person, acts)}",
             template="weekly_review",
             kind="weekly",
             **email_for(db, p, person, acts, reader),
@@ -1441,6 +1518,10 @@ def run_if_due(db: Session, *, now: datetime | None = None) -> int:
         p = plan(db, now=now, save=True)
         p.suggestions = _look_for_missing_duties(db, now)
         sent = send(db, p, review)
+        if p.feedback is not None:
+            from app.services import management_feedback
+
+            management_feedback.mark_reported(db, p.feedback, week)
         review.status, review.mode, review.note = "sent", p.mode, p.note
         review.emails, review.items = sent, summary(p)
         review.finished_at = utcnow()

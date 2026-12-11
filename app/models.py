@@ -1337,3 +1337,28 @@ class PollVoter(CommunityOwned, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     poll_id: Mapped[int] = mapped_column(ForeignKey("polls.id", ondelete="CASCADE"), index=True)
     household: Mapped[str] = mapped_column(String(100))
+
+
+class ManagementFeedback(CommunityOwned, Base):
+    """An owner's note to the board on how management handled a request or message.
+
+    Only the board reads it (Perm.MANAGEMENT_FEEDBACK_READ); management never does. In a
+    week with a board meeting, the board's weekly email summarises the notes not yet
+    reported, and `reported_on` then records which week's email carried it. `outcome` says
+    what that summary did with it: "summarized", or why it was left out ("abusive",
+    "off_topic", "unclear"); empty until then. See app/services/management_feedback.py.
+    """
+
+    __tablename__ = "management_feedback"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    author_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    # The first day of the week whose board email carried it; null until then.
+    reported_on: Mapped[date | None] = mapped_column(Date, index=True)
+    outcome: Mapped[str] = mapped_column(String(20), default="", server_default="")
+
+    author: Mapped[User | None] = relationship()

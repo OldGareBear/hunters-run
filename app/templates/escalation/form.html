@@ -19,4 +19,7 @@
     <button class="primary">Send to management</button>
   </form>
 </section>
+{% if management_feedback_on() and has_perm(user, Perm.MANAGEMENT_FEEDBACK_GIVE) %}
+<p class="muted small">Not happy with how management handled something? <a href="/feedback-on-management">Give the board feedback on management</a>.</p>
+{% endif %}
 {% endblock %}

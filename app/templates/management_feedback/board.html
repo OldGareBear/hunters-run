@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Owners' feedback on management{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Owners' feedback on management</h1>
+  <p class="muted">Every note owners left on the Feedback on management page, newest first. In a week with a board meeting, the board's weekly email summarizes the notes since the last one. Only the board sees this page; management never does.</p>
+  {% if not notes %}<p>No feedback yet.</p>{% endif %}
+  {% for n in notes %}
+  <div class="note">
+    <p class="muted small">{{ n.sent_words }} · {% if n.author %}{{ n.author.full_name or n.author.email }}{% if n.unit %}, {{ n.unit }}{% endif %}{% else %}A former member{% endif %} · {{ n.status }}</p>
+    {{ n.text | nl2p }}
+  </div>
+  {% endfor %}
+</section>
+{% endblock %}

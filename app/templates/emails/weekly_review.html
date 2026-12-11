@@ -3,7 +3,9 @@
 {% from "_todo.html" import todo %}
 {% if copy_of %}<p style="font-size:13px;color:#5b6475;border-left:3px solid #d0d5dd;padding-left:10px">A copy of the weekly review email for {{ copy_of }}, sent to you only. Its links work for you.</p>{% endif %}
 {% if name %}<p>Hi {{ name }},</p>{% endif %}
-<p>Here's what needs you over the next few weeks.</p>
+{% if board_meeting %}<p>The board meets {{ board_meeting.when }}{% if board_meeting.where %} ({{ board_meeting.where }}){% endif %}.{% if calendar_items or inferred_items %} Here's what needs you over the next few weeks{% if feedback %}, and what owners said about management, for the meeting{% endif %}.{% elif feedback %} Here's what owners said about management, for the meeting.{% endif %}</p>
+{% else %}<p>Here's what needs you over the next few weeks.</p>
+{% endif %}
 {% if calendar_items %}
 <p style="margin-top:18px"><strong>Todos from the calendar</strong></p>
 <ol style="padding-left:20px">
@@ -15,6 +17,19 @@
 <ol style="padding-left:20px">
 {% for i in inferred_items %}{{ todo(loop.index, i) }}{% endfor %}
 </ol>
+{% endif %}
+{% if feedback %}
+<p style="margin-top:18px"><strong>Owners' feedback on management</strong> <span style="font-size:13px;color:#5b6475">for the meeting</span></p>
+<p>{{ feedback.intro }}{% if feedback.plain %} They couldn't be summarized this week.{% endif %}</p>
+{% if feedback.themes %}
+<ul style="padding-left:20px">
+{% for t in feedback.themes %}
+  <li style="margin-bottom:10px"><strong>{{ t.topic }}</strong> <span style="color:#5b6475">({{ t.count }})</span><br>{{ t.summary }}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if feedback.left_out %}<p style="font-size:13px;color:#5b6475">{{ feedback.left_out }}</p>{% endif %}
+{% if feedback.total %}<p style="font-size:13px"><a href="{{ feedback.link }}">Read what owners wrote</a>. Management doesn't get this.</p>{% endif %}
 {% endif %}
 {% if meetings %}
 <p style="margin-top:18px"><strong>Upcoming meetings and events</strong></p>
@@ -34,5 +49,5 @@
 </ul>
 <p style="font-size:13px"><a href="{{ suggestions_link }}">Add or dismiss them on the Duties page</a>.</p>
 {% endif %}
-<p style="font-size:13px;color:#5b6475">Done one already, early or late? Use its Mark done link, with a note if you like, and it won't come up again. This email goes out on {{ weekday }}s, and only when something needs you. <a href="{{ link }}">See the calendar of todos</a>.</p>
+<p style="font-size:13px;color:#5b6475">{% if calendar_items or inferred_items %}Done one already, early or late? Use its Mark done link, with a note if you like, and it won't come up again. {% endif %}This email goes out on {{ weekday }}s, and only when something needs you. <a href="{{ link }}">See the calendar of todos</a>.</p>
 {% endblock %}

@@ -32,9 +32,14 @@ def test_policy_matrix():
             Perm.RESERVATIONS_BOOK,
             Perm.FORMS_FILL,
             Perm.POLLS_VOTE,
+            Perm.MANAGEMENT_FEEDBACK_GIVE,
         }
     )
     assert Perm.RESERVATIONS_MANAGE in POLICY[Role.MANAGEMENT]
+    assert Perm.MANAGEMENT_FEEDBACK_READ in POLICY[Role.BOARD]
+    assert (
+        not {Perm.MANAGEMENT_FEEDBACK_GIVE, Perm.MANAGEMENT_FEEDBACK_READ} & POLICY[Role.MANAGEMENT]
+    )
     assert Perm.RESERVATIONS_MANAGE not in POLICY[Role.BOARD]
     assert Perm.FORMS_MANAGE in POLICY[Role.BOARD]
     assert Perm.FORMS_MANAGE not in POLICY[Role.MANAGEMENT]

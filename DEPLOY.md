@@ -536,6 +536,8 @@ A board member pastes the private address of the calendar the board's meetings a
 
 What homeowners raise reaches the whole board in the weekly email. That email lists each person's todos in two parts: todos from the duty calendar, and inferred todos, which the assistant finds in minutes, documents and the board's email (step 10's inbox and step 19's address). For the board, the inferred todos include each question, request or concern a homeowner raised that still needs the board, linked to the email it came from and closed with the same Mark done and Not needed links. Management's email never includes them. Turn that off for an association with `WEEKLY_REVIEW_HOMEOWNER_ITEMS=false` (`python -m app.cli set-community SLUG WEEKLY_REVIEW_HOMEOWNER_ITEMS=false`).
 
+Homeowners can also leave feedback on how management handled something of theirs, at `/feedback-on-management` (linked from Ask management). Management never sees it. It reaches the board only in the weekly email of a week with a board meeting, summarized by the assistant with abusive or off-topic notes left out and counted. It's on by default; turn it off for an association with `MANAGEMENT_FEEDBACK_ENABLED=false` (`python -m app.cli set-community SLUG MANAGEMENT_FEEDBACK_ENABLED=false`).
+
 A separate note before each board meeting is also available, for an association whose meetings fall long after its weekly email: in the hour or two before each meeting, every active board member and admin gets the same note of what homeowners asked or raised since the last note. It's off unless turned on with `MEETING_BRIEF_ENABLED=true` (`python -m app.cli set-community SLUG MEETING_BRIEF_ENABLED=true`).
 
 ## Day to day

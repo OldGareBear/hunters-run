@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Feedback on management{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Feedback on management</h1>
+  <p>Tell the board how management handled a request or message of yours: whether you got a timely, clear and courteous answer.</p>
+  <h2>About this page</h2>
+  <ul class="about-feedback">
+    <li>The board oversees the management company. It reviews what owners write here, usually at its board meetings, and acts as its business judgment dictates.</li>
+    <li>The board may not reply to you directly.</li>
+    <li>Leaving feedback doesn't reopen a decision or promise a different outcome. The board may find that management acted reasonably.</li>
+    <li>To speak to the board and get a response, come to the open session of a board meeting. {% if page.next_open_meeting %}The next one is {{ page.next_open_meeting }}.{% else %}Meetings are on the <a href="/calendar">calendar</a>.{% endif %}</li>
+    <li>For a repair, a request or a question, contact management as usual{% if has_perm(user, Perm.ASK_MANAGEMENT) %}: <a href="/ask-management">Ask management</a>{% endif %}.</li>
+    <li>Board members see your name with your feedback. Management doesn't.</li>
+  </ul>
+</section>
+<section class="card">
+  <h2>Your feedback</h2>
+  {% include "_errors.html" %}
+  {% if page.may_send %}
+  <form method="post" action="/feedback-on-management">
+    {{ csrf_input(request) }}
+    <label>What happened, and when <span class="muted small">Please keep to how it was handled.</span>
+      <textarea name="text" rows="7" maxlength="{{ max_chars }}" required>{{ text or '' }}</textarea></label>
+    <button class="primary">Submit feedback</button>
+  </form>
+  {% else %}
+  <p class="muted">You've left {{ page.per_week }} notes this week, the most for seven days. You can leave another next week.</p>
+  {% endif %}
+</section>
+{% if page.mine %}
+<section class="card">
+  <h2>What you've sent</h2>
+  {% for n in page.mine %}
+  <div class="note"><p class="muted small">{{ n.sent_words }}</p>{{ n.text | nl2p }}</div>
+  {% endfor %}
+</section>
+{% endif %}
+{% endblock %}
