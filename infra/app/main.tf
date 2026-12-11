@@ -65,6 +65,7 @@ locals {
     EMAIL_FROM                 = var.email_from
     EMAIL_SEND_INLINE          = "true"
     MANAGEMENT_NOTIFY_EMAILS   = var.management_notify_emails
+    MANAGEMENT_SUBJECT_PREFIX  = var.management_subject_prefix
     INBOX_ADDRESS              = var.inbox_address
     BOARD_EMAIL_DOMAIN         = local.board_email ? var.board_email_domain : ""
     BOARD_EMAIL_BUCKET         = local.board_email ? var.board_email_bucket : ""

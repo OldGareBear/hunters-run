@@ -33,7 +33,7 @@ def test_one_email_to_management_with_the_asker_copied(client_for, make_user, ou
     mail = outbox[0]
     assert mail.to == "manager@example.com, office@management.example"
     assert mail.cc == "owner@example.com" and mail.reply_to == "owner@example.com"
-    assert mail.subject.startswith("Hot tub (from ")
+    assert mail.subject.startswith("HOA Portal: Hot tub (from ")
     assert "Rear patio" in mail.text
     assert "- Can I install a hot tub?" in mail.text
     assert "/tickets" not in mail.text and "/tickets" not in mail.html

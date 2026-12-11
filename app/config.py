@@ -342,6 +342,10 @@ class Settings(BaseSettings):
     # Extra addresses that get messages homeowners send to management (e.g. the
     # management company's shared inbox), comma separated. Management users always do.
     management_notify_emails: str = ""
+    # What every email to management starts its subject with, so a management company
+    # that looks after several communities sees at once which one it's about
+    # ("Hunter's Run: ..."). Empty means the community's name (HOA_NAME).
+    management_subject_prefix: str = ""
     # How many messages one person can send to management in any 24 hours.
     escalations_per_day: int = Field(default=5, ge=1)
 
@@ -493,6 +497,11 @@ class Settings(BaseSettings):
     @property
     def management_notify_list(self) -> list[str]:
         return [e.strip() for e in self.management_notify_emails.split(",") if e.strip()]
+
+    @property
+    def management_prefix(self) -> str:
+        """What emails to management start their subject with: the setting, or the name."""
+        return self.management_subject_prefix.strip() or self.hoa_name.strip()
 
     @property
     def platform_name(self) -> str:
@@ -706,6 +715,7 @@ COMMUNITY_FIELDS = frozenset(
         "base_url",
         "hoa_timezone",
         "management_notify_emails",
+        "management_subject_prefix",
         "escalations_per_day",
         "chat_daily_limit_per_user",
         "chat_monthly_budget_usd",
@@ -745,6 +755,7 @@ NOT_INHERITED = frozenset(
         "topbar_icon",
         "base_url",
         "management_notify_emails",
+        "management_subject_prefix",
         "email_from",
         "email_reply_to",
         "smtp_username",
