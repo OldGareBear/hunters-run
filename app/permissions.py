@@ -88,6 +88,10 @@ class Perm(StrEnum):
     # Vote in a poll (owners: homeowners and the board). Everyone signed in can see
     # polls, and the results once a poll closes.
     POLLS_VOTE = "polls.vote"
+    # Tell the board how management handled a request (owners). Management never sees it.
+    MANAGEMENT_FEEDBACK_GIVE = "management_feedback.give"
+    # Read what owners wrote about management (the board, as part of its oversight).
+    MANAGEMENT_FEEDBACK_READ = "management_feedback.read"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {
@@ -115,6 +119,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.POLLS_CREATE,
             Perm.POLLS_VOTE,  # board members are homeowners too
             Perm.BOARD_CALENDAR,
+            Perm.MANAGEMENT_FEEDBACK_READ,
         }
     ),
     Role.MANAGEMENT: frozenset(
@@ -138,6 +143,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.RESERVATIONS_BOOK,
             Perm.FORMS_FILL,
             Perm.POLLS_VOTE,
+            Perm.MANAGEMENT_FEEDBACK_GIVE,
         }
     ),
 }

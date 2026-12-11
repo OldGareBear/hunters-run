@@ -393,6 +393,13 @@ class Settings(BaseSettings):
     meeting_brief_max_chars: int = Field(default=60_000, ge=5_000, le=400_000)
     # The weekly duties email lists the meetings and events this many days ahead.
     weekly_review_meeting_days: int = Field(default=14, ge=1, le=60)
+    # Owners can tell the board how management handled their requests, on the Feedback
+    # on management page. In a week with a board meeting, the board's weekly email
+    # carries a summary of what was left since the last one (app/services/
+    # management_feedback.py). Management never sees it.
+    management_feedback_enabled: bool = True
+    # How many notes one person may leave in seven days.
+    management_feedback_per_week: int = Field(default=3, ge=1, le=20)
 
     # --- Sorting documents into the taxonomy -----------------------------------
     # Each worker pass sorts up to DOC_SORTING_PER_PASS waiting documents (new, changed,
@@ -714,6 +721,8 @@ COMMUNITY_FIELDS = frozenset(
         "weekly_review_minutes_days",
         "weekly_review_meeting_days",
         "weekly_review_homeowner_items",
+        "management_feedback_enabled",
+        "management_feedback_per_week",
         "board_calendar_sync_days",
         "board_calendar_days_ahead",
         "board_calendar_match_minutes",

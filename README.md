@@ -36,6 +36,8 @@ People join by invitation only. There is no public sign-up.
 | Manage the duty calendar | ✓ | ✓ | ✓ | |
 | Draft, publish and close polls, change when one closes | ✓ | ✓ | | |
 | Vote in polls | ✓ | ✓ | | ✓ |
+| Leave feedback on management | ✓ | | | ✓ |
+| Read owners' feedback on management | ✓ | ✓ | | |
 
 The whole policy lives in `app/permissions.py`. Every route checks it on the server, so hiding a button is never the only protection. If someone opens a document they aren't allowed to see, they get a 404 rather than a 403, so the portal doesn't reveal that the document exists.
 
@@ -135,6 +137,15 @@ The Duties page (`/duties`) lists recurring duties, such as reviewing the monthl
 - **Fallback:** with the assistant off, over budget or failing, the plain version goes out: the required duties, to their usual owners.
 - **Once a week:** a `weekly_reviews` row with a unique week is written before anything is sent. Each email is in the audit log, and email bodies aren't kept after sending.
 - **Admins** can see what each week sent, and preview this week without sending, at `/admin/weekly-review`.
+
+**Board-meeting weeks:** when a board meeting (from the board's own calendar or the community calendar) falls between the review day and six days later, board members' and admins' emails say so: the subject reads "Board meeting Thursday: N todos for you", the opening names the meeting, and the email carries the summary of owners' feedback on management below. Management's email is the same every week.
+
+**Feedback on management** (`app/services/management_feedback.py`, `/feedback-on-management`): part of the board's oversight of the management company. Homeowners leave a note on how management handled a request or message of theirs, linked from the Ask management page; `MANAGEMENT_FEEDBACK_PER_WEEK` (3) notes a week each, `MANAGEMENT_FEEDBACK_ENABLED=false` turns it off. The page says plainly what it is: the board reviews the notes, usually at its meetings, and acts as its business judgment dictates; it may not reply; a note doesn't reopen a decision or promise a different outcome; the way to speak to the board and get a response is the open session of a board meeting (the next one is named).
+
+- **Who sees it:** board members and admins read every note, with its author, at `/feedback-on-management/all`. Management never sees a note, the page or the summary.
+- **The summary:** notes collect until a board-meeting week. That week's review asks the assistant to group them into themes, each told neutrally as what owners reported, with no verdict and no owner named (it never sees who wrote a note). Notes that are abusive, not about management or too unclear to follow are left out and only counted; a concrete concern wrapped in insults is still summarized, in neutral words. Every note id in the answer must be one it was given, used once; links and contact details are removed.
+- **Fallback:** with the assistant off, over budget or failing, the email gives only a count and the link, never a note's own words.
+- **Once:** each note is marked with the week whose email carried it, so it isn't summarized again. Previews mark nothing.
 
 **Missing duties** (`app/services/duty_suggestions.py`): with each weekly review, and when someone presses *Look for missing duties* on the Duties page, the portal looks for regular duties that aren't on the calendar. The assistant reads the calendar, passages from documents the board can read that mention a schedule ("each March", "annually", "no later than"), and a short list of routines most HOAs have (budget, insurance renewal, tax return and so on; pool work only when there's a pool amenity). It suggests what's missing, citing the passage or routine each one rests on; anything citing an id it wasn't given, or close to a duty already on the calendar, is dropped. Without the assistant, only the common routines no duty mentions are suggested.
 
