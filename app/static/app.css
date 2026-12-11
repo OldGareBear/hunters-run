@@ -353,3 +353,7 @@ label.check:has(a) { align-items: flex-start; }
 .dash-list li:first-child { border-top: 0; padding-top: 0; }
 .dash-sub { font-size: .95rem; margin: .75rem 0 .5rem; }
 .dash-duty { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
+.automation-card { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; }
+.automation-card dt { color: var(--muted); }
+.automation-card dd { margin: 0; }
+@media (max-width: 600px) { .automation-card { grid-template-columns: 1fr; } .automation-card dd { margin-bottom: .5rem; } }

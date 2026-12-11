@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Automations{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Automations</h1>
+  <p>Say in your own words what the portal should do with email from someone, and it does it on its own each hour. For now an automation can forward an email to management with a short note. You'll see exactly what it will do before it's on.</p>
+  {% include "_errors.html" %}
+  <form method="post" action="/automations">
+    {{ csrf_input(request) }}
+    <label>What should happen? <span class="muted small">Name who the email comes from, by address or domain, and what to do with it.</span>
+      <textarea name="wrote" rows="4" maxlength="{{ max_chars }}" required placeholder="When notices@village.example.gov emails about a change to the garbage or recycling pickup schedule, forward it to management and ask them to send it to all owners.">{{ wrote or '' }}</textarea></label>
+    <button class="primary">Show me what it will do</button>
+  </form>
+</section>
+{% if waiting %}
+<section class="card">
+  <h2>Waiting for approval</h2>
+  <ul>
+  {% for r in waiting %}
+    <li><a href="/automations/runs/{{ r.id }}">{{ r.subject or "(no subject)" }}</a> <span class="muted small">{{ r.automation_name }} · {{ r.when }}</span></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+<section class="card">
+  <h2>Your automations</h2>
+  {% if not automations %}<p class="muted">None yet.</p>{% endif %}
+  <ul>
+  {% for a in automations %}
+    <li><a href="/automations/{{ a.id }}">{{ a.name }}</a> <span class="pill">{{ a.status_words }}</span></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endblock %}

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ a.name }}{% endblock %}
+{% block content %}
+<section class="card">
+  <p class="small"><a href="/automations">All automations</a></p>
+  <h1>{{ a.name }}</h1>
+  <p><span class="pill">{{ a.status_words }}</span></p>
+  {% include "_errors.html" %}
+  <h2>What it will do</h2>
+  <dl class="automation-card">
+    <dt>Watches mail from</dt><dd>{{ a.senders | join(", ") }}</dd>
+    <dt>Only if</dt><dd>{{ a.test }}</dd>
+    <dt>Then</dt><dd>Forwards it, with its files, to management (everyone on the portal's management list), with a note that says: {{ a.note_ask }}</dd>
+    <dt>Approval</dt><dd>{% if a.approvals_left %}The next {{ a.approvals_left }} forward{{ "s" if a.approvals_left != 1 }} wait for a board member's yes, then it sends on its own.{% else %}It sends on its own.{% endif %}</dd>
+    <dt>Never</dt><dd>It never forwards the same email twice, or a notice with the same dates and details as one it already sent. It sends no more than a few a day, and only to management.</dd>
+  </dl>
+  <div class="page-actions">
+    {% if a.status != "on" %}<form method="post" action="/automations/{{ a.id }}/on" class="inline">{{ csrf_input(request) }}<button class="primary">Turn it on</button></form>{% endif %}
+    {% if a.status == "on" %}<form method="post" action="/automations/{{ a.id }}/paused" class="inline">{{ csrf_input(request) }}<button>Pause</button></form>{% endif %}
+    {% if a.status != "off" %}<form method="post" action="/automations/{{ a.id }}/off" class="inline" data-confirm="Turn this automation off? It stops looking at mail.">{{ csrf_input(request) }}<button class="link danger">Turn off</button></form>{% endif %}
+    <form method="post" action="/automations/{{ a.id }}/try" class="inline">{{ csrf_input(request) }}<button class="link">Try it on recent mail</button></form>
+  </div>
+</section>
+{% if tried %}
+<section class="card">
+  <h2>On recent mail</h2>
+  <p class="muted small">What it would have done with the latest email the portal kept from these senders. Nothing was sent.</p>
+  {% if not trials %}<p>The portal hasn't kept any mail from these senders yet. Once it's on, their mail is kept as it comes in.</p>{% endif %}
+  {% for t in trials %}
+  <div class="note">
+    <p><strong>{{ t.subject or "(no subject)" }}</strong> <span class="muted small">{{ t.when }}</span></p>
+    {% if t.fits %}<p>Would forward it. Why: &ldquo;{{ t.why }}&rdquo;</p><p class="muted small">Note: {{ t.note }}</p>{% else %}<p class="muted">Would leave it. {{ t.why }}</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+<section class="card">
+  <h2>In your words</h2>
+  <p class="muted small">Change the words and save to change what it does. If it's on, you'll check the new card before it runs again.</p>
+  <form method="post" action="/automations/{{ a.id }}/words">
+    {{ csrf_input(request) }}
+    <label>What it should do
+      <textarea name="wrote" rows="4" maxlength="{{ max_chars }}" required>{{ wrote or a.wrote }}</textarea>
+    </label>
+    <button>Save</button>
+  </form>
+  {% if a.created_by %}<p class="muted small">Written by {{ a.created_by.full_name or a.created_by.email }}.</p>{% endif %}
+</section>
+<section class="card">
+  <h2>What it did</h2>
+  {% if not a.runs %}<p class="muted">Nothing yet.</p>{% endif %}
+  {% for r in a.runs %}
+  <div class="note">
+    <p><a href="/automations/runs/{{ r.id }}">{{ r.subject or "(no subject)" }}</a> <span class="muted small">{{ r.when }} · {{ r.status_words }}</span></p>
+    {% if r.reason %}<p class="muted small">{{ r.reason }}</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endblock %}

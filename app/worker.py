@@ -1,7 +1,8 @@
 """Background worker: for every community, reads the inbox people cc (and indexes its
-threads for Hunter), reads the board's own calendar, runs the weekly review, sends the
-note before each board meeting, delivers the email outbox, syncs the document stores,
-sorts new documents into the taxonomy and prunes expired rows.
+threads for Hunter), runs the board's automations on the mail they watch, reads the
+board's own calendar, runs the weekly review, sends the note before each board meeting,
+delivers the email outbox, syncs the document stores, sorts new documents into the
+taxonomy and prunes expired rows.
 
 Run: python -m app.worker            (loops forever)
      python -m app.worker --once     (one pass, e.g. from cron)
@@ -48,6 +49,9 @@ def prune(db) -> None:
     from app.services import inbound_email
 
     inbound_email.prune(db)
+    from app.services import automations
+
+    automations.prune(db)
     db.commit()
 
 
@@ -116,6 +120,21 @@ def maybe_read_inbox(db) -> None:
     except Exception:  # a bad read mustn't stop email delivery
         db.rollback()
         log.exception("reading the inbox failed")
+
+
+def maybe_run_automations(db) -> None:
+    """Check the mail automations caught, and forward or ask for approval
+    (app/services/automations.py). Runs each pass, right after the inbox read."""
+    from app.services import automations
+
+    try:
+        result = automations.run_pending(db)
+    except Exception:  # a bad automation mustn't stop email delivery
+        db.rollback()
+        log.exception("automations failed")
+        return
+    if result.checked or result.left:
+        log.info("automations: %s", result)
 
 
 def maybe_index_email(db) -> None:
@@ -297,6 +316,7 @@ def _run_once(*, force_sync: bool) -> int:
     db = session_factory()()
     try:
         maybe_read_inbox(db)
+        maybe_run_automations(db)
         maybe_index_email(db)
         maybe_sync_board_calendar(db)
         maybe_run_weekly_review(db, time.monotonic(), force=force_sync)

@@ -1,0 +1,12 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p style="white-space:pre-wrap">{{ note }}</p>
+<p style="font-size:13px;color:#5b6475">This was forwarded by the {{ hoa_name }} board's automation "{{ automation_name }}".</p>
+<div style="margin-top:20px;border-top:1px solid #c9cfdb;padding-top:12px">
+<p style="margin:0;font-size:13px;color:#5b6475">---------- Forwarded message ----------<br>
+From: {{ original_from }}<br>
+{% if original_date %}Date: {{ original_date }}<br>{% endif %}
+Subject: {{ original_subject }}</p>
+<p style="white-space:pre-wrap">{{ original_text }}</p>
+</div>
+{% endblock %}

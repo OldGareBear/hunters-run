@@ -1,0 +1,10 @@
+{{ note }}
+
+This was forwarded by the {{ hoa_name }} board's automation "{{ automation_name }}".
+
+---------- Forwarded message ----------
+From: {{ original_from }}
+{% if original_date %}Date: {{ original_date }}
+{% endif %}Subject: {{ original_subject }}
+
+{{ original_text }}
