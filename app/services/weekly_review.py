@@ -467,8 +467,12 @@ def audiences(db: Session, now: datetime) -> list[Audience]:
     for name, people, role in groups:
         if not people:
             continue
-        docs = _sources(db, role, now)
-        suggested, closed = _suggestions(db, role, docs, now)
+        # With inferred todos paused or off, nothing is read for them.
+        if get_settings().inferred_todos_enabled:
+            docs = _sources(db, role, now)
+            suggested, closed = _suggestions(db, role, docs, now)
+        else:
+            docs, suggested, closed = [], [], []
         out.append(Audience(name, people, docs, suggested, closed))
     return out
 
@@ -634,7 +638,8 @@ CLOSED_WORDS = {
 
 def homeowner_rule(aud: Audience) -> str:
     """The board's review also takes up what homeowners raised; management's doesn't."""
-    if aud.name != "board" or not get_settings().weekly_review_homeowner_items:
+    s = get_settings()
+    if aud.name != "board" or not s.weekly_review_homeowner_items or not s.inferred_todos_enabled:
         return ""
     return HOMEOWNER_RULE
 
@@ -1140,6 +1145,8 @@ def plan(
         db.commit()
         used_model = True
         actions += validate(reply.data, aud, items, today)
+    if not s.inferred_todos_enabled:  # paused or off: calendar duties only
+        actions = [a for a in actions if from_calendar(a)]
     actions = settle(db, actions, auds, today, save=save)
     if save:
         db.commit()
@@ -1466,8 +1473,9 @@ def send_copies(db: Session, p: Plan, reader: Person) -> int:
 def due_now(now: datetime) -> bool:
     s = get_settings()
     day = WEEKDAYS.index(s.weekly_review_day)
+    hour = s.duty_reminder_hour if s.weekly_review_hour is None else s.weekly_review_hour
     today = now.date()
-    return today.weekday() > day or (today.weekday() == day and now.hour >= s.duty_reminder_hour)
+    return today.weekday() > day or (today.weekday() == day and now.hour >= hour)
 
 
 def _read_inbox(db: Session) -> None:
@@ -1516,7 +1524,8 @@ def run_if_due(db: Session, *, now: datetime | None = None) -> int:
     try:
         _read_inbox(db)
         p = plan(db, now=now, save=True)
-        p.suggestions = _look_for_missing_duties(db, now)
+        if s.inferred_todos_enabled:
+            p.suggestions = _look_for_missing_duties(db, now)
         sent = send(db, p, review)
         if p.feedback is not None:
             from app.services import management_feedback

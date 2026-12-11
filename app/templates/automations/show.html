@@ -6,6 +6,20 @@
   <h1>{{ a.name }}</h1>
   <p><span class="pill">{{ a.status_words }}</span></p>
   {% include "_errors.html" %}
+  {% if a.builtin %}
+  <h2>What it does</h2>
+  <dl class="automation-card">
+    <dt>Does</dt><dd>{{ a.does }}</dd>
+    <dt>Never</dt><dd>{{ a.never }}</dd>
+  </dl>
+  {% if a.may_change %}
+  <div class="page-actions">
+    {% if a.status != "on" %}<form method="post" action="/automations/{{ a.id }}/on" class="inline">{{ csrf_input(request) }}<button class="primary">Turn it on</button></form>{% endif %}
+    {% if a.status == "on" %}<form method="post" action="/automations/{{ a.id }}/paused" class="inline">{{ csrf_input(request) }}<button>Pause</button></form>{% endif %}
+    {% if a.status != "off" %}<form method="post" action="/automations/{{ a.id }}/off" class="inline" data-confirm="Turn this off? It stops until someone turns it back on.">{{ csrf_input(request) }}<button class="link danger">Turn off</button></form>{% endif %}
+  </div>
+  {% else %}<p class="muted small">Only the board can change this one.</p>{% endif %}
+  {% else %}
   <h2>What it will do</h2>
   <dl class="automation-card">
     <dt>Watches mail from</dt><dd>{{ a.senders | join(", ") }}</dd>
@@ -20,6 +34,7 @@
     {% if a.status != "off" %}<form method="post" action="/automations/{{ a.id }}/off" class="inline" data-confirm="Turn this automation off? It stops looking at mail.">{{ csrf_input(request) }}<button class="link danger">Turn off</button></form>{% endif %}
     <form method="post" action="/automations/{{ a.id }}/try" class="inline">{{ csrf_input(request) }}<button class="link">Try it on recent mail</button></form>
   </div>
+  {% endif %}
 </section>
 {% if tried %}
 <section class="card">
@@ -34,9 +49,10 @@
   {% endfor %}
 </section>
 {% endif %}
+{% if a.may_change %}
 <section class="card">
   <h2>In your words</h2>
-  <p class="muted small">Change the words and save to change what it does. If it's on, you'll check the new card before it runs again.</p>
+  <p class="muted small">{% if a.builtin %}Change the words and save to change what it does, like the day, the time or what it reads. The card above shows what it does once saved.{% else %}Change the words and save to change what it does. If it's on, you'll check the new card before it runs again.{% endif %}</p>
   <form method="post" action="/automations/{{ a.id }}/words">
     {{ csrf_input(request) }}
     <label>What it should do
@@ -44,8 +60,10 @@
     </label>
     <button>Save</button>
   </form>
-  {% if a.created_by %}<p class="muted small">Written by {{ a.created_by.full_name or a.created_by.email }}.</p>{% endif %}
+  {% if a.created_by %}<p class="muted small">{{ "Last rewritten by" if a.builtin else "Written by" }} {{ a.created_by.full_name or a.created_by.email }}.</p>{% endif %}
 </section>
+{% endif %}
+{% if not a.builtin %}
 <section class="card">
   <h2>What it did</h2>
   {% if not a.runs %}<p class="muted">Nothing yet.</p>{% endif %}
@@ -56,4 +74,5 @@
   </div>
   {% endfor %}
 </section>
+{% endif %}
 {% endblock %}
