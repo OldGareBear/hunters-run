@@ -543,6 +543,12 @@ when, with the date in words ("by Tuesday, December 1"). Take years, amounts and
 from the calendar or the documents, never guess one: a budget sent out late in a year, for \
 example, is usually for the next year, so say which year only when a document says it. A \
 calendar item's due date says when it's due, not which year it's about. \
+Who owes whom: before you write an action, settle who has to do or hand over the thing \
+and who is waiting on it, and check it against the words of the source. "A requested X \
+from B", "X from B is pending" and "B to send X to A" all mean B owes X to A, so A's action \
+is to follow up with B for it, never to send it to B. Keep the direction a suggested item \
+or its details give. When a source leaves it unclear who owes whom, say so in the action \
+rather than guess. \
 "why_you" is one short reason this person got it, such as "The March minutes assign \
 this to you" or "Management usually books this". Put no links, email addresses or phone \
 numbers in what you write.
@@ -672,6 +678,7 @@ def build_prompt(
             who = ", ".join(owner_label(o) for o in r.owners or []) or "not set"
             lines.append(
                 f"- {x.key}: {_attr(r.title)}; due {r.due.isoformat()}; usually: {_attr(who)}"
+                + (f"; details: {_attr(r.details)}" if r.details else "")
                 + (f"; {_attr(r.why)}" if r.why else "")
             )
     if aud.closed:

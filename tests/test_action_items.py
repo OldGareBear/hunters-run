@@ -301,3 +301,53 @@ def test_the_page_script_adds_in_place(client_for, db, item):
     assert resp.status_code == 200 and resp.json()["message"] == "Added to the calendar."
     db.expire_all()
     assert db.get(DutySuggestion, item.id).status == "added"
+
+
+WAITING = (
+    "Landscaping. Management met with Green Acres to review the contract. Management "
+    "requested a signed price sheet and a status update, both of which are pending."
+)
+
+
+def test_what_management_is_waiting_on_becomes_a_follow_up_not_a_send(db):
+    _people(db)
+    _doc(db, "Board Minutes Feb 2027", text=WAITING)
+    items = [
+        _item(title="Send Green Acres the signed price sheet and a status update",
+              owner="management", quote="Management requested a signed price sheet",
+              owed_by="Green Acres", owed_to="management",
+              thing="the signed price sheet and a status update", direction_clear=True),
+    ]  # fmt: skip
+    model = FakeModel(items)
+    [row] = ai.read_minutes(db, now=NOW, model=model).added
+    assert row.title == "Follow up with Green Acres for the signed price sheet and a status update"
+    assert row.details.startswith("Green Acres owes this to management.")
+    system = model.calls[0]["system"]
+    assert "Who owes whom" in system and 'never "Send the roofer' in system
+    fields = model.calls[0]["schema"]["properties"]["items"]["items"]["required"]
+    assert {"owed_by", "owed_to", "thing", "direction_clear"} <= set(fields)
+
+
+def test_a_title_that_already_points_the_right_way_is_kept(db):
+    _people(db)
+    _doc(db, "Board Minutes Feb 2027", text=WAITING)
+    items = [
+        _item(title="Get the signed price sheet from Green Acres", owner="management",
+              owed_by="Green Acres", owed_to="management", thing="the signed price sheet",
+              direction_clear=True),
+        _item(title="Send the draft budget to all owners", owner="board",
+              owed_by="the treasurer", owed_to="all owners", thing="the draft budget",
+              direction_clear=True),
+    ]  # fmt: skip
+    rows = {r.title for r in ai.read_minutes(db, now=NOW, model=FakeModel(items)).added}
+    assert rows == {"Get the signed price sheet from Green Acres",
+                    "Send the draft budget to all owners"}  # fmt: skip
+
+
+def test_an_item_whose_direction_is_unclear_says_to_check(db):
+    _people(db)
+    _doc(db, "Board Minutes Feb 2027", text=WAITING)
+    items = [_item(title="Sort out the price sheet with Green Acres", owner="management",
+                   details="A price sheet is pending.", direction_clear=False)]  # fmt: skip
+    [row] = ai.read_minutes(db, now=NOW, model=FakeModel(items)).added
+    assert row.details == f"{ai.UNCLEAR} A price sheet is pending."

@@ -179,7 +179,8 @@ def _mark_duty_done(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str
 
 def _close_action_item(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     item, choice = _int(args, "action_item_id"), _str(args, "choice")
-    done = duties.close_action_item(db, actor, item, choice, note=_optional_str(args, "note"))
+    done = duties.close_action_item(db, actor, item, choice, note=_optional_str(args, "note"),
+                                    title=_optional_str(args, "title"))  # fmt: skip
     return {"message": done.message, "action_item_id": done.id}
 
 
@@ -480,16 +481,22 @@ TOOLS: tuple[Tool, ...] = (
             "Close an action item or suggested duty by the id list_action_items or "
             "preview_weekly_review gave, as the person signed in. choice is done (it was "
             "handled already: it goes on the calendar marked done), add (it goes on the "
-            "calendar as a duty still to do) or reject (it isn't needed). Any of the three "
-            "keeps it from being suggested or coming up in the weekly review again, and it "
-            "can't be reopened here. Show the person the item and the choice, and get their "
-            "yes, before calling this."
+            "calendar as a duty still to do) or reject (it isn't needed). With add, title "
+            "puts it on the calendar under new wording, as the Duties page's form allows. "
+            "Any of the three keeps it from being suggested or coming up in the weekly "
+            "review again, and it can't be reopened here. Show the person the item, the "
+            "choice and any new wording, and get their yes, before calling this."
         ),
         run=_close_action_item,
         properties={
             "action_item_id": {"type": "integer"},
             "choice": {"type": "string", "enum": list(duties.CHOICES)},
             "note": _NOTE,
+            "title": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Only with add: the wording to use instead of the item's own.",
+            },
         },
         required=("action_item_id", "choice"),
         allowed=_can(Perm.DUTIES_MANAGE),
