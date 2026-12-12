@@ -11,6 +11,7 @@ from app.config import get_settings
 from app.db import utcnow
 from app.models import InboundEmail, InboxSkip, SyncState
 from app.permissions import Role
+from app.services import email_index as ei
 from app.services import inbound_email as ie
 from app.services import weekly_review as wr
 from tests.test_weekly_review import MONDAY, TODAY, FakeReviewer, _act, _duty, _key, _mails
@@ -335,23 +336,13 @@ def _keep(db, **kw):
     return email
 
 
-def test_inbox_pages_follow_who_was_on_the_chain(client_for, db):
-    board_only = _keep(db, subject="Board only", received_at=utcnow())
-    shared = _keep(db, subject="With management", audience="all", received_at=utcnow())
-    board = client_for(Role.BOARD, "b@board.example")
-    page = board.get("/inbox").text
-    assert "Board only" in page and "With management" in page and INBOX in page
-    assert "Sam renews" in board.get(f"/inbox/{board_only.id}").text
-
-    mgr = client_for(Role.MANAGEMENT, "m@mgmt.example")
-    page = mgr.get("/inbox").text
-    assert "With management" in page and "Board only" not in page
-    assert mgr.get(f"/inbox/{board_only.id}").status_code == 404
-    assert mgr.get(f"/inbox/{shared.id}").status_code == 200
-
-    owner = client_for(Role.HOMEOWNER, "o@home.example")
-    assert owner.get("/inbox").status_code == 403
-    assert owner.get(f"/inbox/{shared.id}").status_code == 403
+def test_there_is_no_inbox_page_to_watch(client_for, db):
+    email = _keep(db, subject="Board only", received_at=utcnow())
+    for role, who in [(Role.BOARD, "b@board.example"), (Role.MANAGEMENT, "m@mgmt.example")]:
+        c = client_for(role, who)
+        assert c.get("/inbox").status_code == 404
+        assert c.get(f"/inbox/{email.id}").status_code == 404
+        assert 'href="/inbox"' not in c.get("/duties").text
 
 
 # --- the weekly review ---------------------------------------------------------------
@@ -424,6 +415,29 @@ def test_the_review_reads_emails_management_only_those_it_was_on(db, staff, revi
     assert [a.title for a in digests["mgr@mgmt.example"]] == ["Gate repair"]
     rows = {r["email"]: r for r in wr.summary(plan)}
     assert rows["pat@board.example"]["items"][0]["documents"] == ["Email: Pool contract"]
+
+    # In the email, a source email links to its thread's document, never an inbox page,
+    # and only for someone who may read that document.
+    pat_person, pat_acts = next((p, a) for p, a in plan.digests if p.email == "pat@board.example")
+    sources = wr.email_for(db, plan, pat_person, pat_acts)["inferred_items"][0]["documents"]
+    assert sources == [{"title": "Email: Pool contract"}]  # its thread isn't a document yet
+    email = next(e for e in plan.emails.values() if e.subject == "Pool contract")
+    email.thread_key = "pool-thread"
+    thread = ei._new_doc(
+        title="Email: Pool contract",
+        filename="pool.txt",
+        source_id="thread:pool-thread",
+        key="pool-thread",
+        when=utcnow(),
+    )
+    db.add(thread)
+    db.flush()
+    ei._access(thread, ei.BOARD_ONLY)
+    db.commit()
+    sources = wr.email_for(db, plan, pat_person, pat_acts)["inferred_items"][0]["documents"]
+    assert sources == [
+        {"title": "Email: Pool contract", "link": f"http://testserver/documents/{thread.id}"}
+    ]
 
 
 def test_the_weekly_run_reads_the_inbox_first(db, staff, monkeypatch):

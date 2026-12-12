@@ -115,8 +115,12 @@ def community(db, people):
     db.add(head)
     db.add(Conversation(user_id=people["owner"].id, title="Pool hours"))
     db.commit()
-    for title, roles in (("Pool rules", ["homeowner", "board"]), ("Executive session", ["board"])):
-        doc_service.create_document(
+    for title, roles in (
+        ("Pool rules", ["homeowner", "board"]),
+        ("Executive session", ["board"]),
+        ("Email: Pool bid", ["homeowner", "board"]),
+    ):
+        doc = doc_service.create_document(
             db,
             uploader=people["admin"],
             title=title,
@@ -126,6 +130,8 @@ def community(db, people):
             declared_type="text/plain",
             roles=roles,
         )
+        if title.startswith("Email:"):  # a board email thread, shared with residents
+            doc.source, doc.source_id, doc.source_rev = "email", "thread:k1", "k1"
     db.commit()
     _booking(db, people["owner"], 2)
     _booking(db, people["board"], 3, status="pending", space="clubhouse")
@@ -162,6 +168,7 @@ def test_the_board_sees_its_own_meetings_duties_and_what_hunter_prepared(db, peo
     assert [(p.duty_title, p.waiting) for p in dash.prepared] == [("Plan the annual meeting", 2)]
     assert dash.booking_requests is None  # the board doesn't decide booking requests
     assert [b.status for b in dash.bookings] == ["pending"]  # its own request
+    # The board's email is for Hunter and automations to read, not a feed to watch.
     assert {d.title for d in dash.new_documents} == {"Pool rules", "Executive session"}
 
     # Another board member sees the same duties, none of them theirs.

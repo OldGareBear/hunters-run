@@ -42,11 +42,27 @@
   </form>
 </section>
 {% endif %}
+{% if board_email %}
+<section class="card">
+  <h2>Who Hunter shares this email with</h2>
+  {% set shared = board_email.shared_with_residents %}
+  <p>{% if shared %}<strong>Shared with residents.</strong> Hunter can quote this thread{% if board_email.attachments %} and its attachments{% endif %} to anyone, and residents see it on the Documents page.{% else %}<strong>Board only.</strong> Hunter quotes this thread{% if board_email.attachments %} and its attachments{% endif %} to board members and admins only.{% endif %}
+  A new message on it makes it board-only again, so nothing new is shared before someone looks.</p>
+  {% if board_email.thread_document_id != doc.id or board_email.attachments %}<p class="muted small">{% if board_email.thread_document_id != doc.id %}<a href="/documents/{{ board_email.thread_document_id }}">The whole thread</a>{% endif %}{% for a in board_email.attachments if a.document_id != doc.id %}{% if board_email.thread_document_id != doc.id or not loop.first %} · {% endif %}<a href="/documents/{{ a.document_id }}">{{ a.title }}</a>{% endfor %}</p>{% endif %}
+  <div class="row">
+    <form method="post" action="/documents/{{ doc.id }}/board-email/share" class="inline"{% if not shared %} data-confirm="Share this thread and its attachments with every resident? Hunter can then quote it to anyone."{% endif %}>
+      {{ csrf_input(request) }}
+      {% if shared %}<button>Make it board only</button>{% else %}<input type="hidden" name="with_residents" value="1"><button>Share with residents</button>{% endif %}
+    </form>
+    <form method="post" action="/documents/{{ doc.id }}/board-email/remove" class="inline" data-confirm="Take this thread and its attachments out of Hunter for good? The emails stay in the HOA's Gmail.">{{ csrf_input(request) }}<button class="danger">Take out of Hunter</button></form>
+  </div>
+</section>
+{% endif %}
 {% if can_manage %}
 <section class="card">
   <h2>Manage</h2>
   {% if doc.source == "email" %}
-  <p>This came from board email. {% if has_perm(user, Perm.INBOX_VIEW) %}Share it with residents, or take it out of Hunter, from <a href="/inbox/threads/{{ doc.source_rev }}">its thread</a>.{% endif %} The download is the text the portal read; the original is in the HOA's Gmail.</p>
+  <p>This came from the board's email. The download is the text the portal read; the original is in the HOA's Gmail.</p>
   <form method="post" action="/documents/{{ doc.id }}/reindex" class="inline">{{ csrf_input(request) }}<button>Re-index</button></form>
   {% elif doc.from_store %}
   <p>This document is managed in {{ store_title }}. To change who can see it, move it to another folder there; to remove it, delete it there.</p>

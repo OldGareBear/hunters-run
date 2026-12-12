@@ -173,3 +173,34 @@ def test_starters_watch_no_mail(db):
     starters.ensure(db)
     db.commit()
     assert auto.watched_senders(db) == frozenset()
+
+
+def test_the_duties_page_names_only_the_automations_that_are_on(db, client_for):
+    c = client_for(Role.BOARD)
+    page = c.get("/duties").text
+    assert "Weekly todo email</a>, which emails people the duties due soon" in page
+    assert "Inferred todos</a>, which suggests action items" in page
+    assert "Monday" not in page.split("coming-up")[0]  # no schedule baked into the text
+
+    for key in ("weekly_email", "inferred_todos"):
+        assert c.post_form(f"/automations/{_row(db, key).id}/paused").status_code == 303
+    page = c.get("/duties").text
+    assert "Weekly todo email" not in page and "Inferred todos" not in page
+    assert "No automation works from this calendar right now" in page
+
+    # One the board wrote itself, on a schedule, that reads the calendar.
+    db.add(
+        Automation(
+            name="Friday duty check", wrote="Each Friday email the board what's due.",
+            senders=[], test="", note_ask="", action="scheduled", status=auto.ON,
+            trigger="schedule", schedule={"every": "week", "day": "Friday", "hour": 9},
+            reads=["calendar_todos"], does=["email"], recipients=["board"],
+        )
+    )  # fmt: skip
+    db.commit()
+    page = c.get("/duties").text
+    assert "Friday duty check</a>, which reads it" in page
+    assert "No automation works" not in page
+
+    # Management sees the same names, linked, since it may read automations too.
+    assert "Friday duty check" in client_for(Role.MANAGEMENT).get("/duties").text

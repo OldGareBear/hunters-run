@@ -1,4 +1,5 @@
-"""The duty calendar: recurring board and management duties, read by the weekly review."""
+"""The duty calendar: recurring board and management duties, read by whichever automations
+the board has on."""
 
 from __future__ import annotations
 
@@ -15,11 +16,12 @@ from app.models import Duty, DutySuggestion, User
 from app.permissions import Perm, has_perm
 from app.routes import cases
 from app.security.auth import require_perm
-from app.services import action_items, duty_steps, suggestion_checks
+from app.services import action_items, duty_steps, email_index, suggestion_checks
 from app.services import duties as duty_service
 from app.services import duty_suggestions as suggestions
 from app.services import offices as office_service
 from app.services.helpers import recipes as helper_recipes
+from app.usecases import automations as automation_cases
 from app.usecases import duty_steps as step_cases
 from app.usecases import head_starts as head_start_cases
 from app.web import path_for, redirect, render
@@ -67,6 +69,7 @@ def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
     duties = _all(db)
     done = duty_service.marked(db)
     waiting = suggestions.open_for(db, user)
+    email_ids = [i for x in waiting for i in x.email_ids or []]
     names = {u.email: u.full_name for u in action_items.people(db).values() if u.full_name}
     names.update(office_service.labels(db))
     return render(
@@ -84,6 +87,8 @@ def _index(request: Request, db: Session, user: User, status: int = 200, **ctx):
             x for x in suggestion_checks.recently_withdrawn(db) if suggestions.may_see(user, x, db)
         ],
         names=names,
+        email_docs=email_index.readable_thread_documents(db, user, email_ids),
+        reads_duties=automation_cases.reading_duties(db, cases.actor(request, user)),
         owner_label=duty_service.owner_label,
         repeat_label=duty_service.repeat_label,
         step_label=_step_label,

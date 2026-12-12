@@ -1,9 +1,0 @@
-{% extends "base.html" %}
-{% block title %}{{ email.subject or "Email" }}{% endblock %}
-{% block content %}
-<p><a href="/inbox">Inbox</a></p>
-<h1>{{ email.subject or "(no subject)" }}</h1>
-{% set when = email.sent_at or email.received_at %}
-<p class="muted">From {{ email.from_name }} ({{ email.from_email }}){% if not email.from_staff %}, not a portal member{% endif %}, {{ when.strftime("%b") }} {{ when.day }}, {{ when.year }}. Seen by {{ "board and management" if email.audience == "all" else "the board" }}.{% if email.thread_key %} <a href="/inbox/threads/{{ email.thread_key }}">Whole thread</a>{% if has_perm(user, Perm.INBOX_SHARE) %}, and whether residents can see it{% endif %}.{% endif %}</p>
-<pre class="email-body">{{ email.body }}</pre>
-{% endblock %}

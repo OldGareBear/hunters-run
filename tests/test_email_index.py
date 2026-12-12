@@ -277,10 +277,10 @@ def test_the_board_shares_a_thread_and_a_new_message_takes_it_back(db, people, c
     doc = _thread_doc(db)
     key = doc.source_rev
     client.login("pat@board.example")
-    page = client.get(f"/inbox/threads/{key}").text
-    assert "Board only." in page and "Share with residents" in page
-    resp = client.post_form(f"/inbox/threads/{key}/share", {"with_residents": "1"})
-    assert resp.status_code == 303
+    page = client.get(f"/documents/{doc.id}").text
+    assert "Board only." in page and "Share with residents" in page and "quote" in page
+    resp = client.post_form(f"/documents/{doc.id}/board-email/share", {"with_residents": "1"})
+    assert resp.status_code == 303 and resp.headers["location"] == f"/documents/{doc.id}"
     db.expire_all()
     for d in ei.thread_documents(db, key):
         assert d.role_names == ["board", "homeowner", "management"]
@@ -295,48 +295,50 @@ def test_the_board_shares_a_thread_and_a_new_message_takes_it_back(db, people, c
         assert d.role_names == ["board"]
     assert not retrieve(db, people["owner"], question, rewrite=False)
 
-    # Sharing from the Documents page is sent to the thread instead.
+    # Picking roles one document at a time isn't how a thread is shared.
     resp = client.post_form(f"/documents/{doc.id}/visibility", {"roles": ["homeowner", "board"]})
-    assert resp.headers["location"] == f"/inbox/threads/{key}"
+    assert resp.headers["location"] == f"/documents/{doc.id}"
     db.expire_all()
     assert _thread_doc(db).role_names == ["board"]
+
+    # An attachment's page shares the whole thread too.
+    att = next(d for d in ei.thread_documents(db, key) if d.id != doc.id)
+    assert "The whole thread" in client.get(f"/documents/{att.id}").text
+    client.post_form(f"/documents/{att.id}/board-email/share", {"with_residents": "1"})
+    db.expire_all()
+    assert all(d.role_names != ["board"] for d in ei.thread_documents(db, key))
+    client.post_form(f"/documents/{doc.id}/board-email/share", {})
+    db.expire_all()
+    assert all(d.role_names == ["board"] for d in ei.thread_documents(db, key))
 
 
 def test_management_and_homeowners_cant_share(db, people, client_for):
     _read(db, _mail(cc="mgr@mgmt.example"))
-    key = _thread_doc(db).source_rev
+    doc_id = _thread_doc(db).id
+    share = f"/documents/{doc_id}/board-email/share"
     mgr = client_for(Role.MANAGEMENT, "mgr2@mgmt.example")
-    assert mgr.get(f"/inbox/threads/{key}").status_code == 200  # management was on it
-    assert mgr.post_form(f"/inbox/threads/{key}/share", {"with_residents": "1"}).status_code == 403
+    assert mgr.post_form(share, {"with_residents": "1"}).status_code == 403
+    assert mgr.post_form(f"/documents/{doc_id}/board-email/remove").status_code == 403
     owner = client_for(Role.HOMEOWNER, "owner2@home.example")
-    assert owner.get(f"/inbox/threads/{key}").status_code == 403
-    assert (
-        owner.post_form(f"/inbox/threads/{key}/share", {"with_residents": "1"}).status_code == 403
-    )
+    assert owner.post_form(share, {"with_residents": "1"}).status_code == 403
     db.expire_all()
     assert _thread_doc(db).role_names == ["board"]
 
 
-def test_management_sees_no_thread_it_wasnt_on(db, people, client_for):
-    _read(db, _mail())
-    key = _thread_doc(db).source_rev
-    mgr = client_for(Role.MANAGEMENT, "mgr3@mgmt.example")
-    assert mgr.get(f"/inbox/threads/{key}").status_code == 404
-    assert mgr.get("/inbox/threads/not-a-key").status_code == 404
-
-
 def test_taking_a_thread_out_of_hunter_keeps_it_out(db, people, client):
     _read(db, _mail(files=[("quote.pdf", "application", "pdf", _pdf("Quote total 18,400."))]))
-    key = _thread_doc(db).source_rev
+    doc = _thread_doc(db)
+    key = doc.source_rev
     client.login("pat@board.example")
-    assert client.post_form(f"/inbox/threads/{key}/remove").status_code == 303
+    resp = client.post_form(f"/documents/{doc.id}/board-email/remove")
+    assert resp.status_code == 303 and resp.headers["location"] == "/documents"
     db.expire_all()
     assert all(d.deleted_at for d in ei.thread_documents(db, key))
     assert not db.scalars(select(DocumentChunk)).all()
     _read(db, _mail(subject="Re: Pool resurfacing", message_id="<r3@x>", replying_to=ROOT))
     db.expire_all()
     assert all(d.deleted_at for d in ei.thread_documents(db, key))
-    assert "Taken out of Hunter" in client.get(f"/inbox/threads/{key}").text
+    assert client.get(f"/documents/{doc.id}").status_code == 404
 
 
 def test_indexed_threads_outlive_the_inbox_retention(db, people):

@@ -27,6 +27,7 @@ from app.audit import audit
 from app.config import get_settings
 from app.models import Automation, AutomationRun, as_utc
 from app.permissions import Perm, has_perm
+from app.services import automation_reads as reads
 from app.services import automations as svc
 from app.services import scheduled_automations as scheduled
 from app.services import starter_automations as starters
@@ -400,3 +401,50 @@ def preview(db: Session, actor: Actor, automation_id: int) -> PreviewView:
     except svc.RunError as exc:
         raise UseCaseError(str(exc)) from exc
     return PreviewView(c.nothing, c.subject, tuple(c.lines), tuple(t.title for t in c.todos))
+
+
+# --- What reads the duty calendar ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DutyReader:
+    """An automation that's on and works from the duty calendar, for the Duties page to
+    name, so the page never describes an automation that's paused, off or reworded."""
+
+    automation_id: int | None  # None for a starter nobody has opened yet
+    name: str
+    uses: str  # how it uses the calendar, in a few plain words
+    builtin: str = ""  # a starter's key
+
+
+_STARTER_USES = {
+    "weekly_email": "emails people the duties due soon",
+    "inferred_todos": "suggests action items from minutes, documents and email",
+}
+
+
+def reading_duties(db: Session, actor: Actor) -> tuple[DutyReader, ...]:
+    """The automations that are on right now and read the duty calendar or add to its
+    action items, starters first. Reading this changes nothing."""
+    actor.require(Perm.DUTIES_MANAGE)
+    s = get_settings()
+    rows = db.scalars(select(Automation).order_by(Automation.created_at)).all()
+    ids = {r.builtin: r.id for r in rows if r.builtin}
+    found = [
+        DutyReader(ids.get(st.key), st.name, _STARTER_USES[st.key], st.key)
+        for st in starters.STARTERS
+        if st.key in _STARTER_USES and starters.is_on(st, s)
+    ]
+    if not svc.enabled():
+        return tuple(found)
+    for r in rows:
+        if r.builtin or r.trigger != "schedule" or r.status != svc.ON:
+            continue
+        reads_duties = bool({reads.CALENDAR_TODOS, reads.INFERRED_TODOS} & set(r.reads or []))
+        suggests = scheduled.SUGGEST_TODOS in (r.does or [])
+        if reads_duties or suggests:
+            uses = "reads it" if not suggests else "suggests action items"
+            if reads_duties and suggests:
+                uses = "reads it and suggests action items"
+            found.append(DutyReader(r.id, r.name, uses))
+    return tuple(found)

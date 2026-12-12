@@ -33,7 +33,6 @@
     {% if has_perm(user, Perm.ASK_MANAGEMENT) %}{{ navlink("/ask-management", "Ask management") }}{% endif %}
     {% if has_perm(user, Perm.DUTIES_MANAGE) %}{{ navlink("/duties", "Duties") }}{% endif %}
     {% if has_perm(user, Perm.HUNTER_NOTES_MANAGE) %}{{ navlink("/hunter-notes", "Notes for Hunter") }}{% endif %}
-    {% if has_perm(user, Perm.INBOX_VIEW) %}{{ navlink("/inbox", "Inbox") }}{% endif %}
     {% if has_perm(user, Perm.AUTOMATIONS_MANAGE) and automations_on() %}{{ navlink("/automations", "Automations") }}{% endif %}
     {% if has_perm(user, Perm.BLASTS_SEND) %}{{ navlink("/blasts", "Announcements") }}{% endif %}
     {% if has_perm(user, Perm.USERS_VIEW) %}{{ navlink("/admin/users", "People") }}{% endif %}

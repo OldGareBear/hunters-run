@@ -932,7 +932,7 @@ def recent(
 ) -> list[InboundEmail]:
     """Kept emails a role may see, sent (or read in) since `since`, newest first.
     members_only=False adds, for the board only, replies from people who aren't members
-    (the Inbox page and the board's weekly review)."""
+    (the board's weekly review)."""
     audiences = visible_audiences(role)
     if not audiences:
         return []
