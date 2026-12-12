@@ -30,11 +30,13 @@ from app.permissions import (
     can_view_document,
     has_perm,
 )
+from app.routes import cases
 from app.security.auth import require_perm, require_user
 from app.services import doc_adding, doc_folders, doc_tagging, editions, store_sync
 from app.services import documents as doc_service
 from app.services.duties import local_today
 from app.stores import DocumentStore, StoreError, store_for, stores
+from app.usecases import board_email
 from app.web import redirect, render
 
 router = APIRouter(prefix="/documents")
@@ -415,6 +417,7 @@ def show(
         groups=[(g, taxonomy.leaves_of(g.key)) for g in taxonomy.GROUPS],
         category=taxonomy.BY_KEY,
         store_title=_store_title(db, doc) if doc.from_store else "",
+        board_email=board_email.thread(db, cases.actor(request, user), doc.id),
     )
 
 
@@ -546,8 +549,8 @@ def update_visibility(
         return redirect(f"/documents/{doc.id}", _in_store(db, doc), "error")
     if doc.source == "email":  # a thread and its attachments are shared together
         return redirect(
-            f"/inbox/threads/{doc.source_rev}",
-            "Board email is shared from its thread here, with its attachments.",
+            f"/documents/{doc.id}",
+            "Board email is shared a whole thread at a time, with its attachments.",
             "error",
         )
     before = doc.role_names
@@ -567,6 +570,31 @@ def update_visibility(
     )
     db.commit()
     return redirect(f"/documents/{doc.id}", "Visibility updated.")
+
+
+@router.post("/{doc_id}/board-email/share")
+def share_board_email(
+    request: Request,
+    doc_id: int,
+    with_residents: str = Form(""),
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    return cases.run(
+        f"/documents/{doc_id}",
+        lambda: board_email.share(
+            db, cases.actor(request, user), doc_id, with_residents=with_residents == "1"
+        ),
+    )
+
+
+@router.post("/{doc_id}/board-email/remove")
+def remove_board_email(
+    request: Request, doc_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)
+):
+    return cases.run(
+        "/documents", lambda: board_email.remove(db, cases.actor(request, user), doc_id)
+    )
 
 
 @router.post("/{doc_id}/reindex")

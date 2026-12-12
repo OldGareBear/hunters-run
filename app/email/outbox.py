@@ -104,7 +104,7 @@ def enqueue(
 # what was sent, for admins.
 # A submitted form is kept as the submission itself, and a head start's email to the
 # board on its item (it may quote board-only documents). The note before a board meeting
-# sums up homeowners' email, which the Inbox page keeps.
+# sums up homeowners' email, which the portal keeps (as documents, for the board).
 UNKEPT_KINDS = (
     "invite",
     "reset",

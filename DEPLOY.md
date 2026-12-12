@@ -503,7 +503,7 @@ This needs step 6's SES domain and step 9's web domain in Route 53, and the port
    ```
    cd ~/hunters-run && ./scripts/bootstrap.sh output github_variables
    ```
-3. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, and add `BOARD_EMAIL_DOMAIN` and `BOARD_EMAIL_BUCKET` with the values step 2 printed. Then run the **Deploy** workflow from the Actions tab. The Inbox page then shows each association its address.
+3. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables**, and add `BOARD_EMAIL_DOMAIN` and `BOARD_EMAIL_BUCKET` with the values step 2 printed. Then run the **Deploy** workflow from the Actions tab. The Setup page then shows each association its address.
 
 To check it works, send an email from a board member's own address to the association's address, then open its **Inbox** page: the message shows within a minute or two.
 

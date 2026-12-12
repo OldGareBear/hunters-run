@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.email.outbox import deliver_pending
 from app.models import BoardMeeting, EmailMessage, Event, InboundEmail, MeetingBrief
 from app.permissions import Role
+from app.services import email_index as ei
 from app.services import inbound_email
 from app.services import meeting_briefs as mb
 from app.services import weekly_review as wr
@@ -119,6 +120,11 @@ def test_every_board_member_gets_the_same_checked_note(db, people, inbox, review
     staff = _email(db, from_email="pm@management.example", from_name="PM", from_staff=True,
                    audience="all", thread_key="thread-b", subject="Gate")  # fmt: skip
     old = _email(db, subject="Old", received_at=START - timedelta(days=90))
+    # Pool hours' thread is a document; the brief links to it (there's no inbox page).
+    thread = ei._new_doc(title="Email: Pool hours", filename="pool.txt",
+                         source_id="thread:thread-a", key="thread-a", when=START)  # fmt: skip
+    db.add(thread)
+    db.commit()
     fake = reviewer(
         lambda prompt: {
             "items": [
@@ -145,7 +151,7 @@ def test_every_board_member_gets_the_same_checked_note(db, people, inbox, review
     body = mails[1].text_body
     assert mails[1].subject == "Before Board Meeting, Internal: 1 open homeowner item"
     assert "Hi Bea Board" in body and "Monday, January 18 at 7:15 PM" in body
-    assert "Pool hours" in body and "/inbox/threads/thread-a" in body
+    assert "Pool hours" in body and f"/documents/{thread.id}" in body and "/inbox" not in body
     assert "Already answered" in body and "Gate code" in body
     assert "Invented" not in body and "evil.example" not in body and "555-0100" not in body
 

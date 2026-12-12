@@ -9,7 +9,7 @@ read from it, becomes a document Hunter searches and cites like any other.
 - An attachment is a document of its own ("att:<id>"), titled with its file name and the
   thread it came with. Only the text read from it is kept; the file stays in the inbox.
 - Who sees them: the board (and admins) only, until a board member shares the thread with
-  residents on its Inbox page, which shares its attachments too. A new message on a shared
+  residents on its document's page, which shares its attachments too. A new message on a shared
   thread puts it back to board-only, so a later reply is never shared without a person
   looking at it first. Removing a thread takes it and its attachments out of Hunter for
   good, and lets its emails expire with the rest of the inbox.
@@ -311,6 +311,46 @@ def thread_documents(db: Session, key: str) -> list[Document]:
 
 def thread_document(db: Session, key: str) -> Document | None:
     return next((d for d in thread_documents(db, key) if d.source_id.startswith("thread:")), None)
+
+
+def thread_document_ids(db: Session, emails: list[InboundEmail]) -> dict[int, int]:
+    """Each email's thread document, by email id, for the emails whose thread is still in
+    the index. The thread document is where an email is read on the portal: there's no
+    page of the board's email itself."""
+    keys = {e.thread_key for e in emails if e.thread_key}
+    if not keys:
+        return {}
+    docs = {
+        d.source_rev: d.id
+        for d in db.scalars(
+            select(Document).where(
+                Document.source == SOURCE,
+                Document.source_rev.in_(keys),
+                Document.source_id.like("thread:%"),
+                Document.deleted_at.is_(None),
+            )
+        )
+    }
+    return {e.id: docs[e.thread_key] for e in emails if e.thread_key in docs}
+
+
+def readable_thread_documents(db: Session, user: User, email_ids) -> dict[int, int]:
+    """`thread_document_ids` for the emails with these ids, kept to the thread documents
+    this person may read: where a link to "the email" goes for them."""
+    from app.permissions import can_view_document
+
+    ids = sorted(set(email_ids))
+    if not ids:
+        return {}
+    emails = list(db.scalars(select(InboundEmail).where(InboundEmail.id.in_(ids))))
+    found = thread_document_ids(db, emails)
+    docs = {d.id: d for d in db.scalars(select(Document).where(Document.id.in_(found.values())))}
+    return {e: d for e, d in found.items() if can_view_document(user, docs[d])}
+
+
+def thread_key_of(doc: Document) -> str | None:
+    """The thread a board-email document (a thread or an attachment) belongs to."""
+    return doc.source_rev if doc.source == SOURCE and doc.source_rev else None
 
 
 def set_thread_roles(db: Session, key: str, roles: list[str]) -> None:

@@ -3,11 +3,17 @@
 {% block content %}
 <div class="head-row"><h1>Duties</h1><a class="button primary" href="/duties/new">Add a duty</a></div>
 {% include "_errors.html" %}
-<p class="muted">Every {{ settings().weekly_review_day | capitalize }} from {{ settings().duty_reminder_hour }}:00, the portal reviews this calendar and recent documents, meeting minutes above all, and emails the board and management members who need to act. It sends nothing in a week with nothing worth acting on.{% if has_perm(user, Perm.WEEKLY_REVIEW) %} <a href="/admin/weekly-review">See what it sent, or preview this week</a>.{% endif %}</p>
+<p class="muted">The community's calendar of what has to get done: duties that repeat, duties with a date and one-offs, each with who owns it.</p>
+{% set may_see_automations = has_perm(user, Perm.AUTOMATIONS_MANAGE) and automations_on() %}
+{% if reads_duties %}
+<p class="muted small">Automations on now that work from this calendar: {% for a in reads_duties %}{% if may_see_automations %}<a href="/automations{% if a.automation_id %}/{{ a.automation_id }}{% endif %}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}, which {{ a.uses }}{% if not loop.last %}; {% endif %}{% endfor %}.{% if has_perm(user, Perm.WEEKLY_REVIEW) and reads_duties|selectattr("builtin", "equalto", "weekly_email")|list %} <a href="/admin/weekly-review">See what the weekly email sent, or preview this week</a>.{% endif %}</p>
+{% else %}
+<p class="muted small">No automation works from this calendar right now{% if may_see_automations %}. <a href="/automations">Automations</a> can email people what's due, or suggest action items from your documents{% endif %}.</p>
+{% endif %}
 
 <section class="card" id="coming-up">
   <h2>Overdue and coming up in the next 90 days</h2>
-  <p class="muted small">Mark a duty done when it's done, early or late, and the weekly review stops raising it. A repeating duty's next date comes up as usual. One that comes due and isn't marked stays here as overdue until someone marks it.</p>
+  <p class="muted small">Mark a duty done when it's done, early or late, and nothing reminds anyone of it again. A repeating duty's next date comes up as usual. One that comes due and isn't marked stays here as overdue until someone marks it.</p>
   <div class="table-scroll">
   <table class="table">
     <thead><tr><th>Due</th><th>Duty</th><th>Owners</th><th></th></tr></thead>
@@ -41,7 +47,7 @@
 <section class="card" id="action-items">
   <div class="head-row"><h2>Action items</h2>
     <form method="post" action="/duties/suggestions/minutes" class="inline">{{ csrf_input(request) }}<button>Read new minutes</button></form></div>
-  <p class="muted small">Things someone agreed or was asked to do, found in new meeting minutes and, by the weekly review, in other documents and email. Each is suggested here with who it thinks is responsible and when it's due. Add it as it is, change who, when or the wording first, mark it done if it was handled already, or reject it. Nothing goes on the calendar until you add it, and nothing done or rejected comes up in the weekly review again. Each week it also checks what's waiting against newer documents and board email, and takes off anything they show is done or no longer needed.</p>
+  <p class="muted small">Things someone agreed or was asked to do, found in meeting minutes when you read them for action items, and by any automation that suggests them. Each is suggested with who it thinks is responsible and when it's due. Add it as it is, change who, when or the wording first, mark it done if it was handled already, or reject it. Nothing goes on the calendar until you add it, and nothing done or rejected is suggested again.</p>
   {% if action_items %}
   <div class="table-scroll">
   <table class="table">
@@ -50,7 +56,7 @@
       <tr data-title="{{ x.title }}"><td>{{ x.title }}{% if x.details %}<div class="muted small">{{ x.details }}</div>{% endif %}{% if x.repeat != "none" %}<div class="muted small">Repeats {{ x.repeat }}</div>{% endif %}</td>
       <td class="small">{% for o in x.owners %}{{ owner_label(o, names) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
       <td class="nowrap">{{ x.due.strftime("%b") }} {{ x.due.day }}{% if x.due.year != today.year %}, {{ x.due.year }}{% endif %}</td>
-      <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">{{ "Minutes" if x.source == "minutes" else "Source" }}</a>{% endfor %}{% for i in x.email_ids %} <a href="/inbox/{{ i }}">Email</a>{% endfor %}{% if x.review_note %}<div class="muted">{{ x.review_note }}{% if x.review_doc_id %} <a href="/documents/{{ x.review_doc_id }}">Source</a>{% endif %}</div>{% endif %}</td>
+      <td class="small">{{ x.why }}{% for i in x.doc_ids %} <a href="/documents/{{ i }}">{{ "Minutes" if x.source == "minutes" else "Source" }}</a>{% endfor %}{% for i in x.email_ids if i in email_docs %} <a href="/documents/{{ email_docs[i] }}">Email</a>{% endfor %}{% if x.review_note %}<div class="muted">{{ x.review_note }}{% if x.review_doc_id %} <a href="/documents/{{ x.review_doc_id }}">Source</a>{% endif %}</div>{% endif %}</td>
       <td class="nowrap"><form method="post" action="/duties/suggestions/{{ x.id }}/add" class="inline" data-inline>{{ csrf_input(request) }}<button class="primary">Add</button></form>
         <a href="/duties/new?suggestion={{ x.id }}">Edit and add</a>
         <form method="post" action="/duties/suggestions/{{ x.id }}/done" class="inline" data-inline>{{ csrf_input(request) }}<button class="link">Done already</button></form>
@@ -64,7 +70,7 @@
 <section class="card" id="suggestions">
   <div class="head-row"><h2>Possibly missing</h2>
     <form method="post" action="/duties/suggestions/look" class="inline">{{ csrf_input(request) }}<button>Look for missing duties</button></form></div>
-  <p class="muted small">Each week the review reads the calendar and your documents for regular duties that aren't on it yet, like an annual meeting the bylaws set or a yearly filing. Nothing is added until you add it.</p>
+  <p class="muted small">Regular duties your documents call for that aren't on the calendar yet, like an annual meeting the bylaws set or a yearly filing. Look for them whenever you like. Nothing is added until you add it.</p>
   {% if suggestions %}
   <div class="table-scroll">
   <table class="table">
@@ -89,7 +95,7 @@
   <table class="table">
     <thead><tr><th>Suggestion</th><th>Why it was taken off</th><th></th></tr></thead>
     <tbody>{% for x in withdrawn %}
-      <tr data-title="{{ x.title }}"><td>{{ x.title }}<div class="muted small">{{ {"minutes": "From meeting minutes", "review": "From the weekly review"}.get(x.source, "Possibly missing") }}</div></td>
+      <tr data-title="{{ x.title }}"><td>{{ x.title }}<div class="muted small">{{ {"minutes": "From meeting minutes", "review": "Inferred from documents or email"}.get(x.source, "Possibly missing") }}</div></td>
       <td class="small">{{ x.review_note }}{% if x.review_doc_id %} <a href="/documents/{{ x.review_doc_id }}">Source</a>{% endif %}</td>
       <td class="nowrap"><form method="post" action="/duties/suggestions/{{ x.id }}/restore" class="inline" data-inline>{{ csrf_input(request) }}<button class="link">Put back</button></form></td></tr>
     {% endfor %}</tbody>
@@ -108,7 +114,7 @@
       <td>{{ repeat_label(d.repeat) }}</td>
       <td class="nowrap">{% set nd = next_due[d.id] %}{% if nd %}{{ nd.isoformat() }}{% if nd < today %} <span class="pill overdue">Overdue</span>{% endif %}{% else %}<span class="muted">Done</span>{% endif %}</td>
       <td class="small">{% for o in d.owners %}{{ owner_label(o, names) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if d.hard_deadline %} <span class="pill">Hard deadline</span>{% endif %}</td>
-      <td><form method="post" action="/duties/{{ d.id }}/delete" class="inline" data-confirm="{% if d.parent %}Delete this step? {{ d.parent.title }} stays on the calendar.{% elif d.steps %}Delete this duty and its {{ d.steps|length }} step{{ '' if d.steps|length == 1 else 's' }}? The weekly review stops raising them.{% else %}Delete this duty? The weekly review stops raising it.{% endif %}">{{ csrf_input(request) }}<input type="hidden" name="back" value="list"><button class="link danger">Delete</button></form></td></tr>
+      <td><form method="post" action="/duties/{{ d.id }}/delete" class="inline" data-confirm="{% if d.parent %}Delete this step? {{ d.parent.title }} stays on the calendar.{% elif d.steps %}Delete this duty and its {{ d.steps|length }} step{{ '' if d.steps|length == 1 else 's' }}? Nothing reminds anyone of them again.{% else %}Delete this duty? Nothing reminds anyone of it again.{% endif %}">{{ csrf_input(request) }}<input type="hidden" name="back" value="list"><button class="link danger">Delete</button></form></td></tr>
     {% else %}<tr><td colspan="5" class="muted">No duties yet. Add one, or upload a spreadsheet below.</td></tr>{% endfor %}</tbody>
   </table>
   </div>

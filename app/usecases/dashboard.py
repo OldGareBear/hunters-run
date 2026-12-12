@@ -6,7 +6,7 @@ that page would:
 
 - Everyone: a box to ask Hunter (with their recent questions), the meetings and events
   coming up, polls waiting for their household's vote, poll results that just came in,
-  and the newest documents shared with them.
+  and the newest documents shared with them (not the board's email).
 - Anyone who books amenities: their household's bookings.
 - Whoever approves bookings: the requests waiting for a decision.
 - Whoever keeps the duty calendar (board, management): overdue duties and the ones due
@@ -32,7 +32,7 @@ from app.models import HeadStart, HeadStartItem, as_utc
 from app.permissions import Perm, has_perm
 from app.services import board_meetings as meetings_svc
 from app.services import chat as chat_svc
-from app.services import chat_limits, duty_suggestions
+from app.services import chat_limits, duty_suggestions, email_index
 from app.services import documents as doc_svc
 from app.services import duties as duty_svc
 from app.services import reservations as booking_svc
@@ -250,7 +250,11 @@ def _requests(db: Session, actor: Actor) -> list[Booking] | None:
 
 
 def _documents(db: Session, actor: Actor) -> tuple[DocLink, ...]:
-    shown = doc_svc.list_visible(db, actor.user, limit=DOCUMENTS_SHOWN)
+    # The board's email stays out: it's for Hunter and the automations to read, and a
+    # home page that showed each new email would make people watch it like an inbox.
+    shown = doc_svc.list_visible(
+        db, actor.user, limit=DOCUMENTS_SHOWN, leave_out=(email_index.SOURCE,)
+    )
     return tuple(DocLink(d.id, d.title, _local(d.created_at)) for d in shown)
 
 

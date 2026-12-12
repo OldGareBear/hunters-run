@@ -6,7 +6,7 @@ footing, rather than whichever member happened to be on the email. So before eac
 meeting the portal reads the board's email (the inbox people cc and the board's own
 address, app/services/inbound_email.py) and sends every active board member and
 administrator the same short summary of the questions and concerns homeowners raised
-since the last note, each linked to its thread on the Inbox page.
+since the last note, each linked to its thread's document (there's no inbox page).
 
 When: the worker runs hourly, so the note goes in the hour before
 MEETING_BRIEF_MINUTES_BEFORE the meeting (between one and two hours before it, by
@@ -47,7 +47,7 @@ from app.db import utcnow
 from app.email.outbox import enqueue
 from app.models import InboundEmail, MeetingBrief, User, as_utc
 from app.permissions import Role
-from app.services import board_meetings, chat_limits, inbound_email
+from app.services import board_meetings, chat_limits, email_index, inbound_email
 from app.services import weekly_review as review
 from app.services.reservations import tz
 
@@ -366,16 +366,20 @@ def _when(at: datetime) -> str:
     return f"{local:%A, %B} {local.day} at {clock}"
 
 
-def email_ctx(brief: Brief, *, title: str, starts_at: datetime) -> dict:
+def email_ctx(
+    brief: Brief, *, title: str, starts_at: datetime, email_docs: dict[int, int] | None = None
+) -> dict:
+    """The email's context. Each item links to the documents of the threads it came from
+    (`email_docs`, by email id): the portal has no page of the board's email itself."""
     base = get_settings().base_url.rstrip("/")
+    email_docs = email_docs or {}
     zone = tz()
     open_items = [i for i in brief.items if not i.answered]
     done = [i for i in brief.items if i.answered]
 
     def view(i: Item) -> dict:
-        keys = list(dict.fromkeys(e.thread_key for e in i.emails if e.thread_key))
-        links = [f"{base}/inbox/threads/{k}" for k in keys]
-        links += [f"{base}/inbox/{e.id}" for e in i.emails if not e.thread_key]
+        docs = list(dict.fromkeys(email_docs[e.id] for e in i.emails if e.id in email_docs))
+        links = [f"{base}/documents/{d}" for d in docs]
         return {
             "topic": i.topic,
             "summary": i.summary,
@@ -392,7 +396,6 @@ def email_ctx(brief: Brief, *, title: str, starts_at: datetime) -> dict:
         "plain": brief.mode == "plain" and bool(brief.items),
         "sample": brief.mode == "sample",
         "note": brief.note,
-        "inbox_link": f"{base}/inbox",
     }
 
 
@@ -405,7 +408,9 @@ def subject(brief: Brief, title: str) -> str:
 
 
 def send(db: Session, brief: Brief, *, title: str, starts_at: datetime, to: list[User]) -> int:
-    ctx = email_ctx(brief, title=title, starts_at=starts_at)
+    emails = [e for i in brief.items for e in i.emails]
+    docs = email_index.thread_document_ids(db, emails)
+    ctx = email_ctx(brief, title=title, starts_at=starts_at, email_docs=docs)
     for u in to:
         enqueue(
             db,

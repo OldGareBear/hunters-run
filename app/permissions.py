@@ -56,12 +56,11 @@ class Perm(StrEnum):
     # See what the weekly review would send and what it sent (admins only: it shows
     # board-only and management-only material side by side).
     WEEKLY_REVIEW = "weekly_review.view"
-    # Read the emails kept from the inbox people cc (management sees only chains
-    # management was on).
-    INBOX_VIEW = "inbox.view"
     # Share a board email thread with residents (through Hunter and the Documents page),
-    # make it board-only again, or take it out of Hunter.
-    INBOX_SHARE = "inbox.share"
+    # make it board-only again, or take it out of Hunter. There is no page that lists the
+    # board's email: it's read behind the scenes, by Hunter, automations and the weekly
+    # email, so nobody is pulled into watching an inbox.
+    BOARD_EMAIL_SHARE = "board_email.share"
     RESERVATIONS_BOOK = "reservations.book"
     # Approve and decline requests, cancel anyone's booking, block time, see who booked.
     RESERVATIONS_MANAGE = "reservations.manage"
@@ -112,8 +111,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.AUDIT_VIEW,
             Perm.ASK_MANAGEMENT,  # board members are homeowners too
             Perm.DUTIES_MANAGE,
-            Perm.INBOX_VIEW,
-            Perm.INBOX_SHARE,
+            Perm.BOARD_EMAIL_SHARE,
             Perm.RESERVATIONS_BOOK,
             Perm.AMENITIES_CONFIGURE,
             Perm.FORMS_FILL,
@@ -138,7 +136,6 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.USERS_INVITE_HOMEOWNER,
             Perm.RESERVATIONS_MANAGE,
             Perm.DUTIES_MANAGE,
-            Perm.INBOX_VIEW,
             Perm.EVENTS_MANAGE,
             Perm.HUNTER_NOTES_MANAGE,
             Perm.AUTOMATIONS_MANAGE,

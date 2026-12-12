@@ -85,7 +85,7 @@ from app.models import (
     WeeklyReview,
 )
 from app.permissions import Perm, Role, can_view_document, has_perm
-from app.services import board_meetings, chat_limits, inbound_email, review_links
+from app.services import board_meetings, chat_limits, email_index, inbound_email, review_links
 from app.services import duty_suggestions as suggestion_service
 from app.services import offices as office_service
 from app.services.duties import OUTSIDE_ROLES, marked, open_dates, overdue_dates, owner_label
@@ -1231,8 +1231,12 @@ def _may_read_email(person: Person, email: InboundEmail) -> bool:
     return email.audience == "all"  # a management notify address
 
 
-def _sources_of(p: Plan, a: Action, base: str | None = None) -> list:
-    """What an action rests on: titles, or {title, link} when `base` is given."""
+def _sources_of(
+    p: Plan, a: Action, base: str | None = None, email_docs: dict[int, int] | None = None
+) -> list:
+    """What an action rests on: titles, or {title, link} when `base` is given. An email
+    links to its thread's document (`email_docs`, by email id), when the reader may read
+    it; the portal has no page of the board's email itself."""
     out: list = []
     for i in a.doc_ids:
         if i in p.docs:
@@ -1241,8 +1245,19 @@ def _sources_of(p: Plan, a: Action, base: str | None = None) -> list:
     for i in a.email_ids:
         if i in p.emails:
             title = f"Email: {p.emails[i].subject or '(no subject)'}"
-            out.append({"title": title, "link": f"{base}/inbox/{i}"} if base else title)
+            doc = (email_docs or {}).get(i)
+            if base and doc:
+                out.append({"title": title, "link": f"{base}/documents/{doc}"})
+            else:
+                out.append({"title": title} if base else title)
     return out
+
+
+def _email_documents(db: Session, p: Plan, person: Person) -> dict[int, int]:
+    """The thread documents of the plan's emails that this person may read, by email id."""
+    found = email_index.thread_document_ids(db, list(p.emails.values()))
+    docs = {i: db.get(Document, d) for i, d in found.items()}
+    return {i: d.id for i, d in docs.items() if d is not None and _may_read(person, d)}
 
 
 def source_titles(p: Plan, a: Action) -> list[str]:
@@ -1357,6 +1372,7 @@ def email_for(
     `reader`, the same email as a copy for them, with links that work for them."""
     s = get_settings()
     base = s.base_url.rstrip("/")
+    email_docs = _email_documents(db, p, reader or person)
 
     def view(a: Action) -> dict:
         return {
@@ -1366,7 +1382,7 @@ def email_for(
             "due": _due_text(a.due),
             "hard": a.hard,
             "overdue": a.overdue,
-            "documents": _sources_of(p, a, base),
+            "documents": _sources_of(p, a, base, email_docs),
             "links": item_links(person, a, reader),
         }
 

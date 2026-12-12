@@ -136,10 +136,7 @@ def test_no_address_without_both_settings(monkeypatch):
     assert ie.receive(_event(_record("m1", [f"default@{DOMAIN}"])), store=FakeStore({})) == []
 
 
-def test_the_inbox_and_setup_pages_show_the_address(client_for):
-    board = client_for(Role.BOARD, "b@board.example")
-    page = board.get("/inbox").text
-    assert f"default@{DOMAIN}" in page and "Gmail last read" not in page
+def test_the_setup_page_shows_the_address(client_for):
     admin = client_for(Role.ADMIN, "a@board.example")
     assert f"default@{DOMAIN}" in admin.get("/setup").text
 

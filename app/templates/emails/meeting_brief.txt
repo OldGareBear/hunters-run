@@ -19,4 +19,4 @@ Already answered
 {% endfor %}{% endfor %}{% endif %}{% if plain %}
 {% if note %}{{ note }} {% endif %}These are the emails from people outside the board and management, by thread.
 {% endif %}
-Every board member gets this same note, put together from the board's email, so everyone starts the meeting knowing the same things. The emails themselves are on the Inbox page: {{ inbox_link }}
+Every board member gets this same note, put together from the board's email, so everyone starts the meeting knowing the same things.
