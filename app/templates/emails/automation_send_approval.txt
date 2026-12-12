@@ -1,0 +1,9 @@
+Hi {{ name }},
+
+The automation "{{ automation_name }}" wants to email management. Its first emails wait for a board member's yes ({{ approvals_left }} still to approve, then it sends on its own).
+
+Subject: {{ subject_line }}
+
+{{ note }}
+
+Approve or decline it here: {{ url }}

@@ -1,0 +1,7 @@
+{% for l in lines %}- {{ l }}
+{% endfor %}{% if todos %}
+Suggested todos added for the board to accept or reject:
+{% for t in todos %}- {{ t }}
+{% endfor %}See them on the Duties page: {{ duties_url }}
+{% endif %}
+From the {{ hoa_name }} automation "{{ automation_name }}". The board can pause, turn off or rewrite it on the portal's Automations page.

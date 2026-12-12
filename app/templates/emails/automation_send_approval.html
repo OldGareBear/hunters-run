@@ -1,0 +1,8 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p>Hi {{ name }},</p>
+<p>The automation <strong>{{ automation_name }}</strong> wants to email management. Its first emails wait for a board member's yes ({{ approvals_left }} still to approve, then it sends on its own).</p>
+<p><strong>{{ subject_line }}</strong></p>
+<p style="white-space:pre-wrap;border-left:3px solid #c9cfdb;padding-left:10px">{{ note }}</p>
+<p><a href="{{ url }}">Approve or decline it</a></p>
+{% endblock %}

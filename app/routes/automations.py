@@ -124,8 +124,13 @@ def try_it(
     request: Request, automation_id: int, user: User = Depends(manage),
     db: Session = Depends(get_db),
 ):  # fmt: skip
+    actor = cases.actor(request, user)
     try:
-        trials = _or_404(uc.try_it, db, cases.actor(request, user), automation_id)
+        a = _or_404(uc.one, db, actor, automation_id, runs=0)
+        if a.trigger == "schedule":
+            shown = _or_404(uc.preview, db, actor, automation_id)
+            return _card(request, user, db, automation_id, preview=shown, tried=True)
+        trials = _or_404(uc.try_it, db, actor, automation_id)
     except UseCaseError as exc:
         db.rollback()
         return _card(request, user, db, automation_id, 400, error=exc.message)

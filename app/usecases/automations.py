@@ -1,12 +1,13 @@
 """Use cases for automations: write one in plain words, read back the card it became and
-confirm it, pause, turn off or rewrite it, try it on recent mail, and approve or decline
-a forward that waits for the board. What runs, and what the code keeps for itself, is in
-app/services/automations.py.
+confirm it, pause, turn off or rewrite it, try it (on recent mail, or as if it ran now),
+and approve or decline what waits for the board. What runs, and what the code keeps for
+itself, is in app/services/automations.py (mail) and app/services/scheduled_automations.py
+(on a schedule).
 
-The board and management may write automations (Perm.AUTOMATIONS_MANAGE). Every action
-an automation has today reaches only management, so management may write any of them;
-an action that reaches owners would need the board. Only the board approves forwards
-(Perm.AUTOMATIONS_APPROVE).
+The board and management may write automations (Perm.AUTOMATIONS_MANAGE), but management
+only ones that reach management alone: one that emails the board, or suggests todos for
+it, needs the board (Perm.AUTOMATIONS_APPROVE) to write, change, turn on or off. Only the
+board approves what waits for approval.
 
 The portal's own automations (the weekly todo email, inferred todos, the note before
 board meetings: app/services/starter_automations.py) are listed with the rest. They reach
@@ -27,6 +28,7 @@ from app.config import get_settings
 from app.models import Automation, AutomationRun, as_utc
 from app.permissions import Perm, has_perm
 from app.services import automations as svc
+from app.services import scheduled_automations as scheduled
 from app.services import starter_automations as starters
 from app.services.reservations import tz
 from app.usecases.base import Actor, Done, NotFound, Person, UseCaseError
@@ -67,6 +69,8 @@ class RunView:
     note: str
     decided_by: Person | None
     may_decide: bool  # waiting, and the person may approve
+    scheduled: bool = False  # a scheduled run: facts are its email's lines, todos it added
+    todos: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -86,6 +90,23 @@ class AutomationView:
     does: str = ""  # a starter: what it does, written from the settings in force
     never: str = ""
     may_change: bool = True
+    # A scheduled one: its card in plain words.
+    trigger: str = "email"
+    when: str = ""
+    next_time: str = ""
+    reads: str = ""
+    reads_as: str = ""
+    does_words: str = ""
+    ask: str = ""
+    emails_management: bool = False
+
+
+@dataclass(frozen=True)
+class PreviewView:
+    nothing: bool
+    subject: str
+    lines: tuple[str, ...]
+    todos: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -132,12 +153,18 @@ def _run_view(run: AutomationRun, actor: Actor) -> RunView:
         decided_by=Person.of(run.decided_by),
         may_decide=run.status == svc.WAITING_APPROVAL
         and has_perm(actor.user, Perm.AUTOMATIONS_APPROVE),
+        scheduled=run.automation.trigger == "schedule",
+        todos=tuple(t for t in (run.note or "").split("\n") if t)
+        if run.automation.trigger == "schedule"
+        else (),
     )
 
 
 def _view(row: Automation, actor: Actor, runs: list[AutomationRun] | None = None) -> AutomationView:
     st = starters.starter(row)
-    may = has_perm(actor.user, Perm.AUTOMATIONS_APPROVE if st else Perm.AUTOMATIONS_MANAGE)
+    board_only = bool(st) or scheduled.reaches_board(row)
+    may = has_perm(actor.user, Perm.AUTOMATIONS_APPROVE if board_only else Perm.AUTOMATIONS_MANAGE)
+    card = scheduled.describe(row) if row.trigger == "schedule" else {}
     return AutomationView(
         id=row.id,
         name=row.name,
@@ -154,6 +181,15 @@ def _view(row: Automation, actor: Actor, runs: list[AutomationRun] | None = None
         does=st.describe(get_settings()) if st else "",
         never=st.never if st else "",
         may_change=may,
+        trigger=row.trigger or "email",
+        when=card.get("when", ""),
+        next_time=card.get("next", ""),
+        reads=card.get("reads", ""),
+        reads_as=card.get("as", ""),
+        does_words=card.get("does", ""),
+        ask=card.get("ask", ""),
+        emails_management="management" in (row.recipients or [])
+        and scheduled.EMAIL in (row.does or []),
     )
 
 
@@ -223,6 +259,8 @@ def write(db: Session, actor: Actor, *, wrote: str) -> Done:
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
     card = _compile(db, wrote)
+    if scheduled.card_reaches_board(card):
+        actor.require(Perm.AUTOMATIONS_APPROVE)
     row = svc.save_draft(db, actor.user, wrote, card)
     audit(db, "automation.written", actor=actor.user, ip=actor.ip,
           target_type="automation", target_id=row.id, name=row.name)  # fmt: skip
@@ -237,8 +275,12 @@ def rewrite(db: Session, actor: Actor, automation_id: int, *, wrote: str) -> Don
     row = _get(db, automation_id)
     if row.builtin:
         return _rewrite_starter(db, actor, row, wrote)
+    if scheduled.reaches_board(row):
+        actor.require(Perm.AUTOMATIONS_APPROVE)
     was_on = row.status == svc.ON
     card = _compile(db, wrote)
+    if scheduled.card_reaches_board(card):
+        actor.require(Perm.AUTOMATIONS_APPROVE)
     svc.update_from_words(db, row, wrote, card)
     audit(db, "automation.rewritten", actor=actor.user, ip=actor.ip,
           target_type="automation", target_id=row.id, name=row.name)  # fmt: skip
@@ -269,7 +311,7 @@ def set_status(db: Session, actor: Actor, automation_id: int, *, status: str) ->
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
     row = _get(db, automation_id)
-    if row.builtin:
+    if row.builtin or scheduled.reaches_board(row):
         actor.require(Perm.AUTOMATIONS_APPROVE)
     try:
         if row.builtin:
@@ -283,6 +325,14 @@ def set_status(db: Session, actor: Actor, automation_id: int, *, status: str) ->
     db.commit()
     if row.builtin:
         return Done(STARTER_WORDS[status], row.id)
+    if row.trigger == "schedule":
+        when = scheduled.describe_schedule(row.schedule or {}).lower()
+        words = {
+            svc.ON: f"It's on. It runs {when}.",
+            svc.PAUSED: "Paused. It won't run until someone turns it back on.",
+            svc.OFF: "Turned off. It won't run again unless someone turns it back on.",
+        }
+        return Done(words[status], row.id)
     words = {
         svc.ON: "It's on. It looks at new mail each hour.",
         svc.PAUSED: "Paused. Mail it already caught waits until you turn it back on.",
@@ -296,7 +346,7 @@ def try_it(db: Session, actor: Actor, automation_id: int) -> tuple[TrialView, ..
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
     row = _get(db, automation_id)
-    if row.builtin:
+    if row.builtin or row.trigger == "schedule":
         raise UseCaseError("This one doesn't read mail, so there's nothing to try it on.")
     try:
         trials = svc.try_on_recent(db, row)
@@ -334,3 +384,19 @@ def decide(db: Session, actor: Actor, run_id: int, *, approve: bool) -> Done:
     if r.status == svc.SENT:
         return Done("Forwarded to management.", r.id)
     return Done(f"It couldn't be sent: {r.reason}", r.id)
+
+
+def preview(db: Session, actor: Actor, automation_id: int) -> PreviewView:
+    """What a scheduled one would send and suggest if it ran now. Sends and saves nothing."""
+    _enabled()
+    actor.require(Perm.AUTOMATIONS_MANAGE)
+    row = _get(db, automation_id)
+    if row.trigger != "schedule":
+        raise UseCaseError("This one runs when mail comes in. Try it on recent mail instead.")
+    if scheduled.reaches_board(row):
+        actor.require(Perm.AUTOMATIONS_APPROVE)
+    try:
+        c = scheduled.preview(db, row)
+    except svc.RunError as exc:
+        raise UseCaseError(str(exc)) from exc
+    return PreviewView(c.nothing, c.subject, tuple(c.lines), tuple(t.title for t in c.todos))
