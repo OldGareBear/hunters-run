@@ -11,12 +11,12 @@ back in the review.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
 from app.audit import audit
-from app.models import Duty, DutySuggestion
+from app.models import Duty, DutySuggestion, as_utc
 from app.permissions import Perm
 from app.services import duties as svc
 from app.services import duty_suggestions as suggestions
@@ -60,6 +60,75 @@ def upcoming(
         )
         for u in svc.upcoming(db, today or svc.local_today(), days=days)
     )
+
+
+@dataclass(frozen=True)
+class DutyDate:
+    """One due date on the duty calendar, done or not."""
+
+    duty_id: int
+    title: str
+    details: str
+    due: date
+    status: str  # DONE_STATUS, OPEN or OVERDUE
+    hard_deadline: bool
+    owners: tuple[str, ...]
+    done_at: datetime | None
+    done_by: str  # a name, or the address it was marked from; "" when not done
+    note: str  # what they wrote when they marked it, if anything
+
+
+OPEN, OVERDUE, DONE_STATUS = "open", "overdue", "done"
+
+
+def calendar(
+    db: Session,
+    actor: Actor,
+    start: date | None = None,
+    end: date | None = None,
+    *,
+    today: date | None = None,
+) -> tuple[DutyDate, ...]:
+    """Every due date from `start` to `end`, done or not, soonest first: what was done,
+    by whom and with what note, what's overdue, and what's coming. By default the last 90
+    days and the next 90."""
+    actor.require(Perm.DUTIES_MANAGE)
+    today = today or svc.local_today()
+    start = start or today - timedelta(days=90)
+    end = end or today + timedelta(days=90)
+    if end < start:
+        raise UseCaseError("The end comes before the start.")
+    if end - start > timedelta(days=MAX_DAYS):
+        raise UseCaseError(f"Ask for at most {MAX_DAYS} days at a time.")
+    names = svc.assignee_choices(db).names()
+    out = []
+    for u in svc.between(db, start, end, today):
+        row = u.done
+        if row is not None:
+            status = DONE_STATUS
+            who = (
+                (row.completed_by.full_name or row.completed_by.email)
+                if row.completed_by
+                else row.completed_by_email
+            )
+        else:
+            status = OVERDUE if u.due < today else OPEN
+            who = ""
+        out.append(
+            DutyDate(
+                duty_id=u.duty.id,
+                title=u.duty.title,
+                details=u.duty.details or "",
+                due=u.due,
+                status=status,
+                hard_deadline=u.duty.hard_deadline,
+                owners=tuple(svc.owner_label(o, names) for o in u.duty.owners or []),
+                done_at=as_utc(row.completed_at) if row else None,
+                done_by=who or "",
+                note=(row.note or "") if row else "",
+            )
+        )
+    return tuple(out)
 
 
 @dataclass(frozen=True)

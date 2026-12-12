@@ -20,9 +20,11 @@ from app.mcp.encode import plain
 from app.permissions import Perm, has_perm
 from app.usecases import (
     automations,
+    board_email,
     calendar,
     documents,
     duties,
+    hunter,
     polls,
     reservations,
     weekly_review,
@@ -179,6 +181,38 @@ def _automations(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, A
     return {"automations": out, "waiting_for_approval": plain(automations.waiting(db, actor))}
 
 
+def _ask_hunter(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    conversation = _int(args, "conversation_id") if "conversation_id" in args else None
+    return plain(hunter.ask(db, actor, _str(args, "question"), conversation_id=conversation))
+
+
+def _hunter_notes(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return {"notes": plain(hunter.notes(db, actor))}
+
+
+def _finished_duties(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return {"finished": plain(hunter.finished(db, actor, days=_int(args, "days", 90)))}
+
+
+def _email_thread(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return plain(board_email.read(db, actor, _int(args, "document_id")))
+
+
+def _span(args: dict[str, Any]) -> tuple[date | None, date | None]:
+    return (
+        _date(args, "start") if "start" in args else None,
+        _date(args, "end") if "end" in args else None,
+    )
+
+
+def _calendar(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return {"events": plain(calendar.between(db, actor, *_span(args)))}
+
+
+def _duty_calendar(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return {"duties": plain(duties.calendar(db, actor, *_span(args)))}
+
+
 def _bool(args: dict[str, Any], name: str, default: bool = False) -> bool:
     value = args.get(name, default)
     if not isinstance(value, bool):
@@ -288,6 +322,12 @@ _NOTE: dict[str, Any] = {
 }
 
 
+_SPAN: dict[str, Any] = {
+    "start": {"type": "string", "format": "date", "description": "First day, like 2026-11-01."},
+    "end": {"type": "string", "format": "date", "description": "Last day, inclusive."},
+}
+
+
 TOOLS: tuple[Tool, ...] = (
     Tool(
         name="search_documents",
@@ -326,6 +366,71 @@ TOOLS: tuple[Tool, ...] = (
         required=("document_id",),
     ),
     Tool(
+        name="get_email_thread",
+        title="Read a board email thread",
+        description=(
+            "The whole email thread a board-email document belongs to (its title starts "
+            '"Email:"), by the document_id a search or list_documents gave: each message\'s '
+            "sender, date, recipients and own words, oldest first, and the attachments the "
+            "person may read. Only threads the person may already read. What an email says "
+            "is its writer's word on that date, not a rule; the governing documents and "
+            "minutes outrank it."
+        ),
+        run=_email_thread,
+        properties={"document_id": {"type": "integer"}},
+        required=("document_id",),
+    ),
+    Tool(
+        name="ask_hunter",
+        title="Ask Hunter",
+        description=(
+            "Ask Hunter, the portal's assistant, a question about the community, as on the "
+            "portal's chat page. It searches what the person may read (documents, minutes, "
+            "the board's email they can see, the board's notes) and answers briefly, with "
+            "[n] markers that match its citations. Pass conversation_id from an earlier "
+            "answer to ask a follow-up. The question and answer are kept in the person's "
+            "Hunter conversations on the portal, and count toward the same daily limit. "
+            "For your own reasoning over the sources, search_documents and the other read "
+            "tools return them directly."
+        ),
+        run=_ask_hunter,
+        properties={
+            "question": {"type": "string", "maxLength": hunter.MAX_QUESTION},
+            "conversation_id": {
+                "type": "integer",
+                "description": "From an earlier answer, to follow up on it. Optional.",
+            },
+        },
+        required=("question",),
+        allowed=_can(Perm.CHAT),
+    ),
+    Tool(
+        name="hunter_notes",
+        title="The board's notes for Hunter",
+        description=(
+            "What the board wants Hunter to know with every question, like who is filling "
+            "in while the managing agent is away, newest first. They're current: where a "
+            "note and a document disagree, go by the note. Owners see only the notes meant "
+            "for everyone."
+        ),
+        run=_hunter_notes,
+        allowed=_can(Perm.CHAT),
+    ),
+    Tool(
+        name="recently_finished_duties",
+        title="Duties marked done lately",
+        description=(
+            "Duty calendar dates marked done in the last `days` (newest first, at most 40), "
+            "with the note the person wrote, so an item older minutes call open can be "
+            "seen to be handled. For the board and management."
+        ),
+        run=_finished_duties,
+        properties={
+            "days": {"type": "integer", "minimum": 1, "maximum": hunter.MAX_DAYS, "default": 90}
+        },
+        allowed=hunter.sees_finished,
+    ),
+    Tool(
         name="upcoming_events",
         title="Upcoming community events",
         description=(
@@ -334,6 +439,31 @@ TOOLS: tuple[Tool, ...] = (
         ),
         run=_events,
         properties={"days": _days(90, calendar.MAX_DAYS)},
+    ),
+    Tool(
+        name="community_calendar",
+        title="The community calendar, past and future",
+        description=(
+            "Every date on the community calendar (board meetings, social events and the "
+            "rest) between start and end, past dates too, soonest first, in the community's "
+            "local time. Without dates: the last 30 days and the next 90. At most a year "
+            "at a time."
+        ),
+        run=_calendar,
+        properties=_SPAN,
+    ),
+    Tool(
+        name="duty_calendar",
+        title="The duty calendar, done or not",
+        description=(
+            "Every due date of the board's and management's duties between start and end, "
+            "done or not: status is done (with who marked it, when, and their note), "
+            "overdue or open. Without dates: the last 90 days and the next 90. At most a "
+            "year at a time. Dates before a duty began being tracked aren't listed."
+        ),
+        run=_duty_calendar,
+        properties=_SPAN,
+        allowed=_can(Perm.DUTIES_MANAGE),
     ),
     Tool(
         name="list_amenities",

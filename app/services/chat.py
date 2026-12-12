@@ -90,8 +90,13 @@ class LimitReached(Exception):
     pass
 
 
-def ask(db: Session, user: User, conv: Conversation, question: str) -> ChatMessage:
-    """Answer a question. Raises LimitReached (saving nothing) if a usage limit is hit."""
+def ask(
+    db: Session, user: User, conv: Conversation, question: str, *, with_tools: bool = True
+) -> ChatMessage:
+    """Answer a question. Raises LimitReached (saving nothing) if a usage limit is hit.
+
+    Without tools, Hunter only answers: it offers no booking or setup step, whose buttons
+    work only on the website (an app asking through the MCP has its own tools for those)."""
     s = get_settings()
     reason = chat_limits.status(db, user).blocked_reason
     if reason:
@@ -112,14 +117,14 @@ def ask(db: Session, user: User, conv: Conversation, question: str) -> ChatMessa
         if previous:
             sources = retrieve(db, user, f"{previous}\n{question}", rewrite=False)
     # Someone who can book can also ask about open times, which no document answers.
-    tools = BookingTools.for_user(db, user)
+    tools = BookingTools.for_user(db, user) if with_tools else None
     if not sources and tools is not None:
         recent = " ".join(m["content"] for m in history[-2:] if m["role"] == "user")
         if not tools.about_bookings(f"{recent} {question}"):
             tools = None
     # An administrator setting up a new HOA can talk it through with Hunter, who saves
     # their answers. Only in a conversation about setup, so ordinary questions stay as they are.
-    setup = SetupTools.for_user(db, user)
+    setup = SetupTools.for_user(db, user) if with_tools else None
     if setup is not None:
         asked = " ".join(m.content for m in conv.messages if m.role == "user")
         if not setup.about_setup(f"{asked} {question}"):

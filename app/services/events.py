@@ -318,10 +318,14 @@ class Upcoming:
     day: date
 
 
-def upcoming(db: Session, today: date, days: int = 183) -> list[Upcoming]:
-    end = today + timedelta(days=days)
-    items = [Upcoming(e, d) for e in db.scalars(select(Event)) for d in occurrences(e, today, end)]
+def between(db: Session, start: date, end: date) -> list[Upcoming]:
+    """Every event date from `start` to `end`, inclusive, soonest first."""
+    items = [Upcoming(e, d) for e in db.scalars(select(Event)) for d in occurrences(e, start, end)]
     return sorted(items, key=lambda u: (u.day, u.event.start_time, u.event.title.lower()))
+
+
+def upcoming(db: Session, today: date, days: int = 183) -> list[Upcoming]:
+    return between(db, today, today + timedelta(days=days))
 
 
 def skip(event: Event, day: date) -> None:
