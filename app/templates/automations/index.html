@@ -3,14 +3,15 @@
 {% block content %}
 <section class="card">
   <h1>Automations</h1>
-  <p>Say in your own words what the portal should do with email from someone, and it does it on its own each hour. For now an automation can forward an email to management with a short note. You'll see exactly what it will do before it's on.</p>
+  <p>Say in your own words what the portal should do, and it does it on its own. An automation can forward email from someone to management, or run on a schedule: read the calendar, inferred todos, minutes and documents, the board's inbox, meetings or polls, then email the board or management, or suggest todos. You'll see exactly what it will do before it's on.</p>
   {% include "_errors.html" %}
   <form method="post" action="/automations">
     {{ csrf_input(request) }}
-    <label>What should happen? <span class="muted small">Name who the email comes from, by address or domain, and what to do with it.</span>
+    <label>What should happen? <span class="muted small">For mail, name who it comes from, by address or domain. For a schedule, say when, what to read, and whom to tell.</span>
       <textarea name="wrote" rows="4" maxlength="{{ max_chars }}" required placeholder="When notices@village.example.gov emails about a change to the garbage or recycling pickup schedule, forward it to management and ask them to send it to all owners.">{{ wrote or '' }}</textarea></label>
     <button class="primary">Show me what it will do</button>
   </form>
+  <p class="muted small">Or on a schedule, like: &ldquo;Two days before each board meeting at 9 AM, email the board the open inferred todos and any polls that closed since the last meeting.&rdquo;</p>
 </section>
 {% if waiting %}
 <section class="card">

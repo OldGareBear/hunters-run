@@ -19,6 +19,24 @@
     {% if a.status != "off" %}<form method="post" action="/automations/{{ a.id }}/off" class="inline" data-confirm="Turn this off? It stops until someone turns it back on.">{{ csrf_input(request) }}<button class="link danger">Turn off</button></form>{% endif %}
   </div>
   {% else %}<p class="muted small">Only the board can change this one.</p>{% endif %}
+  {% elif a.trigger == "schedule" %}
+  <h2>What it will do</h2>
+  <dl class="automation-card">
+    <dt>When</dt><dd>{{ a.when }}{% if a.next_time and a.status == "on" %} <span class="muted small">(next: {{ a.next_time }})</span>{% endif %}</dd>
+    <dt>Reads</dt><dd>{{ a.reads }} <span class="muted small">{{ a.reads_as }}</span></dd>
+    <dt>Then</dt><dd>{{ a.does_words }}</dd>
+    <dt>Asked to</dt><dd>{{ a.ask }}</dd>
+    {% if a.emails_management %}<dt>Approval</dt><dd>{% if a.approvals_left %}The next {{ a.approvals_left }} email{{ "s" if a.approvals_left != 1 }} to management wait for a board member's yes, then it sends on its own.{% else %}It sends on its own.{% endif %}</dd>{% endif %}
+    <dt>Never</dt><dd>Every line it writes says which record it came from, and a todo it suggests must quote the record's own words. It runs once each time it's due, emails only the portal's own board members or management list, and changes nothing else.</dd>
+  </dl>
+  {% if a.may_change %}
+  <div class="page-actions">
+    {% if a.status != "on" %}<form method="post" action="/automations/{{ a.id }}/on" class="inline">{{ csrf_input(request) }}<button class="primary">Turn it on</button></form>{% endif %}
+    {% if a.status == "on" %}<form method="post" action="/automations/{{ a.id }}/paused" class="inline">{{ csrf_input(request) }}<button>Pause</button></form>{% endif %}
+    {% if a.status != "off" %}<form method="post" action="/automations/{{ a.id }}/off" class="inline" data-confirm="Turn this automation off? It stops running.">{{ csrf_input(request) }}<button class="link danger">Turn off</button></form>{% endif %}
+    <form method="post" action="/automations/{{ a.id }}/try" class="inline">{{ csrf_input(request) }}<button class="link">Try it now</button></form>
+  </div>
+  {% else %}<p class="muted small">It reaches the board, so only the board can change it.</p>{% endif %}
   {% else %}
   <h2>What it will do</h2>
   <dl class="automation-card">
@@ -36,7 +54,15 @@
   </div>
   {% endif %}
 </section>
-{% if tried %}
+{% if tried and preview %}
+<section class="card">
+  <h2>If it ran now</h2>
+  <p class="muted small">What it would send and suggest from what it reads today. Nothing was sent or saved.</p>
+  {% if preview.nothing %}<p>Nothing to report: what it reads holds nothing it was asked about.</p>{% endif %}
+  {% if preview.lines %}<p><strong>{{ preview.subject }}</strong></p><ul>{% for l in preview.lines %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+  {% if preview.todos %}<p>Todos it would suggest:</p><ul>{% for t in preview.todos %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}
+</section>
+{% elif tried %}
 <section class="card">
   <h2>On recent mail</h2>
   <p class="muted small">What it would have done with the latest email the portal kept from these senders. Nothing was sent.</p>

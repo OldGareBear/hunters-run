@@ -1370,8 +1370,9 @@ class Automation(CommunityOwned, Base):
 
     The card is what runs: which senders' mail it watches, the plain-language test an
     email must pass, and what the note to management asks. `wrote` keeps their own words
-    for the record. Only "forward_to_management" exists as an action so far, and its
-    recipients are always the portal's management list, never an address in the card.
+    for the record. A mail one forwards to the portal's management list; a scheduled one
+    emails the board or management, or suggests todos. Recipients are always portal
+    groups, never an address in the card.
     `approvals_left` counts the forwards that still wait for a board member's yes."""
 
     __tablename__ = "automations"
@@ -1388,6 +1389,18 @@ class Automation(CommunityOwned, Base):
     # A built-in (the weekly email, say) that came set up: its key. Empty for one written here.
     builtin: Mapped[str] = mapped_column(String(40), default="", server_default="")
     approvals_left: Mapped[int] = mapped_column(Integer, default=0)
+    # "email" (it looks at mail from `senders`) or "schedule" (it runs at set times:
+    # app/services/scheduled_automations.py). A scheduled one reads from the portal's
+    # fixed list of sources (`reads`), does what `does` lists, for the groups in
+    # `recipients` ("board", "management"), as `ask` says in plain words.
+    trigger: Mapped[str] = mapped_column(String(20), default="email", server_default="email")
+    # {"every": "day"|"week"|"month"|"meeting", "hour": 0-23, "weekday": 0-6 (Monday 0),
+    #  "day": 1-28, "days_before": 0-14}, in the community's time zone.
+    schedule: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    reads: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    does: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    recipients: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    ask: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
@@ -1398,10 +1411,12 @@ class Automation(CommunityOwned, Base):
 
 
 class AutomationRun(CommunityOwned, Base):
-    """One email an automation looked at, and what it did with it. The unique key is what
-    stops one email being forwarded twice. `raw` is the original message, kept only until
-    the run is finished (sent, skipped or declined), so its files can go with the forward.
-    """
+    """One email an automation looked at, or one scheduled time it ran at, and what it did.
+    The unique key (the email's Message-ID, or "schedule:" and the time) is what stops one
+    email being forwarded twice, or one Monday's email going out twice. `raw` is the
+    original message, kept only until the run is finished (sent, skipped or declined), so
+    its files can go with the forward. A scheduled run keeps its email's lines in `facts`
+    and the todos it added in `note`, one to a line."""
 
     __tablename__ = "automation_runs"
     __table_args__ = (UniqueConstraint("automation_id", "message_key"),)

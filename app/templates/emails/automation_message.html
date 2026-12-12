@@ -1,0 +1,8 @@
+{% extends "_layout.html" %}
+{% block body %}
+{% if lines %}<ul>{% for l in lines %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+{% if todos %}<p style="margin-bottom:4px">Suggested todos added for the board to accept or reject:</p>
+<ul>{% for t in todos %}<li>{{ t }}</li>{% endfor %}</ul>
+<p><a href="{{ duties_url }}">See them on the Duties page</a></p>{% endif %}
+<p style="font-size:13px;color:#5b6475">From the {{ hoa_name }} automation "{{ automation_name }}". The board can pause, turn off or rewrite it on the portal's Automations page.</p>
+{% endblock %}

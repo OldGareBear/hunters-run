@@ -124,17 +124,22 @@ def maybe_read_inbox(db) -> None:
 
 def maybe_run_automations(db) -> None:
     """Check the mail automations caught, and forward or ask for approval
-    (app/services/automations.py). Runs each pass, right after the inbox read."""
-    from app.services import automations
+    (app/services/automations.py), then run the scheduled ones that are due
+    (app/services/scheduled_automations.py). Runs each pass, right after the inbox read."""
+    from app.services import automations, scheduled_automations
 
-    try:
-        result = automations.run_pending(db)
-    except Exception:  # a bad automation mustn't stop email delivery
-        db.rollback()
-        log.exception("automations failed")
-        return
-    if result.checked or result.left:
-        log.info("automations: %s", result)
+    for name, step in (
+        ("mail", automations.run_pending),
+        ("scheduled", scheduled_automations.run_due),
+    ):
+        try:
+            result = step(db)
+        except Exception:  # a bad automation mustn't stop email delivery
+            db.rollback()
+            log.exception("%s automations failed", name)
+            continue
+        if result.checked or result.left:
+            log.info("%s automations: %s", name, result)
 
 
 def maybe_index_email(db) -> None:
