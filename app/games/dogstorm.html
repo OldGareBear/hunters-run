@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dogstorm</title>
+<meta name="claude:search" content="Dogstorm is a turn-based territory conquest board game in the browser, in the style of classic world-domination dice games. Up to four rival packs of dog gods fight over a storm-lashed map of 24 territories, placing armies, rolling attack and defence dice, trading card sets and casting howl powers. Play hot-seat with friends or solo against computer packs, on a phone or desktop.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=Nunito:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--sea:#123f4b;--deep:#0a2630;--panel:#0d2f39;--ink:#eef4f1;--mute:#a9c3c2;--line:rgba(255,255,255,.14);--hi:#fff3b0;--land:#e6d5a6}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--deep);color:var(--ink);font:16px/1.45 Nunito,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--hi);outline-offset:2px}
+h1,h2,h3{font-family:Cinzel,Georgia,serif;margin:0;line-height:1.05}
+.app{height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+header{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+header .who{flex:1;display:flex;align-items:center;gap:8px}
+header .who b{font-family:Cinzel,serif;font-size:17px;display:block;line-height:1.1}
+header .who small{color:var(--mute);font-size:13px}
+.stat{font-size:13px;color:var(--mute);text-align:right;line-height:1.25}
+.stat b{color:var(--ink);font-size:15px}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;background:rgba(255,255,255,.1);font-weight:800;font-size:15px}
+.btn.main{background:var(--hi);color:#2a2410}
+.btn.ghost{background:transparent;border:1px solid var(--line)}
+.btn:disabled{opacity:.4;cursor:default}
+.mapwrap{flex:1;position:relative;background:radial-gradient(ellipse at 50% 40%,#1b5866,#0b2d38 75%)}
+.mapwrap svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.cell{cursor:pointer;transition:opacity .2s}
+.cell.dim{opacity:.38}
+.cell.tgt{stroke:#fff;stroke-width:2.5}
+.cell.sel{stroke:var(--hi);stroke-width:3.5}
+.badge text{font:800 12.5px Nunito,sans-serif;fill:#fff;pointer-events:none}
+.badge circle{stroke:#fff;stroke-width:1.6}
+.badge.tgt circle{stroke:var(--hi);stroke-width:3}
+.badge.sel circle{stroke:var(--hi);stroke-width:3.5}
+.badge.hit circle{animation:hit .5s ease 2}
+@keyframes hit{50%{stroke:#ff4040;stroke-width:5}}
+.tname{font:700 10.5px Nunito,sans-serif;fill:#1d1a14;paint-order:stroke;stroke:rgba(255,248,225,.85);stroke-width:2.6px;pointer-events:none}
+.legend{display:flex;gap:6px;overflow-x:auto;padding:6px 10px;background:var(--panel);border-top:1px solid var(--line);scrollbar-width:none}
+.legend button{flex:none;display:flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.07);font-size:13px;min-height:32px}
+.legend button.on{background:rgba(255,243,176,.22)}
+.legend i{width:10px;height:10px;border-radius:50%;background:#556;display:inline-block}
+.panel{background:var(--panel);padding:8px 12px calc(10px + env(safe-area-inset-bottom));display:grid;gap:8px}
+.msg{font-size:15px;font-weight:700;min-height:22px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.seg{display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{min-height:40px;padding:0 12px;font-weight:800;font-size:14px;color:var(--mute)}
+.seg button.on{background:rgba(255,255,255,.16);color:var(--ink)}
+.log{font-size:13px;color:var(--mute);line-height:1.35}
+.log p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.log span{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.hand{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
+.card{min-height:64px;border-radius:12px;background:linear-gradient(160deg,#f4e7c4,#d8c28e);color:#2b2414;padding:6px 8px;text-align:left;display:grid;gap:2px;position:relative}
+.card b{font-size:12.5px;line-height:1.15}
+.card small{font-size:12px;opacity:.75}
+.card svg{width:22px;height:22px}
+.sheet{position:fixed;inset:0;background:rgba(3,14,18,.62);display:flex;align-items:flex-end;justify-content:center;z-index:5}
+.sheet>div{width:min(560px,100%);background:#10343f;border-radius:20px 20px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));display:grid;gap:12px;max-height:88dvh;overflow:auto;border-top:1px solid var(--line)}
+.sheet h2{font-size:22px}
+.sheet p{margin:0;color:var(--mute)}
+.vs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;text-align:center}
+.vs b{display:block;font-size:30px;font-family:Cinzel,serif}
+.vs small{font-size:13px;color:var(--mute)}
+.dice{display:flex;gap:8px;justify-content:center;min-height:46px}
+.die{width:44px;height:44px;border-radius:10px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);padding:6px;position:relative;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18)}
+.die i{width:7px;height:7px;border-radius:50%;background:currentColor;place-self:center;visibility:hidden}
+.die i.on{visibility:visible}
+.die.lost{opacity:.35}
+.die em{position:absolute;right:-6px;top:-8px;font:800 11px Nunito;background:var(--hi);color:#2a2410;border-radius:8px;padding:1px 5px;font-style:normal}
+.roll .die{animation:shake .35s}
+@keyframes shake{30%{transform:rotate(-14deg) scale(1.1)}60%{transform:rotate(10deg)}}
+.stepper{display:flex;align-items:center;justify-content:center;gap:14px}
+.stepper b{font:900 40px Cinzel,serif;min-width:70px;text-align:center}
+.stepper .btn{width:56px;font-size:24px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.grid2 .btn{width:100%}
+/* title */
+.title{position:fixed;inset:0;overflow:auto;background:radial-gradient(circle at 50% 0%,#24707c,#0b2d38 60%,#071d24);z-index:4;padding:calc(20px + env(safe-area-inset-top)) 16px calc(30px + env(safe-area-inset-bottom))}
+.title .inner{max-width:560px;margin:0 auto;display:grid;gap:14px}
+.logo{text-align:center;position:relative;padding:6px 0 2px}
+.logo h1{font-size:52px;font-weight:900;letter-spacing:.02em;color:#fff7d1;text-shadow:0 3px 0 #0a242c,0 0 28px rgba(255,240,170,.35)}
+.logo p{margin:6px 0 0;color:var(--mute)}
+.logo .dogs{display:flex;justify-content:center;gap:4px;margin-bottom:-6px}
+.seat{display:grid;grid-template-columns:52px minmax(0,1fr);gap:10px;align-items:center;background:rgba(255,255,255,.06);border-radius:16px;padding:10px 12px;border-left:5px solid var(--c)}
+.seat b{font-family:Cinzel,serif;font-size:17px}
+.seat small{display:block;color:var(--mute);font-size:13px;line-height:1.3}
+.seat .seg{grid-column:1/-1;justify-self:start}
+.bolt{position:absolute;opacity:.5}
+.rules{display:grid;gap:10px}
+.rules h3{font-size:16px;color:#fff7d1;margin-top:4px}
+.rules p,.rules li{color:#d4e3e1;font-size:15px}
+.rules ul{margin:0;padding-left:20px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (min-width:900px){.app{max-width:900px;margin:0 auto}}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header id="hdr"></header>
+  <div class="mapwrap" id="mapwrap"><svg id="map" viewBox="0 0 400 530" preserveAspectRatio="xMidYMid meet" aria-label="Map of the Howling Reach"></svg></div>
+  <div class="legend" id="legend"></div>
+  <div class="panel" id="panel"></div>
+</div>
+<div class="title" id="title"></div>
+<div id="sheetHost"></div>
+<script>
+{
+/* ---------- data ---------- */
+const PACKS=[
+ {k:'cinder',n:'Cinderhounds',god:'Ashka the Kiln Hound',c:'#e4572e',ear:'point',power:'Your first conquest each turn brings a free extra army.'},
+ {k:'tide',n:'Tidepups',god:'Moll, Who Swallows Anchors',c:'#2f8fe8',ear:'flop',power:'Defend with 3 dice wherever you hold 4 or more armies.'},
+ {k:'briar',n:'Briarhounds',god:'Burr and Bramble, the Twin Sniffers',c:'#4fb33d',ear:'round',power:'Gain 2 extra armies every turn.'},
+ {k:'hollow',n:'Hollowhounds',god:'Old Grim of the Long Kennel',c:'#9a62e0',ear:'long',power:'Earn 2 bones instead of 1 for every army you lose.'}];
+const REG={V:{n:'Barkhold Peaks',b:2},K:{n:'Sandpaw Wastes',b:2},O:{n:'Heartkennel',b:4},D:{n:'Muddymire',b:3},M:{n:'Fetch Isles',b:2},Z:{n:'Thornwild',b:3}};
+const T=[
+['Snowsnout','V',60,55],['Howlpeak','V',140,40],['Frostfang Fjord','V',215,60],['Whistlewind','V',115,115],
+['Sunsniff','K',318,118],['Dunebark','K',362,188],['Bonegrave Oasis','K',300,198],['Glasspaw','K',348,262],
+['Oakleash','O',190,148],['Stonetail','O',240,205],['Highfetch','O',168,218],['Collar Gate','O',228,275],['Emberden','O',165,292],
+['Fenwag','D',55,190],['Moanhollow','D',98,255],['Reedwhisker','D',38,318],['Puddlemoor','D',100,360],
+['Coral Kennel','M',322,358],['Saltspire','M',292,410],['Biscuit Isle','M',360,430],
+['Greenjaw','Z',178,382],['Burrwild','Z',128,444],['Tusk Vale','Z',218,448],['Jade Tail','Z',172,500]].map((t,i)=>({i,n:t[0],r:t[1],x:t[2],y:t[3]}));
+const N=T.length;
+const ix=n=>T.findIndex(t=>t.n==n);
+const FILL=[['Bonegrave Oasis','Stonetail'],['Bonegrave Oasis','Sunsniff'],['Emberden','Greenjaw'],['Puddlemoor','Burrwild'],['Emberden','Puddlemoor'],['Whistlewind','Fenwag'],['Highfetch','Moanhollow']];
+const SEA=[['Frostfang Fjord','Sunsniff'],['Glasspaw','Coral Kennel'],['Saltspire','Tusk Vale'],['Coral Kennel','Biscuit Isle'],['Saltspire','Biscuit Isle']];
+const HOWLS={
+ thunder:{n:'Thunderbark',cost:2,tg:'none',w:2,d:'Your attack dice get +1 for the rest of this turn.'},
+ pack:{n:'Call the Pack',cost:3,tg:'own',w:2,d:'Place 3 armies on a territory you hold.'},
+ dig:{n:'Dig Under',cost:3,tg:'foe',w:2,d:'Remove 2 armies from an enemy territory next to yours. It keeps at least 1.'},
+ kennel:{n:'Sacred Kennel',cost:2,tg:'own',w:1.5,d:'One territory of yours cannot be attacked until your next turn.'},
+ fleas:{n:'Flea Plague',cost:4,tg:'own',w:1.5,d:'Pick a territory of yours: every enemy next to it loses 1 army.'},
+ fetch:{n:'Fetch',cost:1,tg:'none',w:1,d:'Draw 2 cards.'}};
+const SYM=['bone','ball','paw'];
+const TRADE=[4,6,8,10,12,15];
+const START={2:34,3:28,4:24};
+const SPEED={normal:420,fast:110,instant:0};
+
+/* ---------- geometry ---------- */
+const circ=T.map(t=>[t.x,t.y,t.r=='M'?36:44]);
+for(const [a,b] of FILL){const A=T[ix(a)],B=T[ix(b)];circ.push([(A.x+B.x)/2,(A.y+B.y)/2,30]);}
+function clip(poly,px,py,nx,ny){const out=[],f=p=>(p[0]-px)*nx+(p[1]-py)*ny;for(let k=0;k<poly.length;k++){const a=poly[k],b=poly[(k+1)%poly.length],fa=f(a),fb=f(b);if(fa<=0)out.push(a);if((fa<=0)!=(fb<=0)){const t=fa/(fa-fb);out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);}}return out;}
+const CELLS=T.map(s=>{let p=[[-40,-40],[440,-40],[440,570],[-40,570]];for(const o of T)if(o!==s)p=clip(p,(s.x+o.x)/2,(s.y+o.y)/2,o.x-s.x,o.y-s.y);return p;});
+const onLand=(x,y)=>circ.some(c=>(x-c[0])**2+(y-c[1])**2<c[2]*c[2]);
+const ADJ=T.map(()=>new Set()),EDGES=[];
+for(let i=0;i<N;i++)for(let j=i+1;j<N;j++){
+ if((T[i].r=='M')!=(T[j].r=='M'))continue;
+ const sh=CELLS[i].filter(p=>CELLS[j].some(q=>Math.hypot(p[0]-q[0],p[1]-q[1])<.01));
+ if(sh.length<2)continue;
+ let land=0;for(let k=0;k<=10;k++)if(onLand(sh[0][0]+(sh[1][0]-sh[0][0])*k/10,sh[0][1]+(sh[1][1]-sh[0][1])*k/10))land++;
+ if(land>=2){ADJ[i].add(j);ADJ[j].add(i);EDGES.push({a:i,b:j,p:sh});}
+}
+const LANES=SEA.map(([a,b])=>{const i=ix(a),j=ix(b);ADJ[i].add(j);ADJ[j].add(i);return[i,j];});
+
+/* ---------- state ---------- */
+let S=null;
+const UI={sel:null,amt:1,cast:null,sheet:null,legend:null,flash:null,pass:false,last:null};
+const rnd=n=>Math.floor(Math.random()*n);
+const P=i=>S.players[i??S.cur];
+const pk=i=>PACKS[P(i).pack];
+const isHuman=i=>P(i).kind=='human';
+const owned=i=>{let c=0;for(let t=0;t<N;t++)if(S.own[t]===i)c++;return c;};
+const regOf=t=>T[t].r;
+const regT=r=>T.filter(t=>t.r==r).map(t=>t.i);
+const holdsReg=(i,r)=>regT(r).every(t=>S.own[t]===i);
+const tradeVal=k=>k<TRADE.length?TRADE[k]:15+5*(k-TRADE.length+1);
+function log(m,i){S.log.push({c:i==null?'#888':pk(i).c,m});if(S.log.length>60)S.log.shift();}
+function drawCard(){const r=Math.random();const s=r<.06?'wild':SYM[rnd(3)];let tot=0;for(const k in HOWLS)tot+=HOWLS[k].w;let x=Math.random()*tot,h='fetch';for(const k in HOWLS){x-=HOWLS[k].w;if(x<=0){h=k;break;}}return{s,h};}
+function reinf(i){let n=Math.max(3,Math.floor(owned(i)/3));for(const r in REG)if(holdsReg(i,r))n+=REG[r].b;if(PACKS[P(i).pack].k=='briar')n+=2;return n;}
+function findSet(hand){let best=null;for(let a=0;a<hand.length;a++)for(let b=a+1;b<hand.length;b++)for(let c=b+1;c<hand.length;c++){const s=[hand[a].s,hand[b].s,hand[c].s],w=s.filter(x=>x=='wild').length,r=s.filter(x=>x!='wild');const ok=w>0||(new Set(r).size==1||new Set(r).size==3);if(ok&&(!best||w<best.w))best={idx:[a,b,c],w};}return best&&best.idx;}
+function connected(a,b,i){const seen=new Set([a]),q=[a];while(q.length){const x=q.shift();if(x===b)return true;for(const y of ADJ[x])if(!seen.has(y)&&S.own[y]===i){seen.add(y);q.push(y);}}return false;}
+const protectedFrom=(t,i)=>S.prot[t]!=null&&S.prot[t]!==i;
+
+function newGame(seats,goal,speed){
+ const players=seats.map((k,p)=>({pack:p,kind:k})).filter(s=>s.kind!='off').map(s=>({...s,alive:true,bones:0,hand:[drawCard()]}));
+ S={players,own:Array(N).fill(null),arm:Array(N).fill(1),prot:Array(N).fill(null),cur:0,phase:'place',pool:0,trades:0,turn:1,goal,log:[],winner:null,conq:false,firstConq:false,thunder:false,pending:null,undo:[],speed:speed||S?.speed||'normal',tok:Math.random()};
+ const order=[...Array(N).keys()].sort(()=>Math.random()-.5);
+ order.forEach((t,k)=>S.own[t]=k%players.length);
+ players.forEach((p,i)=>{let left=START[players.length]-owned(i);const mine=T.filter(t=>S.own[t.i]===i).map(t=>t.i);while(left-->0)S.arm[mine[rnd(mine.length)]]++;});
+ S.cur=rnd(players.length);
+ log('The storm breaks over the Howling Reach.');
+ startTurn();
+}
+function startTurn(){
+ const i=S.cur;
+ for(let t=0;t<N;t++)if(S.prot[t]===i)S.prot[t]=null;
+ S.phase='place';S.pool=reinf(i);S.conq=false;S.firstConq=false;S.thunder=false;S.pending=null;S.undo=[];
+ UI.sel=null;UI.cast=null;UI.sheet=null;UI.flash=null;
+ log(`${pk().n} gather ${S.pool} armies.`,i);
+ const humans=S.players.filter(p=>p.kind=='human'&&p.alive).length;
+ UI.pass=isHuman()&&humans>1;
+ save();render();
+ if(!isHuman())setTimeout(runAI,0);
+}
+function place(t,n){if(S.phase!='place'||S.own[t]!==S.cur||S.pool<=0)return;n=Math.min(n,S.pool);S.arm[t]+=n;S.pool-=n;S.undo.push([t,n]);if(S.pool==0){S.phase='attack';S.undo=[];}}
+function undoPlace(){const u=S.undo.pop();if(!u)return;S.arm[u[0]]-=u[1];S.pool+=u[1];}
+function trade(){const p=P(),set=findSet(p.hand);if(!set)return 0;set.sort((a,b)=>b-a).forEach(k=>p.hand.splice(k,1));const v=tradeVal(S.trades++);S.pool+=v;S.undo=[];if(S.phase=='attack'||S.phase=='fortify')S.phase='place';log(`${pk().n} trade a card set for ${v} armies.`,S.cur);return v;}
+const mustTrade=()=>S.phase=='place'&&P().hand.length>=5&&!!findSet(P().hand)||S.forced;
+function canAttack(f,t){return S.phase=='attack'&&!S.pending&&S.own[f]===S.cur&&S.arm[f]>=2&&S.own[t]!==S.cur&&ADJ[f].has(t)&&!protectedFrom(t,S.cur);}
+function bonesFor(i,n){P(i).bones+=n*(PACKS[P(i).pack].k=='hollow'?2:1);}
+function attack(f,t){
+ if(!canAttack(f,t))return null;
+ const di=S.own[t],ad=Math.min(3,S.arm[f]-1),dd=Math.min(PACKS[P(di).pack].k=='tide'&&S.arm[t]>=4?3:2,S.arm[t]);
+ const plus=S.thunder?1:0;
+ const a=[...Array(ad)].map(()=>1+rnd(6)).sort((x,y)=>y-x),d=[...Array(dd)].map(()=>1+rnd(6)).sort((x,y)=>y-x);
+ let la=0,ld=0;for(let k=0;k<Math.min(ad,dd);k++){if(a[k]+plus>d[k])ld++;else la++;}
+ S.arm[f]-=la;S.arm[t]-=ld;bonesFor(S.cur,la);bonesFor(di,ld);
+ const res={f,t,a,d,plus,la,ld,att:S.cur,def:di,won:false};
+ if(S.arm[t]<=0){
+  res.won=true;S.own[t]=S.cur;S.arm[t]=0;S.conq=true;
+  let bonus=0;if(pk().k=='cinder'&&!S.firstConq)bonus=1;S.firstConq=true;S.arm[t]+=bonus;
+  S.pending={f,t,min:ad,max:S.arm[f]-1};
+  log(`${pk().n} take ${T[t].n} from the ${PACKS[P(di).pack].n}.`,S.cur);
+  if(owned(di)==0){P(di).alive=false;P().hand.push(...P(di).hand);P(di).hand=[];P().bones+=P(di).bones;P(di).bones=0;log(`The ${PACKS[P(di).pack].n} are driven from the Reach!`,S.cur);if(P().hand.length>=6)S.forced=true;}
+  checkWin();
+  if(S.phase=='over')moveIn(S.pending.max);
+ }
+ return res;
+}
+function moveIn(n){const m=S.pending;if(!m)return;n=Math.max(m.min,Math.min(m.max,n));S.arm[m.f]-=n;S.arm[m.t]+=n;S.pending=null;}
+function forcedTrades(){while(P().hand.length>=6&&findSet(P().hand))trade();S.forced=false;}
+function checkWin(){const alive=S.players.filter(p=>p.alive).length;if(alive==1||(S.goal=='twothirds'&&owned(S.cur)>=(S.players.length==2?20:16))){S.winner=S.cur;S.phase='over';log(`${pk().n} rule the Howling Reach!`,S.cur);}}
+function fortify(f,t,n){if(S.phase!='fortify'||S.own[f]!==S.cur||S.own[t]!==S.cur||f===t||!connected(f,t,S.cur))return false;n=Math.max(1,Math.min(S.arm[f]-1,n));S.arm[f]-=n;S.arm[t]+=n;log(`${pk().n} move ${n} to ${T[t].n}.`,S.cur);return true;}
+function endTurn(){
+ if(S.phase=='over')return;
+ if(S.conq){P().hand.push(drawCard());}
+ let n=S.cur;do{n=(n+1)%S.players.length;if(n<=S.cur)S.turn++;}while(!S.players[n].alive);
+ if(n===S.cur)S.turn++;
+ S.cur=n;startTurn();
+}
+function canCast(k){const p=P(),c=p.hand[k];if(!c||!isHuman()&&false)return false;if(S.phase=='over'||S.pending||S.forced)return false;return p.bones>=HOWLS[c.h].cost;}
+function validCastTarget(h,t){const tg=HOWLS[h].tg;if(tg=='own')return S.own[t]===S.cur;if(tg=='foe')return S.own[t]!==S.cur&&[...ADJ[t]].some(x=>S.own[x]===S.cur)&&S.arm[t]>1;return false;}
+function cast(k,t){
+ const p=P(),c=p.hand[k];if(!c||!canCast(k))return false;const h=HOWLS[c.h];
+ if(h.tg!='none'&&!validCastTarget(c.h,t))return false;
+ p.hand.splice(k,1);p.bones-=h.cost;
+ if(c.h=='thunder')S.thunder=true;
+ if(c.h=='pack')S.arm[t]+=3;
+ if(c.h=='dig'){const o=S.own[t],l=Math.min(2,S.arm[t]-1);S.arm[t]-=l;bonesFor(o,l);}
+ if(c.h=='kennel')S.prot[t]=S.cur;
+ if(c.h=='fleas')for(const x of ADJ[t])if(S.own[x]!==S.cur&&S.arm[x]>1){S.arm[x]--;bonesFor(S.own[x],1);}
+ if(c.h=='fetch')p.hand.push(drawCard(),drawCard());
+ log(`${pk().n} howl ${h.n}${t!=null&&h.tg!='none'?' on '+T[t].n:''}.`,S.cur);
+ return true;
+}
+function save(){try{localStorage.setItem('dogstorm-v1',JSON.stringify(S));}catch(e){}}
+function loadSaved(){try{const s=JSON.parse(localStorage.getItem('dogstorm-v1'));return s&&s.players&&s.phase!='over'?s:null;}catch(e){return null;}}
+
+/* ---------- AI ---------- */
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const delay=f=>SPEED[S.speed]*(f??1);
+const enemyNbs=t=>[...ADJ[t]].filter(x=>S.own[x]!==S.own[t]);
+function threat(t){let m=0;for(const x of enemyNbs(t))m=Math.max(m,S.arm[x]);return m-S.arm[t];}
+function regFrac(r,i){const ts=regT(r);return ts.filter(t=>S.own[t]===i).length/ts.length;}
+function stageScore(t){const i=S.cur;let best=-99;for(const x of enemyNbs(t)){if(protectedFrom(x,i))continue;const r=regOf(x),fr=regFrac(r,i);let s=fr*REG[r].b*2.2+(S.arm[t]-S.arm[x])*.25;if(owned(S.own[x])<=2)s+=3;if(fr>=.5)s+=1.5;best=Math.max(best,s);}return best;}
+function bestStage(){let b=null,bs=-1e9;for(let t=0;t<N;t++)if(S.own[t]===S.cur&&enemyNbs(t).length){const s=stageScore(t);if(s>bs){bs=s;b=t;}}return b;}
+function mostThreatened(){let b=null,bs=-1e9;for(let t=0;t<N;t++)if(S.own[t]===S.cur&&enemyNbs(t).length){const s=threat(t)+(holdsReg(S.cur,regOf(t))?3:0);if(s>bs){bs=s;b=t;}}return b;}
+function bestAttack(){let b=null,bs=-1e9;for(let f=0;f<N;f++){if(S.own[f]!==S.cur||S.arm[f]<2)continue;for(const t of ADJ[f]){if(!canAttack(f,t))continue;const af=S.arm[f],dt=S.arm[t];if(!(af>=dt+2||(af>=3&&dt==1)||(af==2&&dt==1&&!S.conq)))continue;const r=regOf(t);let s=(af-dt)+regFrac(r,S.cur)*REG[r].b*2;const before=regT(r).filter(x=>S.own[x]!==S.cur).length;if(before==1)s+=REG[r].b*3;if(owned(S.own[t])<=2)s+=4;if(!S.conq)s+=2;if(s>bs){bs=s;b=[f,t];}}}return b;}
+async function aiPlacePool(tok){
+ let t=bestStage();const th=mostThreatened();
+ if(t==null)t=T.find(x=>S.own[x.i]===S.cur).i;
+ let main=S.pool;if(S.pool>=5&&th!=null&&th!==t&&threat(th)>0)main=Math.ceil(S.pool*.65);
+ const plan=[[t,main],[th,S.pool-main]];
+ for(const [x,n0] of plan){let n=n0;while(n>0&&S.pool>0&&S.phase=='place'){const k=Math.min(3,n);place(x,k);n-=k;UI.flash={t:x};render();await wait(delay(.5));if(tok!==S.tok)return;}}
+ if(S.phase=='place'&&S.pool>0)place(t,S.pool);
+}
+async function aiCast(tok,when){
+ const p=P();
+ for(let k=p.hand.length-1;k>=0;k--){
+  const c=p.hand[k];if(!c||!canCast(k))continue;
+  if(p.hand.length>=3&&findSet(p.hand)&&findSet(p.hand).includes(k)&&when!='late')continue;
+  let t=null,go=false;
+  if(c.h=='fetch'&&p.hand.length<=3)go=true;
+  if(c.h=='pack'&&when!='late'){t=bestStage();go=t!=null;}
+  if(c.h=='fleas'&&when!='late'){let bs=1;for(let x=0;x<N;x++)if(S.own[x]===S.cur){const s=enemyNbs(x).filter(y=>S.arm[y]>1).length;if(s>bs){bs=s;t=x;}}go=t!=null;}
+  if(c.h=='dig'&&when=='attack'){const ba=bestAttack();if(ba&&S.arm[ba[1]]>=3){t=ba[1];go=true;}}
+  if(c.h=='thunder'&&when=='attack'&&!S.thunder){const ba=bestAttack();if(ba&&S.arm[ba[0]]>=4)go=true;}
+  if(c.h=='kennel'&&when=='late'){t=mostThreatened();go=t!=null&&threat(t)>=0;}
+  if(go&&cast(k,t)){UI.flash=t!=null?{t}:null;render();await wait(delay());if(tok!==S.tok)return;}
+ }
+}
+let aiRunning=false;
+async function runAI(){
+ if(aiRunning)return;aiRunning=true;
+ try{await aiTurn(S.tok);}finally{aiRunning=false;}
+}
+async function aiTurn(tok){
+ await wait(delay());if(tok!==S.tok)return;
+ if(S.pending){moveIn(S.pending.max);}
+ if(S.forced)forcedTrades();
+ while(S.phase=='place'&&findSet(P().hand)){trade();render();await wait(delay(.6));if(tok!==S.tok)return;}
+ await aiCast(tok,'early');if(tok!==S.tok)return;
+ if(S.phase=='place')await aiPlacePool(tok);if(tok!==S.tok)return;
+ if(S.phase=='place')S.phase='attack';
+ let guard=0;
+ while(S.phase=='attack'&&guard++<80){
+  await aiCast(tok,'attack');if(tok!==S.tok)return;
+  const ba=bestAttack();if(!ba)break;
+  const [f,t]=ba;UI.flash={f,t};
+  while(S.own[t]!==S.cur&&S.arm[f]>=2&&(S.arm[f]>S.arm[t]||S.arm[f]>=4)){
+   const r=attack(f,t);UI.last=r;render();await wait(delay(.45));if(tok!==S.tok)return;if(!r)break;
+   if(S.phase=='over'){render();return;}
+  }
+  if(S.pending){const m=S.pending;const fT=Math.max(0,threat(m.f)+S.arm[m.f]),tT=Math.max(0,enemyNbs(m.t).reduce((s,x)=>s+S.arm[x],0));const fe=enemyNbs(m.f).length;let n=fe==0?m.max:Math.round(m.min+(m.max-m.min)*(tT+1)/(tT+fT+2));moveIn(n);render();await wait(delay(.4));if(tok!==S.tok)return;}
+  if(S.forced){forcedTrades();await aiPlacePool(tok);if(tok!==S.tok)return;S.phase='attack';}
+ }
+ if(S.phase=='over')return;
+ S.phase='fortify';
+ let src=null,bs=1;for(let t=0;t<N;t++)if(S.own[t]===S.cur&&!enemyNbs(t).length&&S.arm[t]>bs){bs=S.arm[t];src=t;}
+ if(src!=null){let dst=null,dsc=-1e9;for(let t=0;t<N;t++)if(S.own[t]===S.cur&&enemyNbs(t).length&&connected(src,t,S.cur)){const s=threat(t);if(s>dsc){dsc=s;dst=t;}}if(dst!=null){fortify(src,dst,S.arm[src]-1);UI.flash={f:src,t:dst};render();await wait(delay());if(tok!==S.tok)return;}}
+ await aiCast(tok,'late');if(tok!==S.tok)return;
+ UI.flash=null;UI.last=null;
+ endTurn();
+}
+
+/* ---------- rendering ---------- */
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function dog(c,ear,sz=40){
+ const ears={point:'<path d="M14 22 L18 4 L28 16Z M50 22 L46 4 L36 16Z" fill="'+c+'"/><path d="M18 10 L20 18 L25 15Z M46 10 L44 18 L39 15Z" fill="#fff3" />',
+  flop:'<ellipse cx="13" cy="28" rx="7" ry="13" transform="rotate(20 13 28)" fill="#0004"/><ellipse cx="51" cy="28" rx="7" ry="13" transform="rotate(-20 51 28)" fill="#0004"/>',
+  round:'<circle cx="16" cy="14" r="8" fill="'+c+'"/><circle cx="48" cy="14" r="8" fill="'+c+'"/><circle cx="16" cy="14" r="4" fill="#0003"/><circle cx="48" cy="14" r="4" fill="#0003"/>',
+  long:'<ellipse cx="12" cy="36" rx="6" ry="17" transform="rotate(12 12 36)" fill="#0005"/><ellipse cx="52" cy="36" rx="6" ry="17" transform="rotate(-12 52 36)" fill="#0005"/>'}[ear];
+ return `<svg width="${sz}" height="${sz}" viewBox="0 0 64 64" aria-hidden="true"><g>${ear=='flop'||ear=='long'?'':ears}<circle cx="32" cy="32" r="20" fill="${c}"/>${ear=='flop'||ear=='long'?`<g style="mix-blend-mode:normal">${ears.replace(/#0004|#0005/g,c)}</g><g>${ears}</g>`:''}<ellipse cx="32" cy="41" rx="11" ry="8.5" fill="#f6ecd9"/><ellipse cx="32" cy="36.5" rx="4.3" ry="3.2" fill="#1b1714"/><path d="M32 39.5 V44 M28 45 Q32 48 36 45" stroke="#1b1714" stroke-width="1.6" fill="none" stroke-linecap="round"/><circle cx="25" cy="29" r="2.8" fill="#1b1714"/><circle cx="39" cy="29" r="2.8" fill="#1b1714"/><circle cx="26" cy="28" r=".9" fill="#fff"/><circle cx="40" cy="28" r=".9" fill="#fff"/></g></svg>`;
+}
+function symIcon(s){
+ const m={bone:'<path d="M6 9a3 3 0 1 1 4-4l6 6a3 3 0 1 1 4 4 3 3 0 1 1-4 4l-6-6a3 3 0 1 1-4-4z" fill="#fffaf0" stroke="#5a4a2a" stroke-width="1.4"/>',
+  ball:'<circle cx="12" cy="12" r="8.5" fill="#d9e84a" stroke="#5a4a2a" stroke-width="1.4"/><path d="M5 8 Q12 12 5 17 M19 7 Q12 12 19 17" stroke="#fff" stroke-width="1.5" fill="none"/>',
+  paw:'<ellipse cx="12" cy="15.5" rx="5" ry="4.2" fill="#5a4a2a"/><circle cx="6.5" cy="10" r="2.2" fill="#5a4a2a"/><circle cx="10" cy="6.5" r="2.2" fill="#5a4a2a"/><circle cx="14.5" cy="6.5" r="2.2" fill="#5a4a2a"/><circle cx="18" cy="10" r="2.2" fill="#5a4a2a"/>',
+  wild:'<path d="M12 2 L14.6 9 L22 9.3 L16.2 14 L18.3 21.2 L12 17 L5.7 21.2 L7.8 14 L2 9.3 L9.4 9Z" fill="#e8b23a" stroke="#5a4a2a" stroke-width="1.2"/>'}[s];
+ return `<svg viewBox="0 0 24 24" aria-label="${s}">${m}</svg>`;
+}
+const symName={bone:'Bone',ball:'Ball',paw:'Paw',wild:'Wild'};
+function buildMap(){
+ const svg=$('map');
+ const poly=p=>'M'+p.map(q=>q[0].toFixed(1)+' '+q[1].toFixed(1)).join('L')+'Z';
+ const circles=(d,cls,extra)=>circ.map(c=>`<circle cx="${c[0]}" cy="${c[1]}" r="${c[2]+d}"${extra||''}/>`).join('');
+ let waves='';for(let k=0;k<14;k++){const y=20+k*38,x=(k*53)%360;waves+=`<path d="M${x} ${y} q8 -6 16 0 t16 0" stroke="#ffffff" stroke-opacity=".09" stroke-width="1.4" fill="none"/>`;}
+ svg.innerHTML=`<defs>
+ <clipPath id="land">${circles(0)}</clipPath>
+ <filter id="goo"><feGaussianBlur in="SourceGraphic" stdDeviation="7"/><feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 22 -10"/></filter>
+ <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="none"/><path d="M0 0V6" stroke="#fff" stroke-opacity=".55" stroke-width="2"/></pattern>
+ </defs>
+ <g>${waves}</g>
+ <g fill="#0a2a33" opacity=".55" filter="url(#goo)" transform="translate(3 5)">${circles(8)}</g>
+ <g fill="#efe1b4" filter="url(#goo)">${circles(7)}</g>
+ <g id="lanes">${LANES.map(([a,b])=>{const A=T[a],B=T[b],mx=(A.x+B.x)/2+(B.y-A.y)*.12,my=(A.y+B.y)/2-(B.x-A.x)*.12;return`<path d="M${A.x} ${A.y} Q${mx} ${my} ${B.x} ${B.y}" stroke="#f7f0d6" stroke-width="2" stroke-dasharray="4 5" fill="none" opacity=".8"/>`;}).join('')}</g>
+ <g clip-path="url(#land)" id="cells">${T.map(t=>`<path class="cell" data-t="${t.i}" id="c${t.i}" d="${poly(CELLS[t.i])}" stroke="#2a2216" stroke-opacity=".45" stroke-width="1"/>`).join('')}
+ <g id="prot"></g>
+ ${EDGES.filter(e=>T[e.a].r!=T[e.b].r).map(e=>`<path d="M${e.p[0][0]} ${e.p[0][1]}L${e.p[1][0]} ${e.p[1][1]}" stroke="#2a2216" stroke-width="3" stroke-opacity=".8" pointer-events="none"/>`).join('')}</g>
+ <g>${T.map(t=>`<text class="tname" x="${t.x}" y="${t.y+25}" text-anchor="middle">${esc(t.n)}</text>`).join('')}</g>
+ <g id="badges">${T.map(t=>`<g class="badge" id="b${t.i}" data-t="${t.i}" style="cursor:pointer"><circle cx="${t.x}" cy="${t.y}" r="13"/><text x="${t.x}" y="${t.y+4.5}" text-anchor="middle"></text></g>`).join('')}</g>`;
+}
+function mapState(){
+ const sel=new Set(),tgt=new Set();let dim=false;
+ const me=S.cur,human=isHuman()&&!UI.pass;
+ if(UI.legend){dim=true;regT(UI.legend).forEach(t=>sel.add(t));}
+ else if(human&&UI.cast!=null){const h=P().hand[UI.cast]?.h;if(h){dim=true;for(let t=0;t<N;t++)if(validCastTarget(h,t))tgt.add(t);}}
+ else if(human&&UI.sel!=null){sel.add(UI.sel);dim=true;
+  if(S.phase=='attack')for(const t of ADJ[UI.sel])if(canAttack(UI.sel,t))tgt.add(t);
+  if(S.phase=='fortify')for(let t=0;t<N;t++)if(t!==UI.sel&&S.own[t]===me&&connected(UI.sel,t,me))tgt.add(t);}
+ else if(UI.flash){if(UI.flash.f!=null)sel.add(UI.flash.f);if(UI.flash.t!=null)tgt.add(UI.flash.t);}
+ return{sel,tgt,dim};
+}
+function renderMap(){
+ const {sel,tgt,dim}=mapState();
+ let pr='';
+ for(let t=0;t<N;t++){
+  const o=S.own[t],c=o==null?'#888':pk(o).c,cell=$('c'+t),b=$('b'+t);
+  cell.setAttribute('fill',c);cell.setAttribute('fill-opacity','.86');
+  cell.classList.toggle('sel',sel.has(t));cell.classList.toggle('tgt',tgt.has(t));
+  cell.classList.toggle('dim',dim&&!sel.has(t)&&!tgt.has(t));
+  b.querySelector('circle').setAttribute('fill',c);b.querySelector('text').textContent=S.arm[t];
+  b.classList.toggle('sel',sel.has(t));b.classList.toggle('tgt',tgt.has(t));
+  if(S.prot[t]!=null)pr+=`<path d="${$('c'+t).getAttribute('d')}" fill="url(#hatch)" pointer-events="none"/>`;
+ }
+ $('prot').innerHTML=pr;
+ const L=UI.last;
+ if(L){for(const t of [L.f,L.t])$('b'+t).classList.remove('hit');void $('map').getBBox;if(L.la)$('b'+L.f).classList.add('hit');if(L.ld&&!L.won)$('b'+L.t).classList.add('hit');UI.last=null;}
+}
+function renderHeader(){
+ const p=P(),k=pk();
+ const ph={place:'Place armies',attack:'Attack',fortify:'Move',over:'Game over'}[S.phase];
+ $('hdr').innerHTML=`<div class="who">${dog(k.c,k.ear,38)}<div><b>${esc(k.n)}</b><small>Turn ${S.turn} · ${ph}${isHuman()?'':' · computer'}</small></div></div>
+ <div class="stat">Bones <b>${p.bones}</b><br>Cards <b>${p.hand.length}</b></div>
+ <button class="btn ghost" data-act="menu" aria-label="Menu">Menu</button>`;
+}
+function renderLegend(){
+ $('legend').innerHTML=Object.keys(REG).map(r=>{const ts=regT(r),o=S.own[ts[0]],all=ts.every(t=>S.own[t]===o);return`<button data-act="legend" data-v="${r}" class="${UI.legend==r?'on':''}"><i style="background:${all?pk(o).c:'transparent'};border:1.5px solid ${all?'#fff':'#7a9a9a'}"></i>${esc(REG[r].n)} +${REG[r].b}</button>`;}).join('');
+}
+function logHTML(n){return`<div class="log">${S.log.slice(-n).map(l=>`<p><span style="background:${l.c}"></span>${esc(l.m)}</p>`).join('')}</div>`;}
+function handHTML(){const p=P();if(!p.hand.length)return'';return`<div class="hand">${p.hand.map((c,k)=>`<button class="card" data-act="card" data-v="${k}" aria-label="${esc(HOWLS[c.h].n)} card">${symIcon(c.s)}<b>${esc(HOWLS[c.h].n)}</b><small>${HOWLS[c.h].cost} bones</small></button>`).join('')}</div>`;}
+function renderPanel(){
+ const el=$('panel');
+ if(S.phase=='over'){el.innerHTML=`<div class="msg">${esc(pk(S.winner).n)} rule the Howling Reach.</div><div class="row"><button class="btn main" data-act="newgame">New game</button></div>`;return;}
+ if(!isHuman()){el.innerHTML=`<div class="msg">The ${esc(pk().n)} are on the move…</div>${logHTML(3)}<div class="row"><div class="seg">${['normal','fast'].map(s=>`<button data-act="speed" data-v="${s}" class="${S.speed==s?'on':''}">${s=='normal'?'Normal speed':'Fast'}</button>`).join('')}</div></div>`;return;}
+ let msg='',btns='';
+ if(UI.cast!=null){const h=HOWLS[P().hand[UI.cast].h];msg=`${h.n}: tap ${h.tg=='own'?'a territory you hold':'a glowing enemy territory'}.`;btns=`<button class="btn" data-act="cancelcast">Cancel</button>`;}
+ else if(S.phase=='place'){
+  const set=findSet(P().hand);
+  if(mustTrade()){msg='You hold 5 or more cards, so trade a set before placing.';}
+  else msg=`Place ${S.pool} ${S.pool==1?'army':'armies'}: tap a territory you hold.`;
+  btns=`<div class="seg">${[1,3,'All'].map(a=>`<button data-act="amt" data-v="${a}" class="${UI.amt==a?'on':''}">${a=='All'?'All':'+'+a}</button>`).join('')}</div>
+  <button class="btn" data-act="undo" ${S.undo.length?'':'disabled'}>Undo</button>
+  ${set?`<button class="btn ${mustTrade()?'main':''}" data-act="trade">Trade set +${tradeVal(S.trades)}</button>`:''}`;
+ }
+ else if(S.phase=='attack'){
+  msg=UI.sel!=null?`Attack from ${T[UI.sel].n}: tap a glowing neighbour.`:'Tap your territory with 2+ armies, then an enemy next to it.';
+  btns=`<button class="btn main" data-act="tofortify">Done attacking</button>${S.thunder?'<span class="log">Thunderbark is on: +1 to your dice.</span>':''}`;
+ }
+ else if(S.phase=='fortify'){
+  msg=UI.sel!=null?`Move from ${T[UI.sel].n}: tap a glowing territory.`:'One move between your connected territories, then end your turn.';
+  btns=`<button class="btn main" data-act="endturn">End turn</button>`;
+ }
+ const cards=P().hand.length;el.innerHTML=`<div class="msg">${esc(msg)}</div><div class="row">${btns}${UI.cast==null?`<button class="btn ghost" data-act="hand">Cards ${cards}</button>`:''}</div>`;
+}
+function dieHTML(v,col,lost,plus){const spots={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]}[v];return`<div class="die${lost?' lost':''}" style="background:${col};color:#fff">${[...Array(9)].map((_,k)=>`<i class="${spots.includes(k)?'on':''}"></i>`).join('')}${plus?'<em>+1</em>':''}</div>`;}
+function renderSheet(){
+ const host=$('sheetHost'),s=UI.sheet;
+ if(UI.pass&&S.phase!='over'){const k=pk();host.innerHTML=`<div class="sheet"><div style="text-align:center;justify-items:center">${dog(k.c,k.ear,72)}<h2>${esc(k.n)}, your turn</h2><p>Pass the phone to whoever leads the ${esc(k.n)}.</p><button class="btn main" data-act="ready">Start my turn</button></div></div>`;return;}
+ if(!s){host.innerHTML='';return;}
+ let h='';
+ if(s.type=='battle'){
+  const f=s.f,t=s.t,A=pk(S.own[f]),D=S.own[t]===S.cur?A:pk(S.own[t]),r=s.r;
+  const ad=Math.min(3,S.arm[f]-1),dd=Math.min(PACKS[P(S.own[t]).pack].k=='tide'&&S.arm[t]>=4?3:2,S.arm[t]);
+  let dice='';
+  if(r){const n=Math.min(r.a.length,r.d.length);dice=`<div class="dice roll">${r.a.map((v,k)=>dieHTML(v,A.c,k<n&&!(v+r.plus>r.d[k]),r.plus)).join('')}</div><div class="dice roll">${r.d.map((v,k)=>dieHTML(v,PACKS[P(r.def).pack].c,k<n&&(r.a[k]+r.plus>v))).join('')}</div><p style="text-align:center">${r.la?`You lose ${r.la}. `:''}${r.ld?`They lose ${r.ld}.`:''}</p>`;}
+  const can=canAttack(f,t);
+  h=`<h2>${esc(T[f].n)} attacks ${esc(T[t].n)}</h2>
+  <div class="vs"><div style="color:${A.c}"><b>${S.arm[f]}</b><small>${esc(A.n)}</small></div><div>vs</div><div style="color:${D.c}"><b>${S.arm[t]}</b><small>${esc(PACKS[P(S.own[t]).pack].n)}</small></div></div>
+  ${dice||`<p style="text-align:center">You roll ${ad} ${ad==1?'die':'dice'}, they roll ${dd}.${S.thunder?' Thunderbark adds 1 to yours.':''}</p>`}
+  <div class="grid2">${can?`<button class="btn main" data-act="roll">Roll</button><button class="btn" data-act="blitz">Roll to the end</button>`:''}<button class="btn ghost" data-act="close" style="grid-column:${can?'1/-1':'auto'}">Back off</button></div>`;
+ }
+ if(s.type=='move'){
+  const m=s.mode=='in'?S.pending:{f:s.f,t:s.t,min:1,max:S.arm[s.f]-1};
+  if(!m){UI.sheet=null;host.innerHTML='';return;}
+  s.n=Math.max(m.min,Math.min(m.max,s.n??m.max));
+  h=`<h2>${s.mode=='in'?'Victory! Move into '+esc(T[m.t].n):'Move to '+esc(T[m.t].n)}</h2>
+  <p>${s.mode=='in'?`Move between ${m.min} and ${m.max} armies from ${esc(T[m.f].n)}.`:`From ${esc(T[m.f].n)}. This ends your turn.`}</p>
+  <div class="stepper"><button class="btn" data-act="step" data-v="-1" aria-label="Fewer">−</button><b>${s.n}</b><button class="btn" data-act="step" data-v="1" aria-label="More">+</button></div>
+  <div class="grid2"><button class="btn" data-act="stepmin">Fewest</button><button class="btn" data-act="stepmax">Most</button><button class="btn main" data-act="domove" style="grid-column:1/-1">${s.mode=='in'?'Move in':'Move and end turn'}</button>${s.mode=='in'?'':'<button class="btn ghost" data-act="close" style="grid-column:1/-1">Cancel</button>'}</div>`;
+ }
+ if(s.type=='card'){
+  const c=P().hand[s.k];if(!c){UI.sheet=null;host.innerHTML='';return;}const H=HOWLS[c.h];const mine=isHuman()&&!UI.pass;
+  const ok=mine&&canCast(s.k);
+  h=`<div class="row">${symIcon(c.s).replace('<svg','<svg width="40" height="40"')}<h2>${esc(H.n)}</h2></div><p>${esc(H.d)}</p><p>Costs ${H.cost} bones. You have ${P().bones}. Its set symbol is ${symName[c.s]}: three of a kind, or one of each, trade for armies while placing.</p>
+  <div class="grid2"><button class="btn main" data-act="cast" ${ok?'':'disabled'}>Howl it</button><button class="btn ghost" data-act="close">Close</button></div>`;
+ }
+ if(s.type=='hand'){h=`<h2>Your cards</h2><p>You have ${P().bones} bones. Tap a card to howl it.${findSet(P().hand)?' You hold a set to trade while placing.':''}</p>${handHTML()||'<p>No cards yet. Take a territory this turn to draw one.</p>'}<button class="btn ghost" data-act="close">Close</button>`;}
+ if(s.type=='menu'){
+  h=`<h2>Menu</h2><div class="grid2"><button class="btn" data-act="rules">How to play</button><button class="btn" data-act="speedtoggle">Computer speed: ${S.speed=='fast'?'fast':'normal'}</button><button class="btn" data-act="toTitle">New game</button><button class="btn ghost" data-act="close">Back to game</button></div><h3 style="font-size:16px">Battle log</h3>${logHTML(14)}`;
+ }
+ if(s.type=='rules')h=rulesHTML()+`<button class="btn main" data-act="${S?'close':'closeTitleRules'}">Got it</button>`;
+ if(s.type=='win'){const k=pk(S.winner);h=`<div style="text-align:center;justify-items:center;display:grid;gap:10px">${dog(k.c,k.ear,90)}<h2>The ${esc(k.n)} rule the Howling Reach!</h2><p>${esc(k.god)} howls in triumph after ${S.turn} turns.</p><button class="btn main" data-act="toTitle">Play again</button><button class="btn ghost" data-act="close">Look at the map</button></div>`;}
+ host.innerHTML=`<div class="sheet" data-act="${s.type=='move'&&s.mode=='in'?'':'backdrop'}"><div role="dialog" aria-modal="true">${h}</div></div>`;
+}
+function rulesHTML(){return`<div class="rules"><h2>How to play Dogstorm</h2>
+<p>Four packs of dog gods fight over the Howling Reach. Take every territory to win. In a quick game, hold 16 territories (20 with two packs).</p>
+<h3>Each turn</h3><ul><li><b>Place armies:</b> one for every 3 territories (at least 3), plus a bonus for each whole region you hold.</li><li><b>Attack</b> as often as you like from a territory with 2+ armies into an enemy next to it. Dashed lines are sea lanes and count as neighbours.</li><li><b>Move</b> once between two of your connected territories, then end your turn.</li></ul>
+<h3>Dice</h3><p>The attacker rolls up to 3 dice (one fewer than the armies there), the defender up to 2. Highest dice are compared in pairs; each loss removes one army, and ties go to the defender. Empty a territory to take it and move armies in.</p>
+<h3>Cards and sets</h3><p>Take at least one territory in a turn and you draw a card. While placing, trade three of a kind or one of each symbol for armies: 4, 6, 8, 10, 12, 15, then 5 more each time. With 5 cards you must trade. Knock out a pack and you take its cards.</p>
+<h3>Bones and howls</h3><p>Every army you lose earns your pack a bone. Spend bones to howl the power printed on a card, any time in your own turn. A howled card is gone, so choose between its power and its place in a set.</p>
+<h3>The packs</h3><ul>${PACKS.map(p=>`<li><b style="color:${p.c}">${esc(p.n)}</b> (${esc(p.god)}): ${esc(p.power)}</li>`).join('')}</ul></div>`;}
+function render(){
+ if(!S)return;
+ renderHeader();renderMap();renderLegend();renderPanel();renderSheet();
+ if(S.phase=='over'&&!UI.winShown){UI.winShown=true;UI.sheet={type:'win'};renderSheet();}
+ save();
+}
+
+/* ---------- title / setup ---------- */
+const SETUP={seats:['human','cpu','cpu','off'],goal:'world'};
+function renderTitle(){
+ const saved=loadSaved();
+ $('title').style.display='block';
+ $('title').innerHTML=`<div class="inner">
+ <div class="logo"><svg class="bolt" style="left:6%;top:0" width="34" height="70" viewBox="0 0 34 70"><path d="M20 0 L4 38 H16 L10 70 L32 26 H19 Z" fill="#fff3b0"/></svg><svg class="bolt" style="right:8%;top:14px" width="24" height="50" viewBox="0 0 34 70"><path d="M20 0 L4 38 H16 L10 70 L32 26 H19 Z" fill="#fff3b0"/></svg>
+ <div class="dogs">${PACKS.map(p=>dog(p.c,p.ear,58)).join('')}</div><h1>Dogstorm</h1><p>Four packs of dog gods. One storm-lashed world. Roll, conquer, howl.</p></div>
+ ${saved?`<button class="btn main" data-act="continue">Continue the saved game</button>`:''}
+ ${PACKS.map((p,i)=>`<div class="seat" style="--c:${p.c}">${dog(p.c,p.ear,52)}<div><b>${esc(p.n)}</b><small>${esc(p.god)}</small><small>${esc(p.power)}</small></div>
+ <div class="seg">${['human','cpu','off'].map(k=>`<button data-act="seat" data-v="${i}:${k}" class="${SETUP.seats[i]==k?'on':''}">${k=='human'?'Player':k=='cpu'?'Computer':'Off'}</button>`).join('')}</div></div>`).join('')}
+ <div class="seat" style="--c:#fff3b0;grid-template-columns:1fr"><div><b>Goal</b><small>Whole world is the classic game. Two thirds is about half as long.</small></div><div class="seg">${[['world','Whole world'],['twothirds','Two thirds']].map(([k,l])=>`<button data-act="goal" data-v="${k}" class="${SETUP.goal==k?'on':''}">${l}</button>`).join('')}</div></div>
+ <p id="seatwarn" style="margin:0;color:#ffb4a0;font-size:14px;min-height:20px"></p>
+ <div class="grid2"><button class="btn main" data-act="start">Start game</button><button class="btn" data-act="titlerules">How to play</button></div></div>`;
+}
+
+/* ---------- input ---------- */
+function tapTerritory(t){
+ if(!S||S.phase=='over'||!isHuman()||UI.pass||UI.sheet)return;
+ UI.legend=null;
+ if(UI.cast!=null){const h=P().hand[UI.cast]?.h;if(h&&validCastTarget(h,t)){cast(UI.cast,t);UI.cast=null;UI.flash={t};}render();return;}
+ if(S.phase=='place'){if(mustTrade())return;if(S.own[t]===S.cur){place(t,UI.amt=='All'?S.pool:UI.amt);UI.flash={t};}render();return;}
+ if(S.phase=='attack'){
+  if(UI.sel!=null&&canAttack(UI.sel,t)){UI.sheet={type:'battle',f:UI.sel,t};render();return;}
+  if(S.own[t]===S.cur&&S.arm[t]>=2&&UI.sel!==t)UI.sel=t;else UI.sel=null;render();return;
+ }
+ if(S.phase=='fortify'){
+  if(UI.sel!=null&&t!==UI.sel&&S.own[t]===S.cur&&connected(UI.sel,t,S.cur)){UI.sheet={type:'move',mode:'fort',f:UI.sel,t};render();return;}
+  if(S.own[t]===S.cur&&S.arm[t]>=2&&UI.sel!==t)UI.sel=t;else UI.sel=null;render();
+ }
+}
+function afterBattle(r){
+ UI.last=r;
+ if(!r)return;
+ if(S.phase=='over'){UI.sheet=null;UI.sel=null;return;}
+ if(r.won){UI.sheet={type:'move',mode:'in'};UI.sel=null;return;}
+ if(!canAttack(r.f,r.t)){UI.sheet.r=r;}else UI.sheet.r=r;
+}
+function act(a,v){
+ if(a=='seat'){const [i,k]=v.split(':');SETUP.seats[+i]=k;renderTitle();return;}
+ if(a=='goal'){SETUP.goal=v;renderTitle();return;}
+ if(a=='start'){if(SETUP.seats.filter(s=>s!='off').length<2){$('seatwarn').textContent='Turn on at least two packs.';return;}$('title').style.display='none';UI.winShown=false;UI.sheet=null;newGame(SETUP.seats,SETUP.goal);return;}
+ if(a=='continue'){S=loadSaved();S.tok=Math.random();$('title').style.display='none';UI.winShown=false;UI.sheet=null;UI.pass=false;render();if(!isHuman())runAI();return;}
+ if(a=='titlerules'){UI.sheet={type:'rules'};$('sheetHost').innerHTML=`<div class="sheet" data-act="closeTitleRules"><div>${rulesHTML()}<button class="btn main" data-act="closeTitleRules">Got it</button></div></div>`;return;}
+ if(a=='closeTitleRules'){UI.sheet=null;$('sheetHost').innerHTML='';if(S&&$('title').style.display=='none')render();return;}
+ if(!S)return;
+ if(a=='backdrop'||a=='close'){UI.sheet=null;render();return;}
+ if(a=='menu'){UI.sheet={type:'menu'};render();return;}
+ if(a=='rules'){UI.sheet={type:'rules'};render();return;}
+ if(a=='speedtoggle'){S.speed=S.speed=='fast'?'normal':'fast';render();return;}
+ if(a=='speed'){S.speed=v;render();return;}
+ if(a=='toTitle'){S.tok=Math.random();UI.sheet=null;$('sheetHost').innerHTML='';renderTitle();return;}
+ if(a=='newgame'){act('toTitle');return;}
+ if(a=='legend'){UI.legend=UI.legend==v?null:v;render();return;}
+ if(a=='ready'){UI.pass=false;render();return;}
+ if(!isHuman()||UI.pass)return;
+ if(a=='amt'){UI.amt=v=='All'?'All':+v;render();return;}
+ if(a=='undo'){undoPlace();render();return;}
+ if(a=='trade'){trade();if(S.forced&&P().hand.length<6)S.forced=false;render();return;}
+ if(a=='tofortify'){S.phase='fortify';UI.sel=null;render();return;}
+ if(a=='endturn'){UI.sel=null;endTurn();return;}
+ if(a=='hand'){UI.sheet={type:'hand'};render();return;}
+ if(a=='card'){UI.sheet={type:'card',k:+v};render();return;}
+ if(a=='cast'){const k=UI.sheet.k,c=P().hand[k];if(!c)return;UI.sheet=null;if(HOWLS[c.h].tg=='none'){cast(k,null);}else{UI.cast=k;UI.sel=null;}render();return;}
+ if(a=='cancelcast'){UI.cast=null;render();return;}
+ if(a=='roll'){const s=UI.sheet;afterBattle(attack(s.f,s.t));render();return;}
+ if(a=='blitz'){const s=UI.sheet;let r=null,g=0;while(canAttack(s.f,s.t)&&g++<200){r=attack(s.f,s.t);if(!r||r.won)break;}afterBattle(r);render();return;}
+ if(a=='step'){UI.sheet.n=(UI.sheet.n||0)+(+v);render();return;}
+ if(a=='stepmin'){UI.sheet.n=-1e9;render();return;}
+ if(a=='stepmax'){UI.sheet.n=1e9;render();return;}
+ if(a=='domove'){const s=UI.sheet;if(s.mode=='in'){moveIn(s.n);UI.sheet=null;if(S.forced){S.phase='place';S.undo=[];}render();}else{if(fortify(s.f,s.t,s.n)){UI.sheet=null;UI.sel=null;endTurn();}else{UI.sheet=null;render();}}return;}
+}
+document.addEventListener('click',e=>{
+ const tEl=e.target.closest('[data-t]');
+ if(tEl&&$('map').contains(tEl)){tapTerritory(+tEl.dataset.t);return;}
+ const b=e.target.closest('[data-act]');if(!b)return;
+ if(b.classList.contains('sheet')&&e.target!==b)return;
+ if(b.disabled)return;
+ act(b.dataset.act,b.dataset.v);
+});
+document.addEventListener('keydown',e=>{if(e.key=='Escape'&&UI.sheet&&!(UI.sheet.type=='move'&&UI.sheet.mode=='in')){UI.sheet=null;render();}});
+
+buildMap();
+renderTitle();
+window.DOGSTORM={get S(){return S},UI,newGame,act,tapTerritory,ADJ,T,attack,endTurn,setSpeed:s=>{S.speed=s},runAI};
+}
+</script>
+</body>
+</html>

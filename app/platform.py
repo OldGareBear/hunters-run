@@ -38,6 +38,7 @@ from app.db import get_db, session_factory, utcnow
 from app.email.providers import EmailSendError, OutgoingEmail, provider_for
 from app.models import Community, Invite, SignupRequest, as_utc
 from app.permissions import Role
+from app.routes import dogstorm
 from app.security.auth import CSRFError, client_ip, csrf_protect
 from app.security.tokens import hash_token, new_token
 from app.tenancy import for_community
@@ -55,7 +56,7 @@ RESERVED = frozenset(
     "www start signup sign-up login app api admin mail email smtp imap static assets help "
     "support status docs blog news about pricing billing account accounts portal hoa test "
     "demo staging dev requests terms privacy stripe dropbox wake healthz robots sitemap "
-    "favicon icons".split()
+    "favicon icons dogstorm".split()
 )
 
 _mail = Environment(
@@ -357,6 +358,7 @@ def create_platform_app() -> FastAPI:
     static_dir = Path(__file__).resolve().parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     protected = [Depends(csrf_protect)]
+    app.include_router(dogstorm.router)  # the Easter egg: no cookies, no database
 
     def _source(request: Request) -> dict[str, str]:
         return access.source_from(request.query_params, request.headers.get("referer", ""))

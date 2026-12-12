@@ -48,7 +48,7 @@ build-backend = "setuptools.build_meta"
 include = ["app*"]
 
 [tool.setuptools.package-data]
-app = ["templates/**/*", "static/*"]
+app = ["templates/**/*", "static/*", "games/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
