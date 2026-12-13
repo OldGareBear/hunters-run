@@ -361,11 +361,25 @@ const symName={bone:'Bone',ball:'Ball',paw:'Paw',wild:'Wild'};
 function h2(x,y){let n=(Math.imul(x|0,374761393)+Math.imul(y|0,668265263))|0;n=Math.imul(n^(n>>>13),1274126177);return((n^(n>>>16))>>>0)/4294967296;}
 function vn(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf),a=h2(xi,yi),b=h2(xi+1,yi),c=h2(xi,yi+1),d=h2(xi+1,yi+1);return(a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v)*2-1;}
 function fbm(x,y){return vn(x,y)*.6+vn(x*2.1+5.3,y*2.1+9.1)*.28+vn(x*4.3+13.7,y*4.3+3.3)*.12;}
-const LAND_TH=.135;
+const LAND_TH=0;
+let NBX=null,SPINE=null;
+const segDist=(x,y,a,b,c,d)=>{const dx=c-a,dy=d-b,t=Math.max(0,Math.min(1,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(x-a-dx*t,y-b-dy*t);};
+function ridge(x,y){const v=1-Math.abs(vn(x,y));return v*v*v*v*v*v;}
+// land height in pixels: positive is land. A rounded outline of the territory circles, roughened at several scales.
 function landField(x,y){
- let a=0,b=0;
- for(let k=0;k<circ.length;k++){const c=circ[k],q=((x-c[0])**2+(y-c[1])**2)/(c[2]*c[2]);if(q>4)continue;const v=Math.exp(-2*q*q);if(k<N&&T[k].r=='M')b+=v;else a+=v;}
- return Math.max(a,b)-1.3*Math.min(a,b)+fbm(x/42,y/42)*.055+fbm(x/11+70,y/11+40)*.022;
+ let sm=0,si=0;
+ for(let k=0;k<circ.length;k++){const c=circ[k],e=Math.exp(-(Math.hypot(x-c[0],y-c[1])-c[2])/8);if(k<N&&T[k].r=='M')si+=e;else sm+=e;}
+ const dm=-8*Math.log(Math.max(sm,1e-30)),di=-8*Math.log(Math.max(si,1e-30));
+ const sd=Math.min(dm,di);let f=-sd;
+ if(dm<30&&di<30)f-=Math.max(0,16-Math.abs(dm-di))*1.4;
+ f+=fbm(x/64,y/64)*15+fbm(x/23+40,y/23+12)*8+vn(x/9+7,y/9+3)*4+vn(x/4+1,y/4+9)*1.6-ridge(x/30+20,y/30+50)*17-ridge(x/14+3,y/14+8)*6;
+ if(sd>=24||f>=22)return f;
+ if(!SPINE){SPINE=[];for(const e of EDGES){const pts=[];for(let k=0;k<=10;k++){const q=[e.p[0][0]+(e.p[1][0]-e.p[0][0])*k/10,e.p[0][1]+(e.p[1][1]-e.p[0][1])*k/10];if(onLand(q[0],q[1]))pts.push(q);}const m=pts[pts.length>>1];SPINE.push([T[e.a].x,T[e.a].y,m[0],m[1]],[m[0],m[1],T[e.b].x,T[e.b].y]);}SPINE.forEach(q=>q.push(Math.min(q[0],q[2])-17,Math.max(q[0],q[2])+17,Math.min(q[1],q[3])-17,Math.max(q[1],q[3])+17));}
+ if(!NBX)NBX=T.map(t=>{const w=t.n.length*5.6+6,[nx,ny]=nameXY(t);return[nx-w/2,ny-10,nx+w/2,ny+4];});
+ let p=-1e9;for(const t of T)p=Math.max(p,22-Math.hypot(x-t.x,y-t.y));
+ let sw=null;for(const q of SPINE){if(x<q[4]||x>q[5]||y<q[6]||y>q[7])continue;if(sw==null)sw=11+fbm(x/17,y/17)*5;p=Math.max(p,sw-segDist(x,y,q[0],q[1],q[2],q[3]));}
+ for(const b of NBX)p=Math.max(p,4-Math.hypot(Math.max(b[0]-x,0,x-b[2]),Math.max(b[1]-y,0,y-b[3])));
+ return Math.max(f,p);
 }
 function nearest(x,y){let b=-1,bd=1e9,sd=1e9;for(const t of T){const d=Math.hypot(x-t.x,y-t.y);if(d<bd){sd=bd;bd=d;b=t.i;}else if(d<sd)sd=d;}return{t:b,gap:sd-bd};}
 const warpPt=(x,y)=>[x+fbm(x/26,y/26)*6.5,y+fbm(x/26+31.7,y/26+17.3)*6.5];
@@ -403,7 +417,8 @@ const outer=loops=>loops.filter(l=>!loops.some(o=>o!==l&&inPoly(l[0][0],l[0][1],
 const NAME_AT={'Bonegrave Oasis':[10,25],'Stonetail':[-10,25],'Dunebark':[0,-19],'Reedwhisker':[10,25]};
 const nameXY=t=>{const d=NAME_AT[t.n]||[0,25];return[t.x+d[0],t.y+d[1]];};
 const RIVERS=[[[146,88],[166,95],[184,96],[200,101],[214,100],[230,104]],[[146,262],[170,263],[195,253],[212,263],[236,252],[258,249],[280,251]]];
-function riverPts(r){let pts=[];for(let k=0;k<r.length-1;k++){const seg=warpSeg(r[k],r[k+1]);if(k)seg.shift();pts=pts.concat(seg);}return pts;}
+function meander(a,b,d,seed){if(d==0)return[a];const L=Math.hypot(b[0]-a[0],b[1]-a[1])||1,o=(h2(seed,d*31+7)-.5)*L*.5,m=[(a[0]+b[0])/2-(b[1]-a[1])/L*o,(a[1]+b[1])/2+(b[0]-a[0])/L*o];return meander(a,m,d-1,seed*2+1).concat(meander(m,b,d-1,seed*2+2));}
+function riverPts(r,ri){let pts=[];for(let k=0;k<r.length-1;k++)pts=pts.concat(meander(r[k],r[k+1],4,ri*97+k*13+5));pts.push(r[r.length-1]);return pts;}
 function smoothLoop(p){const m=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];let d='M'+m(p[p.length-1],p[0]).map(f1).join(' ');for(let k=0;k<p.length;k++){const q=p[k],r=m(q,p[(k+1)%p.length]);d+='Q'+f1(q[0])+' '+f1(q[1])+' '+f1(r[0])+' '+f1(r[1]);}return d+'Z';}
 const polyline=p=>'M'+p.map(q=>f1(q[0])+' '+f1(q[1])).join('L');
 function terrainMark(r,x,y,k){
@@ -417,10 +432,10 @@ function terrainMark(r,x,y,k){
 const SEAS=[['The Slobber Sea',300,505,0],['Whimper Water',28,455,-90]];
 function buildMap(){
  const svg=$('map');
- const s=4,x0=-28,y0=-28,W=Math.ceil(456/s)+1,H=Math.ceil(590/s)+1,G=new Float32Array(W*H);
- for(let j=0;j<H;j++)for(let i=0;i<W;i++)G[j*W+i]=(i==0||j==0||i==W-1||j==H-1)?0:landField(x0+i*s,y0+j*s);
- const coast=outer(contours(G,W,H,x0,y0,s,LAND_TH)).map(smoothLoop).join('');
- const rip=[.62,.4,.24].map((f,k)=>`<path d="${outer(contours(G,W,H,x0,y0,s,LAND_TH*f)).map(smoothLoop).join('')}" fill="none" stroke="#3f5f5c" stroke-width="${.8-k*.15}" stroke-opacity="${.5-k*.13}"/>`).join('');
+ const s=2,x0=-28,y0=-28,W=Math.ceil(456/s)+1,H=Math.ceil(590/s)+1,G=new Float32Array(W*H);
+ for(let j=0;j<H;j++)for(let i=0;i<W;i++)G[j*W+i]=(i==0||j==0||i==W-1||j==H-1)?-99:landField(x0+i*s,y0+j*s);
+ const shore=contours(G,W,H,x0,y0,s,LAND_TH).filter(l=>l.length>7),outerShore=outer(shore),coast=outerShore.map(l=>polyline(l)+'Z').join(''),lakes=shore.filter(l=>!outerShore.includes(l)&&l.length>18).map(l=>polyline(l)+'Z').join('');
+ const rip=[-3,-7,-12].map((f,k)=>`<path d="${outer(contours(G,W,H,x0,y0,s,f).filter(l=>l.length>7)).map(smoothLoop).join('')}" fill="none" stroke="#3f5f5c" stroke-width="${.8-k*.15}" stroke-opacity="${.5-k*.13}"/>`).join('');
  const cellPath=i=>{const p=CELLS[i];let pts=[];for(let k=0;k<p.length;k++){const seg=warpSeg(p[k],p[(k+1)%p.length]);seg.pop();pts=pts.concat(seg);}return polyline(pts)+'Z';};
  // keep marks off badges, names and borders
  const nameBox=t=>{const w=t.n.length*5.6+6,[x,y]=nameXY(t);return[x-w/2,y-10,x+w/2,y+4];};
@@ -428,10 +443,13 @@ function buildMap(){
  const nearRiver=(x,y,d)=>rivers.some(r=>r.some(q=>Math.hypot(q[0]-x,q[1]-y)<d));
  const boxes=T.map(nameBox);
  const free=(x,y,pad)=>T.every(t=>Math.hypot(x-t.x,y-t.y)>16+pad)&&boxes.every(b=>x<b[0]-pad||x>b[2]+pad||y<b[1]-pad||y>b[3]+pad);
- const land=(x,y,m)=>landField(x,y)>LAND_TH+m;
+ const land=(x,y,m)=>{const gx=(x-x0)/s,gy=(y-y0)/s,i=Math.floor(gx),j=Math.floor(gy);if(i<0||j<0||i>=W-1||j>=H-1)return false;const u=gx-i,v=gy-j,g=G[j*W+i]*(1-u)*(1-v)+G[j*W+i+1]*u*(1-v)+G[(j+1)*W+i]*(1-u)*v+G[(j+1)*W+i+1]*u*v;return g>m;};
  // region labels: name in atlas capitals, bonus under it
  const rl=[];const taken=[];
- for(const r of Object.keys(REG)){
+ const gi=(x,y)=>Math.min(H-1,Math.max(0,Math.round((y-y0)/s)))*W+Math.min(W-1,Math.max(0,Math.round((x-x0)/s)));
+ const RG=new Uint8Array(W*H),CG=new Float32Array(W*H),RK=Object.keys(REG);
+ for(let j=0;j<H;j++)for(let i=0;i<W;i++){const x=x0+i*s,y=y0+j*s;let c=1e9,bt=0,bd=1e9;for(const t of T){const d=Math.hypot(x-t.x,y-t.y);c=Math.min(c,d-14);if(d<bd){bd=d;bt=t.i;}}for(const b of boxes)c=Math.min(c,Math.max(b[0]-x,x-b[2],b[1]-y,y-b[3]));RG[j*W+i]=RK.indexOf(T[bt].r);CG[j*W+i]=c;}
+ for(const r of Object.keys(REG)){const rc=RK.indexOf(r);
   const ts=regT(r).map(i=>T[i]),name=REG[r].n.toUpperCase();
   const words=name.split(' ');const layouts=[[name],words.length>1?words:null].filter(Boolean);
   let best=null;
@@ -439,12 +457,11 @@ function buildMap(){
   for(const lines of layouts){
    const w=Math.max(...lines.map(l=>l.length*8.6))+4,h=lines.length*10+10;
    const xs=ts.map(t=>t.x),ys=ts.map(t=>t.y);
-   for(let cy=Math.min(...ys)-40;cy<=Math.max(...ys)+40;cy+=3)for(let cx=Math.min(...xs)-40;cx<=Math.max(...xs)+40;cx+=3){
+   for(let cy=Math.min(...ys)-40;cy<=Math.max(...ys)+40;cy+=4)for(let cx=Math.min(...xs)-40;cx<=Math.max(...xs)+40;cx+=4){
     let ok=true,clr=1e9;
     for(let u=0;u<=4&&ok;u++)for(let v=0;v<=3&&ok;v++){const px=cx-w/2+w*u/4,py=cy-h/2+h*v/3;
-     if(loose?(px<10||px>390||py<10||py>520||(land(px,py,-.03)&&T[nearest(px,py).t].r!=r)):(T[nearest(px,py).t].r!=r||!land(px,py,.05))){ok=false;break;}
-     for(const t of T)clr=Math.min(clr,Math.hypot(px-t.x,py-t.y)-14);
-     for(const b of boxes)clr=Math.min(clr,Math.max(b[0]-px,px-b[2],b[1]-py,py-b[3]));
+     if(loose?(px<10||px>390||py<10||py>520||RG[gi(px,py)]!=rc):(RG[gi(px,py)]!=rc||!land(px,py,4))){ok=false;break;}
+     clr=Math.min(clr,CG[gi(px,py)]);
      for(const b of taken)clr=Math.min(clr,Math.max(b[0]-px,px-b[2],b[1]-py,py-b[3]));}
     if(ok&&rivers.some(rv=>rv.some(q=>q[0]>cx-w/2-4&&q[0]<cx+w/2+4&&q[1]>cy-h/2-4&&q[1]<cy+h/2+4)))ok=false;
     if(ok&&clr>(loose?1:-1.5)&&(!best||clr>best.clr))best={cx,cy,lines,w,h,clr};
@@ -461,7 +478,7 @@ function buildMap(){
  for(let gy=-10;gy<550;gy+=11)for(let gx=-10;gx<420;gx+=12){
   const x=gx+(h2(gx,gy*7)-.5)*7+(gy%22?6:0),y=gy+(h2(gx*3,gy)-.5)*6,n=nearest(x,y),r=T[n.t].r,k=h2(gx*5+1,gy*3+2);
   const dense={V:1,K:.55,O:.4,D:.6,M:.35,Z:.85}[r];
-  if(k>dense||n.gap<9||!land(x,y,.03)||!free(x,y,4)||busy(x,y,4)||nearRiver(x,y,8))continue;
+  if(k>dense||n.gap<9||!land(x,y,3)||!free(x,y,4)||busy(x,y,4)||nearRiver(x,y,8))continue;
   terr+=terrainMark(r,x,y,h2(gx+9,gy+5));
  }
  const borders=EDGES.filter(e=>T[e.a].r!=T[e.b].r).map(e=>polyline(warpSeg(e.p[0],e.p[1]))).join('');
@@ -483,6 +500,7 @@ function buildMap(){
  <g id="prot"></g>
  <g pointer-events="none">${terr}</g>
  <g fill="none" stroke="#4d7d84" stroke-linecap="round" stroke-linejoin="round" pointer-events="none">${rivers.map(r=>`<path d="${polyline(r)}" stroke-width="1.7"/><path d="${polyline(r.slice(Math.floor(r.length*.55)))}" stroke-width="2.6"/>`).join('')}</g>
+ <path d="${lakes}" fill="#a7bfba" stroke="#3d2b17" stroke-width="1.1" stroke-linejoin="round" pointer-events="none"/>
  <path d="${borders}" fill="none" stroke="#8a3b1d" stroke-opacity=".28" stroke-width="6" stroke-linecap="round" pointer-events="none"/>
  <path d="${borders}" fill="none" stroke="#5a2a14" stroke-width="1.3" stroke-dasharray="6 3 1.5 3" pointer-events="none"/></g>
  <path d="${coast}" fill="none" stroke="#3d2b17" stroke-width="1.5" stroke-linejoin="round" pointer-events="none"/>
