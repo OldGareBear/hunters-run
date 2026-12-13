@@ -89,6 +89,14 @@ header .who small{color:var(--mute);font-size:13px}
 .seat small{display:block;color:var(--mute);font-size:13px;line-height:1.3}
 .seat .seg{grid-column:1/-1;justify-self:start}
 .bolt{position:absolute;opacity:.5}
+input.txt{width:100%;min-height:46px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.28);color:var(--ink);font:inherit;font-size:16px;padding:0 14px;user-select:text;-webkit-user-select:text}
+input.txt:focus{outline:3px solid var(--hi);outline-offset:1px}
+.seg button:disabled{opacity:.3;cursor:default}
+.online{display:grid;gap:10px}
+.code{font:900 44px Cinzel,serif;letter-spacing:.14em;text-align:center;color:#fff7d1}
+.note{margin:0;color:var(--mute);font-size:14px}
+.warn{margin:0;color:#ffb4a0;font-size:14px;min-height:20px}
+.toast{position:fixed;left:50%;top:calc(70px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--hi);color:#2a2410;font-weight:800;padding:8px 18px;border-radius:999px;z-index:7;box-shadow:0 6px 20px rgba(0,0,0,.35);pointer-events:none}
 .rules{display:grid;gap:10px}
 .rules h3{font-size:16px;color:#fff7d1;margin-top:4px}
 .rules p,.rules li{color:#d4e3e1;font-size:15px}
@@ -113,7 +121,7 @@ const PACKS=[
  {k:'cinder',n:'Cinderhounds',god:'Ashka the Kiln Hound',c:'#e4572e',ear:'point',power:'Your first conquest each turn brings a free extra army.'},
  {k:'tide',n:'Tidepups',god:'Moll, Who Swallows Anchors',c:'#2f8fe8',ear:'flop',power:'Defend with 3 dice wherever you hold 4 or more armies.'},
  {k:'briar',n:'Briarhounds',god:'Burr and Bramble, the Twin Sniffers',c:'#4fb33d',ear:'round',power:'Gain 2 extra armies every turn.'},
- {k:'hollow',n:'Hollowhounds',god:'Old Grim of the Long Kennel',c:'#9a62e0',ear:'long',power:'Earn 2 bones instead of 1 for every army you lose.'}];
+ {k:'hollow',n:'Hollowhounds',god:'Old Grim, Doorkeeper of Mormon Heaven',c:'#9a62e0',ear:'long',power:'Earn 2 bones instead of 1 for every army you lose.'}];
 const REG={V:{n:'Barkhold Peaks',b:2},K:{n:'Sandpaw Wastes',b:2},O:{n:'Heartkennel',b:4},D:{n:'Muddymire',b:3},M:{n:'Fetch Isles',b:2},Z:{n:'Thornwild',b:3}};
 const T=[
 ['Snowsnout','V',60,55],['Howlpeak','V',140,40],['Frostfang Fjord','V',215,60],['Whistlewind','V',115,115],
@@ -134,6 +142,13 @@ const HOWLS={
  fleas:{n:'Flea Plague',cost:4,tg:'own',w:1.5,d:'Pick a territory of yours: every enemy next to it loses 1 army.'},
  fetch:{n:'Fetch',cost:1,tg:'none',w:1,d:'Draw 2 cards.'}};
 const SYM=['bone','ball','paw'];
+/* Where a knocked-out pack goes. The server's rules (app/games/dogstorm.py) have the same lines. */
+const HEAVEN=['Mormon Heaven welcomes the {n}. The green Jell-O has carrots in it, and nobody will say why.',
+ 'Two clean-cut retrievers on bicycles meet the {n} at the gate. They brought a pamphlet, and they have all of eternity.',
+ 'The {n} reach Mormon Heaven, where everything is caffeine-free and somehow nobody is ever tired.',
+ 'Mormon Heaven is very nice to the {n}. Aggressively nice. Someone has already brought them a casserole.',
+ "Mormon Heaven issues the {n} a minivan with nine seats and says they'll need every one.",
+ 'Oh my heck: the {n} have gone to Mormon Heaven, where the punch is non-alcoholic and the dancing ends at ten.'];
 const TRADE=[4,6,8,10,12,15];
 const START={2:34,3:28,4:24};
 const SPEED={normal:420,fast:110,instant:0};
@@ -161,6 +176,12 @@ const rnd=n=>Math.floor(Math.random()*n);
 const P=i=>S.players[i??S.cur];
 const pk=i=>PACKS[P(i).pack];
 const isHuman=i=>P(i).kind=='human';
+/* A game online: the server holds it and checks every move; this page draws it and sends moves. */
+let NET=null;
+const online=()=>!!(NET&&NET.live&&S);
+const myTurn=()=>online()?S.cur===NET.me:isHuman();
+const meP=()=>online()&&NET.me!=null?S.players[NET.me]:P();
+const cardsOf=p=>p.cards??p.hand.length;
 const owned=i=>{let c=0;for(let t=0;t<N;t++)if(S.own[t]===i)c++;return c;};
 const regOf=t=>T[t].r;
 const regT=r=>T.filter(t=>t.r==r).map(t=>t.i);
@@ -175,7 +196,7 @@ const protectedFrom=(t,i)=>S.prot[t]!=null&&S.prot[t]!==i;
 
 function newGame(seats,goal,speed){
  const players=seats.map((k,p)=>({pack:p,kind:k})).filter(s=>s.kind!='off').map(s=>({...s,alive:true,bones:0,hand:[drawCard()]}));
- S={players,own:Array(N).fill(null),arm:Array(N).fill(1),prot:Array(N).fill(null),cur:0,phase:'place',pool:0,trades:0,turn:1,goal,log:[],winner:null,conq:false,firstConq:false,thunder:false,pending:null,undo:[],speed:speed||S?.speed||'normal',tok:Math.random()};
+ S={players,own:Array(N).fill(null),arm:Array(N).fill(1),prot:Array(N).fill(null),cur:0,phase:'place',pool:0,trades:0,turn:1,goal,log:[],winner:null,conq:false,firstConq:false,thunder:false,pending:null,undo:[],forced:false,heaven:null,speed:speed||S?.speed||'normal',tok:Math.random()};
  const order=[...Array(N).keys()].sort(()=>Math.random()-.5);
  order.forEach((t,k)=>S.own[t]=k%players.length);
  players.forEach((p,i)=>{let left=START[players.length]-owned(i);const mine=T.filter(t=>S.own[t.i]===i).map(t=>t.i);while(left-->0)S.arm[mine[rnd(mine.length)]]++;});
@@ -213,7 +234,7 @@ function attack(f,t){
   let bonus=0;if(pk().k=='cinder'&&!S.firstConq)bonus=1;S.firstConq=true;S.arm[t]+=bonus;
   S.pending={f,t,min:ad,max:S.arm[f]-1};
   log(`${pk().n} take ${T[t].n} from the ${PACKS[P(di).pack].n}.`,S.cur);
-  if(owned(di)==0){P(di).alive=false;P().hand.push(...P(di).hand);P(di).hand=[];P().bones+=P(di).bones;P(di).bones=0;log(`The ${PACKS[P(di).pack].n} are driven from the Reach!`,S.cur);if(P().hand.length>=6)S.forced=true;}
+  if(owned(di)==0){P(di).alive=false;P().hand.push(...P(di).hand);P(di).hand=[];P().bones+=P(di).bones;P(di).bones=0;log(`The ${PACKS[P(di).pack].n} are driven from the Reach!`,S.cur);const line=HEAVEN[rnd(HEAVEN.length)].replace('{n}',PACKS[P(di).pack].n);log(line,di);S.heaven={m:line,p:P(di).pack,k:((S.heaven&&S.heaven.k)||0)+1};if(P().hand.length>=6)S.forced=true;}
   checkWin();
   if(S.phase=='over')moveIn(S.pending.max);
  }
@@ -245,7 +266,7 @@ function cast(k,t){
  log(`${pk().n} howl ${h.n}${t!=null&&h.tg!='none'?' on '+T[t].n:''}.`,S.cur);
  return true;
 }
-function save(){try{localStorage.setItem('dogstorm-v1',JSON.stringify(S));}catch(e){}}
+function save(){if(online())return;try{localStorage.setItem('dogstorm-v1',JSON.stringify(S));}catch(e){}}
 function loadSaved(){try{const s=JSON.parse(localStorage.getItem('dogstorm-v1'));return s&&s.players&&s.phase!='over'?s:null;}catch(e){return null;}}
 
 /* ---------- AI ---------- */
@@ -355,7 +376,7 @@ function buildMap(){
 }
 function mapState(){
  const sel=new Set(),tgt=new Set();let dim=false;
- const me=S.cur,human=isHuman()&&!UI.pass;
+ const me=S.cur,human=myTurn()&&!UI.pass;
  if(UI.legend){dim=true;regT(UI.legend).forEach(t=>sel.add(t));}
  else if(human&&UI.cast!=null){const h=P().hand[UI.cast]?.h;if(h){dim=true;for(let t=0;t<N;t++)if(validCastTarget(h,t))tgt.add(t);}}
  else if(human&&UI.sel!=null){sel.add(UI.sel);dim=true;
@@ -383,18 +404,19 @@ function renderMap(){
 function renderHeader(){
  const p=P(),k=pk();
  const ph={place:'Place armies',attack:'Attack',fortify:'Move',over:'Game over'}[S.phase];
- $('hdr').innerHTML=`<div class="who">${dog(k.c,k.ear,38)}<div><b>${esc(k.n)}</b><small>Turn ${S.turn} · ${ph}${isHuman()?'':' · computer'}</small></div></div>
- <div class="stat">Bones <b>${p.bones}</b><br>Cards <b>${p.hand.length}</b></div>
+ $('hdr').innerHTML=`<div class="who">${dog(k.c,k.ear,38)}<div><b>${esc(k.n)}</b><small>${online()?esc(p.name)+' · ':''}Turn ${S.turn} · ${ph}${online()?(myTurn()?' · you':''):(isHuman()?'':' · computer')}</small></div></div>
+ <div class="stat">Bones <b>${p.bones}</b><br>Cards <b>${cardsOf(p)}</b></div>
  <button class="btn ghost" data-act="menu" aria-label="Menu">Menu</button>`;
 }
 function renderLegend(){
  $('legend').innerHTML=Object.keys(REG).map(r=>{const ts=regT(r),o=S.own[ts[0]],all=ts.every(t=>S.own[t]===o);return`<button data-act="legend" data-v="${r}" class="${UI.legend==r?'on':''}"><i style="background:${all?pk(o).c:'transparent'};border:1.5px solid ${all?'#fff':'#7a9a9a'}"></i>${esc(REG[r].n)} +${REG[r].b}</button>`;}).join('');
 }
 function logHTML(n){return`<div class="log">${S.log.slice(-n).map(l=>`<p><span style="background:${l.c}"></span>${esc(l.m)}</p>`).join('')}</div>`;}
-function handHTML(){const p=P();if(!p.hand.length)return'';return`<div class="hand">${p.hand.map((c,k)=>`<button class="card" data-act="card" data-v="${k}" aria-label="${esc(HOWLS[c.h].n)} card">${symIcon(c.s)}<b>${esc(HOWLS[c.h].n)}</b><small>${HOWLS[c.h].cost} bones</small></button>`).join('')}</div>`;}
+function handHTML(){const p=meP();if(!p.hand.length)return'';return`<div class="hand">${p.hand.map((c,k)=>`<button class="card" data-act="card" data-v="${k}" aria-label="${esc(HOWLS[c.h].n)} card">${symIcon(c.s)}<b>${esc(HOWLS[c.h].n)}</b><small>${HOWLS[c.h].cost} bones</small></button>`).join('')}</div>`;}
 function renderPanel(){
  const el=$('panel');
- if(S.phase=='over'){el.innerHTML=`<div class="msg">${esc(pk(S.winner).n)} rule the Howling Reach.</div><div class="row"><button class="btn main" data-act="newgame">New game</button></div>`;return;}
+ if(S.phase=='over'){el.innerHTML=`<div class="msg">${esc(pk(S.winner).n)} rule the Howling Reach.</div><div class="row"><button class="btn main" data-act="newgame">${online()?'Back to the start':'New game'}</button></div>`;return;}
+ if(online()&&!myTurn()){const out=NET.me!=null&&!meP().alive;el.innerHTML=`<div class="msg">${out?'Your pack is in Mormon Heaven. Watching the rest of the storm.':`Waiting for ${esc(P().name)} and the ${esc(pk().n)}…`}</div>${logHTML(3)}<div class="row">${NET.room.can_skip?'<button class="btn" data-act="skip">Skip their turn</button>':''}${NET.me!=null?`<button class="btn ghost" data-act="hand">Cards ${cardsOf(meP())}</button>`:''}</div>`;return;}
  if(!isHuman()){el.innerHTML=`<div class="msg">The ${esc(pk().n)} are on the move…</div>${logHTML(3)}<div class="row"><div class="seg">${['normal','fast'].map(s=>`<button data-act="speed" data-v="${s}" class="${S.speed==s?'on':''}">${s=='normal'?'Normal speed':'Fast'}</button>`).join('')}</div></div>`;return;}
  let msg='',btns='';
  if(UI.cast!=null){const h=HOWLS[P().hand[UI.cast].h];msg=`${h.n}: tap ${h.tg=='own'?'a territory you hold':'a glowing enemy territory'}.`;btns=`<button class="btn" data-act="cancelcast">Cancel</button>`;}
@@ -414,7 +436,7 @@ function renderPanel(){
   msg=UI.sel!=null?`Move from ${T[UI.sel].n}: tap a glowing territory.`:'One move between your connected territories, then end your turn.';
   btns=`<button class="btn main" data-act="endturn">End turn</button>`;
  }
- const cards=P().hand.length;el.innerHTML=`<div class="msg">${esc(msg)}</div><div class="row">${btns}${UI.cast==null?`<button class="btn ghost" data-act="hand">Cards ${cards}</button>`:''}</div>`;
+ const cards=cardsOf(meP());el.innerHTML=`<div class="msg">${esc(msg)}</div><div class="row">${btns}${UI.cast==null?`<button class="btn ghost" data-act="hand">Cards ${cards}</button>`:''}</div>`;
 }
 function dieHTML(v,col,lost,plus){const spots={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]}[v];return`<div class="die${lost?' lost':''}" style="background:${col};color:#fff">${[...Array(9)].map((_,k)=>`<i class="${spots.includes(k)?'on':''}"></i>`).join('')}${plus?'<em>+1</em>':''}</div>`;}
 function renderSheet(){
@@ -443,15 +465,16 @@ function renderSheet(){
   <div class="grid2"><button class="btn" data-act="stepmin">Fewest</button><button class="btn" data-act="stepmax">Most</button><button class="btn main" data-act="domove" style="grid-column:1/-1">${s.mode=='in'?'Move in':'Move and end turn'}</button>${s.mode=='in'?'':'<button class="btn ghost" data-act="close" style="grid-column:1/-1">Cancel</button>'}</div>`;
  }
  if(s.type=='card'){
-  const c=P().hand[s.k];if(!c){UI.sheet=null;host.innerHTML='';return;}const H=HOWLS[c.h];const mine=isHuman()&&!UI.pass;
+  const c=meP().hand[s.k];if(!c){UI.sheet=null;host.innerHTML='';return;}const H=HOWLS[c.h];const mine=myTurn()&&!UI.pass;
   const ok=mine&&canCast(s.k);
-  h=`<div class="row">${symIcon(c.s).replace('<svg','<svg width="40" height="40"')}<h2>${esc(H.n)}</h2></div><p>${esc(H.d)}</p><p>Costs ${H.cost} bones. You have ${P().bones}. Its set symbol is ${symName[c.s]}: three of a kind, or one of each, trade for armies while placing.</p>
+  h=`<div class="row">${symIcon(c.s).replace('<svg','<svg width="40" height="40"')}<h2>${esc(H.n)}</h2></div><p>${esc(H.d)}</p><p>Costs ${H.cost} bones. You have ${meP().bones}. Its set symbol is ${symName[c.s]}: three of a kind, or one of each, trade for armies while placing.</p>
   <div class="grid2"><button class="btn main" data-act="cast" ${ok?'':'disabled'}>Howl it</button><button class="btn ghost" data-act="close">Close</button></div>`;
  }
- if(s.type=='hand'){h=`<h2>Your cards</h2><p>You have ${P().bones} bones. Tap a card to howl it.${findSet(P().hand)?' You hold a set to trade while placing.':''}</p>${handHTML()||'<p>No cards yet. Take a territory this turn to draw one.</p>'}<button class="btn ghost" data-act="close">Close</button>`;}
+ if(s.type=='hand'){h=`<h2>Your cards</h2><p>You have ${meP().bones} bones. Tap a card to howl it${online()&&!myTurn()?' on your turn':''}.${findSet(meP().hand)?' You hold a set to trade while placing.':''}</p>${handHTML()||'<p>No cards yet. Take a territory this turn to draw one.</p>'}<button class="btn ghost" data-act="close">Close</button>`;}
  if(s.type=='menu'){
-  h=`<h2>Menu</h2><div class="grid2"><button class="btn" data-act="rules">How to play</button><button class="btn" data-act="speedtoggle">Computer speed: ${S.speed=='fast'?'fast':'normal'}</button><button class="btn" data-act="toTitle">New game</button><button class="btn ghost" data-act="close">Back to game</button></div><h3 style="font-size:16px">Battle log</h3>${logHTML(14)}`;
+  h=`<h2>Menu</h2><div class="grid2"><button class="btn" data-act="rules">How to play</button>${online()?`<button class="btn" data-act="copylink">Copy room link</button><button class="btn" data-act="toTitle">Leave this screen</button>`:`<button class="btn" data-act="speedtoggle">Computer speed: ${S.speed=='fast'?'fast':'normal'}</button><button class="btn" data-act="toTitle">New game</button>`}<button class="btn ghost" data-act="close">Back to game</button></div><h3 style="font-size:16px">Battle log</h3>${logHTML(14)}`;
  }
+ if(s.type=='heaven'){const hv=S.heaven,k=PACKS[hv.p];h=`<div style="text-align:center;justify-items:center;display:grid;gap:8px"><svg width="76" height="18" viewBox="0 0 76 18" aria-hidden="true" style="margin-bottom:-14px"><ellipse cx="38" cy="9" rx="32" ry="6" fill="none" stroke="#fff3b0" stroke-width="3.5"/></svg>${dog(k.c,k.ear,84)}<h2>Gone to Mormon Heaven</h2><p>${esc(hv.m)}</p><button class="btn main" data-act="close">Back to the storm</button></div>`;}
  if(s.type=='rules')h=rulesHTML()+`<button class="btn main" data-act="${S?'close':'closeTitleRules'}">Got it</button>`;
  if(s.type=='win'){const k=pk(S.winner);h=`<div style="text-align:center;justify-items:center;display:grid;gap:10px">${dog(k.c,k.ear,90)}<h2>The ${esc(k.n)} rule the Howling Reach!</h2><p>${esc(k.god)} howls in triumph after ${S.turn} turns.</p><button class="btn main" data-act="toTitle">Play again</button><button class="btn ghost" data-act="close">Look at the map</button></div>`;}
  host.innerHTML=`<div class="sheet" data-act="${s.type=='move'&&s.mode=='in'?'':'backdrop'}"><div role="dialog" aria-modal="true">${h}</div></div>`;
@@ -460,24 +483,34 @@ function rulesHTML(){return`<div class="rules"><h2>How to play Dogstorm</h2>
 <p>Four packs of dog gods fight over the Howling Reach. Take every territory to win. In a quick game, hold 16 territories (20 with two packs).</p>
 <h3>Each turn</h3><ul><li><b>Place armies:</b> one for every 3 territories (at least 3), plus a bonus for each whole region you hold.</li><li><b>Attack</b> as often as you like from a territory with 2+ armies into an enemy next to it. Dashed lines are sea lanes and count as neighbours.</li><li><b>Move</b> once between two of your connected territories, then end your turn.</li></ul>
 <h3>Dice</h3><p>The attacker rolls up to 3 dice (one fewer than the armies there), the defender up to 2. Highest dice are compared in pairs; each loss removes one army, and ties go to the defender. Empty a territory to take it and move armies in.</p>
-<h3>Cards and sets</h3><p>Take at least one territory in a turn and you draw a card. While placing, trade three of a kind or one of each symbol for armies: 4, 6, 8, 10, 12, 15, then 5 more each time. With 5 cards you must trade. Knock out a pack and you take its cards.</p>
+<h3>Cards and sets</h3><p>Take at least one territory in a turn and you draw a card. While placing, trade three of a kind or one of each symbol for armies: 4, 6, 8, 10, 12, 15, then 5 more each time. With 5 cards you must trade. Knock out a pack and you take its cards and bones, and its gods retire to Mormon Heaven.</p>
 <h3>Bones and howls</h3><p>Every army you lose earns your pack a bone. Spend bones to howl the power printed on a card, any time in your own turn. A howled card is gone, so choose between its power and its place in a set.</p>
+<h3>Playing online</h3><p>Start a room and share its code or link. Friends join on their own phones, each picks a pack, and whoever started the room starts the game. Your cards stay hidden from everyone else. If a player goes quiet for 3 minutes, the others can skip their turn.</p>
 <h3>The packs</h3><ul>${PACKS.map(p=>`<li><b style="color:${p.c}">${esc(p.n)}</b> (${esc(p.god)}): ${esc(p.power)}</li>`).join('')}</ul></div>`;}
 function render(){
  if(!S)return;
  renderHeader();renderMap();renderLegend();renderPanel();renderSheet();
- if(S.phase=='over'&&!UI.winShown){UI.winShown=true;UI.sheet={type:'win'};renderSheet();}
+ if(S.phase=='over'){UI.heavenK=S.heaven?.k||0;if(!UI.winShown){UI.winShown=true;UI.sheet={type:'win'};renderSheet();}}
+ else if(!UI.sheet&&!UI.pass&&S.heaven&&S.heaven.k>(UI.heavenK||0)){UI.heavenK=S.heaven.k;UI.sheet={type:'heaven'};renderSheet();}
  save();
 }
 
 /* ---------- title / setup ---------- */
-const SETUP={seats:['human','cpu','cpu','off'],goal:'world'};
+const SETUP={seats:['human','cpu','cpu','off'],goal:'world',name:'',code:'',warn:''};
+try{SETUP.name=localStorage.getItem('dogstorm-name')||'';}catch(e){}
+function onlineHTML(){return`<div class="seat online" style="--c:#8fd3ff;grid-template-columns:1fr"><div><b>Play online</b><small>Friends play on their own phones. Start a room, then share its code.</small></div>
+ <input class="txt" id="oname" maxlength="20" placeholder="Your name" value="${esc(SETUP.name)}" autocomplete="nickname" aria-label="Your name">
+ <button class="btn main" data-act="ocreate">Start a room</button>
+ <div class="row"><input class="txt" id="ocode" maxlength="5" placeholder="Room code" value="${esc(SETUP.code)}" style="flex:1;width:auto;text-transform:uppercase;letter-spacing:.12em" autocapitalize="characters" autocomplete="off" aria-label="Room code"><button class="btn" data-act="ojoin">Join</button></div>
+ <p class="warn" id="owarn" role="status">${esc(SETUP.warn)}</p></div>`;}
 function renderTitle(){
  const saved=loadSaved();
  $('title').style.display='block';
  $('title').innerHTML=`<div class="inner">
  <div class="logo"><svg class="bolt" style="left:6%;top:0" width="34" height="70" viewBox="0 0 34 70"><path d="M20 0 L4 38 H16 L10 70 L32 26 H19 Z" fill="#fff3b0"/></svg><svg class="bolt" style="right:8%;top:14px" width="24" height="50" viewBox="0 0 34 70"><path d="M20 0 L4 38 H16 L10 70 L32 26 H19 Z" fill="#fff3b0"/></svg>
  <div class="dogs">${PACKS.map(p=>dog(p.c,p.ear,58)).join('')}</div><h1>Dogstorm</h1><p>Four packs of dog gods. One storm-lashed world. Roll, conquer, howl.</p></div>
+ ${onlineHTML()}
+ <h3 style="font-size:18px;margin-top:6px;color:#fff7d1">Or play on this device</h3>
  ${saved?`<button class="btn main" data-act="continue">Continue the saved game</button>`:''}
  ${PACKS.map((p,i)=>`<div class="seat" style="--c:${p.c}">${dog(p.c,p.ear,52)}<div><b>${esc(p.n)}</b><small>${esc(p.god)}</small><small>${esc(p.power)}</small></div>
  <div class="seg">${['human','cpu','off'].map(k=>`<button data-act="seat" data-v="${i}:${k}" class="${SETUP.seats[i]==k?'on':''}">${k=='human'?'Player':k=='cpu'?'Computer':'Off'}</button>`).join('')}</div></div>`).join('')}
@@ -488,10 +521,10 @@ function renderTitle(){
 
 /* ---------- input ---------- */
 function tapTerritory(t){
- if(!S||S.phase=='over'||!isHuman()||UI.pass||UI.sheet)return;
+ if(!S||S.phase=='over'||!myTurn()||UI.pass||UI.sheet||NET?.busy)return;
  UI.legend=null;
- if(UI.cast!=null){const h=P().hand[UI.cast]?.h;if(h&&validCastTarget(h,t)){cast(UI.cast,t);UI.cast=null;UI.flash={t};}render();return;}
- if(S.phase=='place'){if(mustTrade())return;if(S.own[t]===S.cur){place(t,UI.amt=='All'?S.pool:UI.amt);UI.flash={t};}render();return;}
+ if(UI.cast!=null){const h=P().hand[UI.cast]?.h;if(h&&validCastTarget(h,t)){if(online()){const k=UI.cast;UI.cast=null;UI.flash={t};send({type:'cast',k,t});return;}cast(UI.cast,t);UI.cast=null;UI.flash={t};}render();return;}
+ if(S.phase=='place'){if(mustTrade())return;if(S.own[t]===S.cur){const n=UI.amt=='All'?S.pool:UI.amt;UI.flash={t};if(online()){send({type:'place',t,n});return;}place(t,n);}render();return;}
  if(S.phase=='attack'){
   if(UI.sel!=null&&canAttack(UI.sel,t)){UI.sheet={type:'battle',f:UI.sel,t};render();return;}
   if(S.own[t]===S.cur&&S.arm[t]>=2&&UI.sel!==t)UI.sel=t;else UI.sel=null;render();return;
@@ -511,28 +544,46 @@ function afterBattle(r){
 function act(a,v){
  if(a=='seat'){const [i,k]=v.split(':');SETUP.seats[+i]=k;renderTitle();return;}
  if(a=='goal'){SETUP.goal=v;renderTitle();return;}
- if(a=='start'){if(SETUP.seats.filter(s=>s!='off').length<2){$('seatwarn').textContent='Turn on at least two packs.';return;}$('title').style.display='none';UI.winShown=false;UI.sheet=null;newGame(SETUP.seats,SETUP.goal);return;}
- if(a=='continue'){S=loadSaved();S.tok=Math.random();$('title').style.display='none';UI.winShown=false;UI.sheet=null;UI.pass=false;render();if(!isHuman())runAI();return;}
+ if(a=='start'){if(SETUP.seats.filter(s=>s!='off').length<2){$('seatwarn').textContent='Turn on at least two packs.';return;}$('title').style.display='none';UI.winShown=false;UI.heavenK=0;UI.sheet=null;newGame(SETUP.seats,SETUP.goal);return;}
+ if(a=='continue'){S=loadSaved();S.tok=Math.random();$('title').style.display='none';UI.winShown=false;UI.heavenK=S.heaven?.k||0;UI.sheet=null;UI.pass=false;render();if(!isHuman())runAI();return;}
  if(a=='titlerules'){UI.sheet={type:'rules'};$('sheetHost').innerHTML=`<div class="sheet" data-act="closeTitleRules"><div>${rulesHTML()}<button class="btn main" data-act="closeTitleRules">Got it</button></div></div>`;return;}
  if(a=='closeTitleRules'){UI.sheet=null;$('sheetHost').innerHTML='';if(S&&$('title').style.display=='none')render();return;}
+ if(a=='ocreate'){createRoom();return;}
+ if(a=='ojoin'){joinRoom(SETUP.code);return;}
+ if(a=='lpick'){lobbyAct({type:'pick',pack:+v});return;}
+ if(a=='lgoal'){lobbyAct({type:'goal',goal:v});return;}
+ if(a=='lstart'){lobbyAct({type:'start'});return;}
+ if(a=='lleave'){lobbyAct({type:'leave'}).then(ok=>{if(ok)leaveRoom();});return;}
+ if(a=='lback'){leaveRoom();return;}
+ if(a=='copylink'){copyLink();return;}
+ if(a=='sharelink'){shareLink();return;}
  if(!S)return;
  if(a=='backdrop'||a=='close'){UI.sheet=null;render();return;}
  if(a=='menu'){UI.sheet={type:'menu'};render();return;}
  if(a=='rules'){UI.sheet={type:'rules'};render();return;}
  if(a=='speedtoggle'){S.speed=S.speed=='fast'?'normal':'fast';render();return;}
  if(a=='speed'){S.speed=v;render();return;}
- if(a=='toTitle'){S.tok=Math.random();UI.sheet=null;$('sheetHost').innerHTML='';renderTitle();return;}
+ if(a=='toTitle'){if(NET){leaveRoom();return;}S.tok=Math.random();UI.sheet=null;$('sheetHost').innerHTML='';renderTitle();return;}
  if(a=='newgame'){act('toTitle');return;}
  if(a=='legend'){UI.legend=UI.legend==v?null:v;render();return;}
  if(a=='ready'){UI.pass=false;render();return;}
- if(!isHuman()||UI.pass)return;
+ if(a=='hand'){UI.sheet={type:'hand'};render();return;}
+ if(a=='card'){UI.sheet={type:'card',k:+v};render();return;}
+ if(a=='skip'){send({type:'skip'});return;}
+ if(!myTurn()||UI.pass||NET?.busy)return;
+ if(online()){
+  if(a=='undo'){send({type:'undo'});return;}
+  if(a=='trade'){send({type:'trade'});return;}
+  if(a=='tofortify'||a=='endturn'){UI.sel=null;send({type:a});return;}
+  if(a=='cast'){const k=UI.sheet.k,c=meP().hand[k];if(!c)return;UI.sheet=null;if(HOWLS[c.h].tg=='none'){send({type:'cast',k});return;}UI.cast=k;UI.sel=null;render();return;}
+  if(a=='roll'||a=='blitz'){const s=UI.sheet;send({type:a=='roll'?'attack':'blitz',f:s.f,t:s.t},r=>{if(r&&(r.won||UI.sheet?.type=='battle'))afterBattle(r);});return;}
+  if(a=='domove'){const s=UI.sheet;UI.sheet=null;UI.sel=null;send(s.mode=='in'?{type:'movein',n:s.n}:{type:'fortify',f:s.f,t:s.t,n:s.n});return;}
+ }
  if(a=='amt'){UI.amt=v=='All'?'All':+v;render();return;}
  if(a=='undo'){undoPlace();render();return;}
  if(a=='trade'){trade();if(S.forced&&P().hand.length<6)S.forced=false;render();return;}
  if(a=='tofortify'){S.phase='fortify';UI.sel=null;render();return;}
  if(a=='endturn'){UI.sel=null;endTurn();return;}
- if(a=='hand'){UI.sheet={type:'hand'};render();return;}
- if(a=='card'){UI.sheet={type:'card',k:+v};render();return;}
  if(a=='cast'){const k=UI.sheet.k,c=P().hand[k];if(!c)return;UI.sheet=null;if(HOWLS[c.h].tg=='none'){cast(k,null);}else{UI.cast=k;UI.sel=null;}render();return;}
  if(a=='cancelcast'){UI.cast=null;render();return;}
  if(a=='roll'){const s=UI.sheet;afterBattle(attack(s.f,s.t));render();return;}
@@ -542,6 +593,107 @@ function act(a,v){
  if(a=='stepmax'){UI.sheet.n=1e9;render();return;}
  if(a=='domove'){const s=UI.sheet;if(s.mode=='in'){moveIn(s.n);UI.sheet=null;if(S.forced){S.phase='place';S.undo=[];}render();}else{if(fortify(s.f,s.t,s.n)){UI.sheet=null;UI.sel=null;endTurn();}else{UI.sheet=null;render();}}return;}
 }
+/* ---------- online rooms ---------- */
+const API='/dogstorm/api/rooms';
+const roomLink=code=>location.origin+location.pathname.replace(/\/+$/,'')+'?room='+code;
+function toast(m){let t=$('toast');if(!t){t=document.createElement('div');t.id='toast';t.className='toast';t.setAttribute('role','status');document.body.appendChild(t);}t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>{t.style.display='none';},2600);}
+function seats(){try{return JSON.parse(localStorage.getItem('dogstorm-rooms'))||{};}catch(e){return{};}}
+function keepSeat(code,token){const m=seats();m[code]=token;try{localStorage.setItem('dogstorm-rooms',JSON.stringify(m));}catch(e){}}
+async function api(method,path,body,token){
+ const headers={'Content-Type':'application/json'};const tk=token??NET?.token;if(tk)headers['X-Dogstorm-Seat']=tk;
+ let res;
+ try{res=await fetch(API+path,{method,headers,body:body?JSON.stringify(body):undefined,cache:'no-store'});}
+ catch(e){throw new Error("Can't reach the game. Check your connection and try again.");}
+ if(res.status==204)return null;
+ let j=null;try{j=await res.json();}catch(e){}
+ if(!res.ok)throw new Error(j&&j.message||'Online rooms work at zencommons.com/dogstorm.');
+ return j;
+}
+function titleWarn(m){SETUP.warn=m;const w=$('owarn');if(w)w.textContent=m;}
+function myName(){const n=(SETUP.name||'').trim();try{localStorage.setItem('dogstorm-name',n);}catch(e){}return n;}
+function enterRoom(code,token,room){
+ NET={code,token,room:null,version:0,me:null,live:false,busy:false,timer:null};
+ SETUP.warn='';
+ try{history.replaceState(null,'','?room='+code);}catch(e){}
+ applyRoom(room);schedule();
+}
+async function createRoom(){
+ if(NET?.busy)return;titleWarn('');
+ try{const j=await api('POST','',{name:myName()},'');keepSeat(j.room.code,j.token);enterRoom(j.room.code,j.token,j.room);}
+ catch(e){titleWarn(e.message);}
+}
+async function joinRoom(raw){
+ const code=String(raw||'').trim().toUpperCase();
+ if(!/^[A-Z0-9]{5}$/.test(code)){titleWarn('Room codes have 5 letters and numbers.');return;}
+ titleWarn('');
+ const mine=seats()[code];
+ try{
+  if(mine){const j=await api('GET','/'+code,null,mine);if(j&&j.room.me!=null){enterRoom(code,mine,j.room);return;}}
+  const j=await api('POST','/'+code+'/join',{name:myName()},'');keepSeat(code,j.token);enterRoom(code,j.token,j.room);
+ }catch(e){titleWarn(e.message);}
+}
+async function lobbyAct(action){
+ if(!NET||NET.busy)return false;NET.busy=true;
+ try{const j=await api('POST','/'+NET.code+'/act',{action});applyRoom(j.room);return true;}
+ catch(e){toast(e.message);return false;}
+ finally{if(NET)NET.busy=false;}
+}
+async function send(action,then){
+ if(!NET||NET.busy)return;NET.busy=true;
+ try{const j=await api('POST','/'+NET.code+'/act',{action});applyRoom(j.room);if(then)then(j.battle);}
+ catch(e){toast(e.message);}
+ finally{if(NET)NET.busy=false;if(S)render();}
+}
+function applyRoom(room){
+ if(!room||!NET||room.version<NET.version)return;
+ NET.room=room;NET.version=room.version;NET.me=room.me;
+ if(room.status=='lobby'){NET.live=false;S=null;renderLobby();return;}
+ const before=NET.live&&S?S.turn+':'+S.cur:null,wasMine=NET.live&&S&&S.cur===NET.me;
+ S=room.game;S.speed='normal';NET.live=true;
+ $('title').style.display='none';
+ if(before==null){UI.heavenK=S.heaven?.k||0;UI.winShown=S.phase=='over';UI.sheet=null;UI.sel=null;UI.cast=null;UI.pass=false;if(myTurn()&&S.phase!='over')toast("It's your turn");}
+ else if(before!=S.turn+':'+S.cur){UI.sel=null;UI.cast=null;if(UI.sheet&&['battle','move','card'].includes(UI.sheet.type))UI.sheet=null;
+  if(myTurn()&&!wasMine&&S.phase!='over'){toast("It's your turn");try{navigator.vibrate&&navigator.vibrate(120);}catch(e){}}}
+ if(myTurn()&&S.pending&&!(UI.sheet&&UI.sheet.type=='move'))UI.sheet={type:'move',mode:'in'};
+ render();
+}
+function schedule(){
+ if(!NET)return;clearTimeout(NET.timer);
+ const st=NET.room&&NET.room.status;if(st=='over')return;
+ const ms=document.hidden?8000:(st=='lobby'||!myTurn())?2000:8000;
+ NET.timer=setTimeout(poll,ms);
+}
+async function poll(){
+ if(!NET)return;const net=NET;
+ if(!document.hidden&&!net.busy){try{const j=await api('GET','/'+net.code+'?since='+net.version);if(j&&NET===net)applyRoom(j.room);}catch(e){}}
+ if(NET===net)schedule();
+}
+document.addEventListener('visibilitychange',()=>{if(NET&&!document.hidden){clearTimeout(NET.timer);poll();}});
+function leaveRoom(){
+ if(NET)clearTimeout(NET.timer);NET=null;S=null;UI.sheet=null;$('sheetHost').innerHTML='';
+ try{history.replaceState(null,'',location.pathname);}catch(e){}
+ renderTitle();
+}
+function copyLink(){const l=roomLink(NET.code);(navigator.clipboard?navigator.clipboard.writeText(l):Promise.reject()).then(()=>toast('Link copied'),()=>toast(l));}
+function shareLink(){const l=roomLink(NET.code);if(navigator.share)navigator.share({title:'Dogstorm',text:`Join my Dogstorm game. Room code ${NET.code}.`,url:l}).catch(()=>{});else copyLink();}
+function renderLobby(){
+ const r=NET.room,me=r.me,host=me===r.host,mine=me!=null?r.seats[me]:null;
+ const taken=new Set(r.seats.map(s=>s.pack)),hostName=r.seats[r.host]?r.seats[r.host].name:'the host';
+ $('sheetHost').innerHTML='';$('title').style.display='block';
+ $('title').innerHTML=`<div class="inner">
+ <div class="logo"><div class="dogs">${PACKS.map(p=>dog(p.c,p.ear,44)).join('')}</div><h1 style="font-size:36px">Game room</h1><p>Friends open zencommons.com/dogstorm and join with this code.</p></div>
+ <div class="code" aria-label="Room code">${esc(r.code)}</div>
+ <div class="grid2"><button class="btn" data-act="sharelink">Share link</button><button class="btn" data-act="copylink">Copy link</button></div>
+ ${r.seats.map((s,k)=>{const p=PACKS[s.pack];return`<div class="seat" style="--c:${p.c}">${dog(p.c,p.ear,52)}<div><b>${esc(s.name)}${k===me?' (you)':''}</b><small>${esc(p.n)}${k===r.host?' · started the room':''}</small></div></div>`;}).join('')}
+ <p class="note">${r.seats.length<4?`Up to ${4-r.seats.length} more can join.`:'The room is full.'}</p>
+ ${mine?`<div class="seat" style="--c:#fff3b0;grid-template-columns:1fr"><div><b>Your pack</b><small>Pick one nobody else has.</small></div><div class="seg">${PACKS.map((p,i)=>`<button data-act="lpick" data-v="${i}" class="${mine.pack==i?'on':''}" ${taken.has(i)&&mine.pack!=i?'disabled':''}>${p.n.replace(/hounds|pups/,'')}</button>`).join('')}</div></div>`:''}
+ <div class="seat" style="--c:#fff3b0;grid-template-columns:1fr"><div><b>Goal</b><small>${host?'Whole world is the classic game. Two thirds is about half as long.':(r.goal=='world'?'Whole world':'Two thirds')}</small></div>${host?`<div class="seg">${[['world','Whole world'],['twothirds','Two thirds']].map(([k,l])=>`<button data-act="lgoal" data-v="${k}" class="${r.goal==k?'on':''}">${l}</button>`).join('')}</div>`:''}</div>
+ ${host?`<button class="btn main" data-act="lstart" ${r.seats.length<2?'disabled':''}>${r.seats.length<2?'Waiting for a friend to join':'Start the game'}</button>`:`<p class="note" style="text-align:center">Waiting for ${esc(hostName)} to start the game.</p>`}
+ <div class="grid2">${mine&&!host?'<button class="btn ghost" data-act="lleave">Give up my seat</button>':''}<button class="btn ghost" data-act="lback" style="grid-column:${mine&&!host?'auto':'1/-1'}">Back to the start</button></div></div>`;
+}
+document.addEventListener('input',e=>{if(e.target.id=='oname')SETUP.name=e.target.value;if(e.target.id=='ocode')SETUP.code=e.target.value;});
+document.addEventListener('keydown',e=>{if(e.key=='Enter'&&e.target.id=='ocode')joinRoom(SETUP.code);if(e.key=='Enter'&&e.target.id=='oname')(SETUP.code.trim()?joinRoom(SETUP.code):createRoom());});
+
 document.addEventListener('click',e=>{
  const tEl=e.target.closest('[data-t]');
  if(tEl&&$('map').contains(tEl)){tapTerritory(+tEl.dataset.t);return;}
@@ -553,8 +705,10 @@ document.addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{if(e.key=='Escape'&&UI.sheet&&!(UI.sheet.type=='move'&&UI.sheet.mode=='in')){UI.sheet=null;render();}});
 
 buildMap();
+{const code=(new URLSearchParams(location.search).get('room')||'').trim().toUpperCase();
+ if(/^[A-Z0-9]{5}$/.test(code)){SETUP.code=code;if(seats()[code])joinRoom(code);else SETUP.warn=`You're invited to room ${code}. Add your name and press Join.`;}}
 renderTitle();
-window.DOGSTORM={get S(){return S},UI,newGame,act,tapTerritory,ADJ,T,attack,endTurn,setSpeed:s=>{S.speed=s},runAI};
+window.DOGSTORM={get S(){return S},get NET(){return NET},UI,newGame,act,tapTerritory,ADJ,T,attack,endTurn,setSpeed:s=>{S.speed=s},runAI};
 }
 </script>
 </body>

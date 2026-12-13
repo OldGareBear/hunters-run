@@ -46,7 +46,7 @@ def test_only_the_games_own_script_may_run(platform):
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     assert f"script-src 'sha256-{digest}';" in csp
     assert "'unsafe-inline' https://fonts" in csp and "script-src 'unsafe-inline'" not in csp
-    assert "frame-ancestors 'none'" in csp and "connect-src" not in csp
+    assert "frame-ancestors 'none'" in csp and "connect-src 'self';" in csp
 
 
 def test_no_community_can_take_the_address():
