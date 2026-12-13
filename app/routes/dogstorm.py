@@ -75,7 +75,7 @@ for _path in PATHS:
 
 API = "/dogstorm/api/rooms"
 SEAT_HEADER = "x-dogstorm-seat"
-_STATUS = {NotFound: 404, NotAllowed: 403, rooms.TooManyRooms: 429}
+_STATUS = {NotFound: 404, NotAllowed: 403, rooms.TooManyRooms: 429, rooms.NameTaken: 409}
 
 
 def _json(body: Any, status: int = 200) -> JSONResponse:
@@ -107,7 +107,12 @@ def create_room(
             {"error": "foreign", "message": "Requests from other sites aren't accepted."}, 403
         )
     try:
-        joined = rooms.create_room(db, str(body.get("name", "")), ip=client_ip(request))
+        joined = rooms.create_room(
+            db,
+            str(body.get("name", "")),
+            ip=client_ip(request),
+            device=str(body.get("device") or ""),
+        )
     except UseCaseError as exc:
         return _error(exc)
     return _json(asdict(joined))
@@ -125,7 +130,9 @@ def join_room(
             {"error": "foreign", "message": "Requests from other sites aren't accepted."}, 403
         )
     try:
-        joined = rooms.join_room(db, code, str(body.get("name", "")))
+        joined = rooms.join_room(
+            db, code, str(body.get("name", "")), device=str(body.get("device") or "")
+        )
     except UseCaseError as exc:
         return _error(exc)
     return _json(asdict(joined))
