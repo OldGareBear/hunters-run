@@ -11,10 +11,11 @@ in app/services/email_index.py; this module only checks who may make the choice.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from app.models import Document
+from app.models import Document, as_utc
 from app.permissions import Perm, can_view_document
 from app.services import email_index
 from app.usecases.base import Actor, Done, NotFound, UseCaseError
@@ -43,6 +44,69 @@ def _thread_key(db: Session, actor: Actor, document_id: int) -> str:
     if key is None:
         raise NotFound("That document didn't come from the board's email.")
     return key
+
+
+@dataclass(frozen=True)
+class Message:
+    """One email of a thread, as Hunter reads it: who wrote it and when, and its own
+    words (a reply's quoted earlier messages left out)."""
+
+    from_name: str
+    from_email: str
+    sent_at: datetime
+    to_cc: str
+    subject: str
+    text: str
+    portal_member: bool
+    attachments: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class EmailThread:
+    thread_document_id: int
+    title: str
+    messages: tuple[Message, ...]
+    attachments: tuple[Attachment, ...]
+
+
+def read(db: Session, actor: Actor, document_id: int) -> EmailThread:
+    """The whole thread a board-email document belongs to (the thread's own document or
+    one of its attachments), for someone who may read the thread's document: the board's
+    email unless the board shared it with residents. Attachments are listed only where the
+    person may read them."""
+    doc = db.get(Document, document_id)
+    if doc is None or not can_view_document(actor.user, doc):
+        raise NotFound("There's no such document.")
+    key = email_index.thread_key_of(doc)
+    thread_doc = email_index.thread_document(db, key) if key else None
+    if thread_doc is None:
+        raise NotFound("That document didn't come from the board's email.")
+    if not can_view_document(actor.user, thread_doc):
+        # An attachment shared on its own doesn't open the thread it came with.
+        raise NotFound("There's no such document.")
+    rows = email_index.messages(db, key)
+    return EmailThread(
+        thread_document_id=thread_doc.id,
+        title=thread_doc.title,
+        messages=tuple(
+            Message(
+                from_name=e.from_name or "",
+                from_email=e.from_email,
+                sent_at=as_utc(e.sent_at or e.received_at),
+                to_cc=e.to_cc or "",
+                subject=e.subject or "",
+                text=e.body if i == 0 else email_index.without_quote(e.body),
+                portal_member=bool(e.from_staff),
+                attachments=tuple(a.filename for a in e.attachments),
+            )
+            for i, e in enumerate(rows)
+        ),
+        attachments=tuple(
+            Attachment(d.id, d.title)
+            for d in email_index.thread_documents(db, key)
+            if d.id != thread_doc.id and can_view_document(actor.user, d)
+        ),
+    )
 
 
 def thread(db: Session, actor: Actor, document_id: int) -> ThreadView | None:

@@ -88,12 +88,18 @@ def is_active(note: HunterNote, today: date) -> bool:
     return note.ends_on is None or note.ends_on >= today
 
 
+def inside(user: User) -> bool:
+    """The board, management and administrators: who reads the board-only notes and
+    what was marked done. Everyone else gets the notes meant for everyone."""
+    return Role(user.role) in (Role.ADMIN, Role.BOARD, Role.MANAGEMENT)
+
+
 def for_user(db: Session, user: User, today: date | None = None) -> list[HunterNote]:
     """The notes Hunter uses when `user` asks: those still on, for their audience."""
     today = today or local_today()
-    inside = Role(user.role) in (Role.ADMIN, Role.BOARD, Role.MANAGEMENT)
+    board_too = inside(user)
     notes = db.scalars(select(HunterNote).order_by(HunterNote.updated_at.desc()))
-    return [n for n in notes if is_active(n, today) and (inside or n.audience == "everyone")]
+    return [n for n in notes if is_active(n, today) and (board_too or n.audience == "everyone")]
 
 
 def prompt(notes: list[HunterNote]) -> str:
@@ -137,26 +143,34 @@ DONE_DAYS = 365
 MAX_DONE = 40
 
 
+def finished(db: Session, user: User, *, days: int = DONE_DAYS) -> list[DutyInstance]:
+    """Duties marked done in the last `days`, newest first, at most MAX_DONE: what Hunter
+    knows was handled. Only for the board and management (`inside`); [] for anyone else."""
+    from app.db import utcnow
+
+    if not inside(user):
+        return []
+    since = utcnow() - timedelta(days=days)
+    return list(
+        db.scalars(
+            select(DutyInstance)
+            .join(Duty)
+            .where(DutyInstance.completed_at >= since)
+            .order_by(DutyInstance.completed_at.desc())
+            .limit(MAX_DONE)
+        )
+    )
+
+
 def finished_prompt(db: Session, user: User) -> str:
     """For the board and management: duties marked done in the last year, with what
     people said when they marked them, so Hunter doesn't call an item from old minutes
     open when it was handled (by an email to owners the portal never saw, say). "" for
     anyone else, or when nothing was marked."""
-    from app.db import utcnow
     from app.services.reservations import tz
 
-    if Role(user.role) not in (Role.ADMIN, Role.BOARD, Role.MANAGEMENT):
-        return ""
-    since = utcnow() - timedelta(days=DONE_DAYS)
-    rows = db.scalars(
-        select(DutyInstance)
-        .join(Duty)
-        .where(DutyInstance.completed_at >= since)
-        .order_by(DutyInstance.completed_at.desc())
-        .limit(MAX_DONE)
-    ).all()
     lines = []
-    for row in rows:
+    for row in finished(db, user):
         at = row.completed_at
         when = (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(tz())
         note = f' ("{_attr(row.note)}")' if row.note else ""

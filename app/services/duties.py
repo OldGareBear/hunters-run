@@ -768,6 +768,25 @@ def recently_done(db: Session, days: int = 60) -> list[DutyInstance]:
 
 
 @dataclass
+class DueDate:
+    duty: Duty
+    due: date
+    done: DutyInstance | None  # who marked it done, when, and what they wrote
+
+
+def between(db: Session, start: date, end: date, today: date) -> list[DueDate]:
+    """Every due date that counts from `start` to `end`, done or not, soonest first. A
+    date before a duty's tracking began isn't one (it was never expected of anyone)."""
+    done = marked(db)
+    items: list[DueDate] = []
+    for d in db.scalars(select(Duty)):
+        mine = done.get(d.id, {})
+        for due in occurrences(d, max(start, tracking_start(d, today)), end):
+            items.append(DueDate(d, due, mine.get(due)))
+    return sorted(items, key=lambda u: (u.due, u.duty.title.lower()))
+
+
+@dataclass
 class Upcoming:
     duty: Duty
     due: date
