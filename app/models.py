@@ -113,6 +113,29 @@ class AccessRequest(Base):
     decision: Mapped[str] = mapped_column(String(20), default="")  # approved | declined
 
 
+class DogstormRoom(Base):
+    """A room of the Dogstorm game played online (app/usecases/dogstorm_rooms.py), at
+    https://WEB_DOMAIN/dogstorm. Belongs to no community and to no account: a seat is
+    held by a random token kept in the player's own browser, stored here only as a hash.
+    Rooms nobody has touched for a week are deleted."""
+
+    __tablename__ = "dogstorm_rooms"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(8), unique=True)  # what friends type to join
+    status: Mapped[str] = mapped_column(String(10), default="lobby")  # lobby | playing | over
+    goal: Mapped[str] = mapped_column(String(12), default="world")
+    # [{"name", "pack", "token_hash"}], in the order players take their turns once started.
+    seats: Mapped[list] = mapped_column(JSON, default=list)
+    host: Mapped[int] = mapped_column(Integer, default=0)  # the seat that starts the game
+    state: Mapped[dict | None] = mapped_column(JSON)  # app/games/dogstorm.py, once started
+    version: Mapped[int] = mapped_column(Integer, default=1)  # bumped by every change
+    ip_hash: Mapped[str] = mapped_column(String(64), default="", index=True)  # rate limit
+    created_at: Mapped[datetime] = _ts(default=utcnow, index=True)
+    updated_at: Mapped[datetime] = _ts(default=utcnow, index=True)
+    turn_started_at: Mapped[datetime | None] = _ts(nullable=True)
+
+
 class User(CommunityOwned, Base):
     __tablename__ = "users"
     __table_args__ = (UniqueConstraint("community_id", "email"),)
