@@ -229,3 +229,89 @@ def _pick(g: dict, i: int, rng) -> dict:
             return {"type": "blitz", "f": f, "t": t}
         return {"type": "tofortify"}
     return {"type": "endturn"}
+
+
+# --- One seat per device -----------------------------------------------------------------
+
+DEVICE = "a1b2c3d4e5f6a7b8c9d0e1f2"
+
+
+def test_a_double_tap_on_join_keeps_one_seat(web):
+    code, _ = _room_of(web, ("Gary",))
+    first = web.post(f"{API}/{code}/join", json={"name": "Zeezy", "device": DEVICE}).json()
+    again = web.post(f"{API}/{code}/join", json={"name": "Zeezy", "device": DEVICE}).json()
+    assert first["token"] == again["token"]
+    assert again["room"]["me"] == 1
+    assert [s["name"] for s in again["room"]["seats"]] == ["Gary", "Zeezy"]
+
+
+def test_the_same_device_gets_its_seat_back_after_the_game_starts(web):
+    made = web.post(API, json={"name": "Gary", "device": DEVICE}).json()
+    code = made["room"]["code"]
+    kate = web.post(f"{API}/{code}/join", json={"name": "Kate", "device": "k" * 20}).json()
+    _act(web, code, made["token"], type="start")
+    back = web.post(f"{API}/{code}/join", json={"name": "anything", "device": "k" * 20})
+    assert back.status_code == 200
+    assert back.json()["token"] == kate["token"] and back.json()["room"]["me"] == 1
+    host = web.post(f"{API}/{code}/join", json={"name": "Gary", "device": DEVICE}).json()
+    assert host["token"] == made["token"] and host["room"]["me"] == 0
+    stranger = web.post(f"{API}/{code}/join", json={"name": "New", "device": "n" * 20})
+    assert stranger.status_code == 400
+
+
+def test_a_device_key_is_good_only_in_its_own_room(web):
+    one, _ = _room_of(web, ("Gary",))
+    two, _ = _room_of(web, ("Kate",))
+    a = web.post(f"{API}/{one}/join", json={"name": "Zeezy", "device": DEVICE}).json()
+    b = web.post(f"{API}/{two}/join", json={"name": "Zeezy", "device": DEVICE}).json()
+    assert a["token"] != b["token"]
+
+
+def test_joining_without_a_device_key_still_works(web):
+    code, _ = _room_of(web, ("Gary",))
+    for device in (None, "short", "bad key with spaces!!"):
+        body = {"name": f"P{len(str(device))}"} | ({} if device is None else {"device": device})
+        assert web.post(f"{API}/{code}/join", json=body).status_code == 200
+    seats = web.get(f"{API}/{code}").json()["room"]["seats"]
+    assert len(seats) == 4
+
+
+def test_a_name_already_in_the_room_is_turned_away(web):
+    code, _ = _room_of(web, ("Gary", "Zeezy"))
+    resp = web.post(f"{API}/{code}/join", json={"name": " zeezy ", "device": DEVICE})
+    assert resp.status_code == 409 and resp.json()["error"] == "name_taken"
+    assert "remove that seat" in resp.json()["message"]
+    assert len(web.get(f"{API}/{code}").json()["room"]["seats"]) == 2
+
+
+def test_the_starter_can_remove_a_seat_in_the_lobby(web):
+    code, tokens = _room_of(web, ("Gary", "Zeezy", "Kate"))
+    resp = _act(web, code, tokens[0], type="remove", seat=1, name="Zeezy")
+    assert resp.status_code == 200
+    room = resp.json()["room"]
+    assert [s["name"] for s in room["seats"]] == ["Gary", "Kate"] and room["host"] == 0
+    gone = web.get(f"{API}/{code}", headers=_seat(tokens[1])).json()["room"]
+    assert gone["me"] is None
+    assert _act(web, code, tokens[1], type="pick", pack=3).status_code == 403
+    still = web.get(f"{API}/{code}", headers=_seat(tokens[2])).json()["room"]
+    assert still["me"] == 1
+    again = web.post(f"{API}/{code}/join", json={"name": "Zeezy"})
+    assert again.status_code == 200
+
+
+def test_only_the_starter_removes_and_never_their_own_seat(web):
+    code, tokens = _room_of(web, ("Gary", "Zeezy", "Kate"))
+    assert _act(web, code, tokens[1], type="remove", seat=2).status_code == 403
+    for seat in (0, 3, -1, True, "1", None):
+        assert _act(web, code, tokens[0], type="remove", seat=seat).status_code == 400
+    stale = _act(web, code, tokens[0], type="remove", seat=1, name="Kate")
+    assert stale.status_code == 400
+    assert len(web.get(f"{API}/{code}").json()["room"]["seats"]) == 3
+
+
+def test_seats_cant_be_removed_once_the_game_starts(web):
+    code, tokens = _room_of(web, ("Gary", "Zeezy"))
+    _act(web, code, tokens[0], type="start")
+    assert _act(web, code, tokens[0], type="remove", seat=1).status_code in (400, 403)
+    room = web.get(f"{API}/{code}").json()["room"]
+    assert len(room["seats"]) == 2 and room["status"] == "playing"

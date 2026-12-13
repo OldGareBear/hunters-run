@@ -91,6 +91,8 @@ header .who small{color:var(--mute);font-size:13px}
 .seat b{font-family:Cinzel,serif;font-size:17px}
 .seat small{display:block;color:var(--mute);font-size:13px;line-height:1.3}
 .seat .seg{grid-column:1/-1;justify-self:start}
+.seat.rm{grid-template-columns:52px minmax(0,1fr) auto}
+.seat.rm .btn{min-height:38px;padding:0 12px;font-size:14px}
 .bolt{position:absolute;opacity:.5}
 input.txt{width:100%;min-height:46px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.28);color:var(--ink);font:inherit;font-size:16px;padding:0 14px;user-select:text;-webkit-user-select:text}
 input.txt:focus{outline:3px solid var(--hi);outline-offset:1px}
@@ -174,7 +176,7 @@ const LANES=SEA.map(([a,b])=>{const i=ix(a),j=ix(b);ADJ[i].add(j);ADJ[j].add(i);
 
 /* ---------- state ---------- */
 let S=null;
-const UI={sel:null,amt:1,cast:null,sheet:null,legend:null,flash:null,pass:false,last:null};
+const UI={sel:null,amt:1,cast:null,sheet:null,legend:null,flash:null,pass:false,last:null,rm:null};
 const rnd=n=>Math.floor(Math.random()*n);
 const P=i=>S.players[i??S.cur];
 const pk=i=>PACKS[P(i).pack];
@@ -690,6 +692,9 @@ function act(a,v){
  if(a=='lpick'){lobbyAct({type:'pick',pack:+v});return;}
  if(a=='lgoal'){lobbyAct({type:'goal',goal:v});return;}
  if(a=='lstart'){lobbyAct({type:'start'});return;}
+ if(a=='lremove'){UI.rm=+v;renderLobby();return;}
+ if(a=='lremoveno'){UI.rm=null;renderLobby();return;}
+ if(a=='lremoveyes'){const k=+v,s=NET?.room?.seats[k];UI.rm=null;if(s)lobbyAct({type:'remove',seat:k,name:s.name});return;}
  if(a=='lleave'){lobbyAct({type:'leave'}).then(ok=>{if(ok)leaveRoom();});return;}
  if(a=='lback'){leaveRoom();return;}
  if(a=='copylink'){copyLink();return;}
@@ -734,6 +739,8 @@ function act(a,v){
 const API='/dogstorm/api/rooms';
 const roomLink=code=>location.origin+location.pathname.replace(/\/+$/,'')+'?room='+code;
 function toast(m){let t=$('toast');if(!t){t=document.createElement('div');t.id='toast';t.className='toast';t.setAttribute('role','status');document.body.appendChild(t);}t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>{t.style.display='none';},2600);}
+function deviceKey(){try{let d=localStorage.getItem('dogstorm-device');if(!/^[A-Za-z0-9_-]{16,64}$/.test(d||'')){d=[...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem('dogstorm-device',d);}return d;}catch(e){return deviceKey.mem||(deviceKey.mem=[...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,'0')).join(''));}}
+let JOINING=false;
 function seats(){try{return JSON.parse(localStorage.getItem('dogstorm-rooms'))||{};}catch(e){return{};}}
 function keepSeat(code,token){const m=seats();m[code]=token;try{localStorage.setItem('dogstorm-rooms',JSON.stringify(m));}catch(e){}}
 async function api(method,path,body,token){
@@ -755,19 +762,21 @@ function enterRoom(code,token,room){
  applyRoom(room);schedule();
 }
 async function createRoom(){
- if(NET?.busy)return;titleWarn('');
- try{const j=await api('POST','',{name:myName()},'');keepSeat(j.room.code,j.token);enterRoom(j.room.code,j.token,j.room);}
+ if(NET?.busy||JOINING)return;titleWarn('');JOINING=true;
+ try{const j=await api('POST','',{name:myName(),device:deviceKey()},'');keepSeat(j.room.code,j.token);enterRoom(j.room.code,j.token,j.room);}
  catch(e){titleWarn(e.message);}
+ finally{JOINING=false;}
 }
 async function joinRoom(raw){
  const code=String(raw||'').trim().toUpperCase();
  if(!/^[A-Z0-9]{5}$/.test(code)){titleWarn('Room codes have 5 letters and numbers.');return;}
- titleWarn('');
+ if(JOINING)return;titleWarn('');JOINING=true;
  const mine=seats()[code];
  try{
   if(mine){const j=await api('GET','/'+code,null,mine);if(j&&j.room.me!=null){enterRoom(code,mine,j.room);return;}}
-  const j=await api('POST','/'+code+'/join',{name:myName()},'');keepSeat(code,j.token);enterRoom(code,j.token,j.room);
+  const j=await api('POST','/'+code+'/join',{name:myName(),device:deviceKey()},'');keepSeat(code,j.token);enterRoom(code,j.token,j.room);
  }catch(e){titleWarn(e.message);}
+ finally{JOINING=false;}
 }
 async function lobbyAct(action){
  if(!NET||NET.busy)return false;NET.busy=true;
@@ -783,6 +792,7 @@ async function send(action,then){
 }
 function applyRoom(room){
  if(!room||!NET||room.version<NET.version)return;
+ if(room.status=='lobby'&&NET.me!=null&&room.me==null){const code=NET.code;leaveRoom();SETUP.code=code;titleWarn(`You no longer have a seat in room ${code}. You can join again with the code.`);renderTitle();return;}
  NET.room=room;NET.version=room.version;NET.me=room.me;
  if(room.status=='lobby'){NET.live=false;S=null;renderLobby();return;}
  const before=NET.live&&S?S.turn+':'+S.cur:null,wasMine=NET.live&&S&&S.cur===NET.me;
@@ -821,7 +831,7 @@ function renderLobby(){
  <div class="logo"><div class="dogs">${PACKS.map(p=>dog(p.c,p.ear,44)).join('')}</div><h1 style="font-size:36px">Game room</h1><p>Friends open zencommons.com/dogstorm and join with this code.</p></div>
  <div class="code" aria-label="Room code">${esc(r.code)}</div>
  <div class="grid2"><button class="btn" data-act="sharelink">Share link</button><button class="btn" data-act="copylink">Copy link</button></div>
- ${r.seats.map((s,k)=>{const p=PACKS[s.pack];return`<div class="seat" style="--c:${p.c}">${dog(p.c,p.ear,52)}<div><b>${esc(s.name)}${k===me?' (you)':''}</b><small>${esc(p.n)}${k===r.host?' · started the room':''}</small></div></div>`;}).join('')}
+ ${r.seats.map((s,k)=>{const p=PACKS[s.pack],rm=host&&k!==r.host;return`<div class="seat${rm?' rm':''}" style="--c:${p.c}">${dog(p.c,p.ear,52)}<div><b>${esc(s.name)}${k===me?' (you)':''}</b><small>${esc(p.n)}${k===r.host?' · started the room':''}</small></div>${rm?(UI.rm===k?`<div class="row" style="gap:6px"><button class="btn ghost" data-act="lremoveno">Keep</button><button class="btn" data-act="lremoveyes" data-v="${k}" aria-label="Remove ${esc(s.name)}">Remove</button></div>`:`<button class="btn ghost" data-act="lremove" data-v="${k}" aria-label="Remove ${esc(s.name)} from the room">Remove</button>`):''}</div>`;}).join('')}
  <p class="note">${r.seats.length<4?`Up to ${4-r.seats.length} more can join.`:'The room is full.'}</p>
  ${mine?`<div class="seat" style="--c:#fff3b0;grid-template-columns:1fr"><div><b>Your pack</b><small>Pick one nobody else has.</small></div><div class="seg">${PACKS.map((p,i)=>`<button data-act="lpick" data-v="${i}" class="${mine.pack==i?'on':''}" ${taken.has(i)&&mine.pack!=i?'disabled':''}>${p.n.replace(/hounds|pups/,'')}</button>`).join('')}</div></div>`:''}
  <div class="seat" style="--c:#fff3b0;grid-template-columns:1fr"><div><b>Goal</b><small>${host?'Whole world is the classic game. Two thirds is about half as long.':(r.goal=='world'?'Whole world':'Two thirds')}</small></div>${host?`<div class="seg">${[['world','Whole world'],['twothirds','Two thirds']].map(([k,l])=>`<button data-act="lgoal" data-v="${k}" class="${r.goal==k?'on':''}">${l}</button>`).join('')}</div>`:''}</div>

@@ -5,8 +5,10 @@ while the room waits; the one who started it picks the goal and starts the game.
 each player moves on their own turn, and everyone's page asks now and then whether
 anything changed (app/routes/dogstorm.py).
 
-There are no accounts. Taking a seat hands back a random token, which the player's
-browser keeps and sends with each move; the room stores only its hash. The rules live in
+There are no accounts. Taking a seat hands back a token, which the player's browser
+keeps and sends with each move; the room stores only its hash. A browser that joins with
+its own device key gets the same token every time, so a double tap, a reload or a
+reopened link takes back the seat it already has instead of a second one. The rules live in
 app/games/dogstorm.py; this module keeps rooms, seats and turns, and nothing in it
 touches a community's data.
 """
@@ -62,6 +64,10 @@ class BadMove(UseCaseError):
     code = "bad_move"
 
 
+class NameTaken(UseCaseError):
+    code = "name_taken"
+
+
 # --- What callers get back ---------------------------------------------------------------
 
 
@@ -99,7 +105,7 @@ class Moved:
 # --- Use cases --------------------------------------------------------------------------------
 
 
-def create_room(db: Session, name: str, ip: str = "") -> Joined:
+def create_room(db: Session, name: str, ip: str = "", device: str = "") -> Joined:
     """A new room, waiting for players, with its starter in the first seat."""
     now = utcnow()
     db.execute(delete(DogstormRoom).where(DogstormRoom.updated_at < now - KEEP_FOR))
@@ -117,9 +123,10 @@ def create_room(db: Session, name: str, ip: str = "") -> Joined:
         raise TooManyRooms("That's a lot of rooms for one day. Try again tomorrow.")
     if db.scalar(today) >= MAX_ROOMS:
         raise TooManyRooms("Every room is taken right now. Try again later.")
-    token = new_token()
+    code = _new_code(db)
+    token = _device_token(code, device) if _DEVICE.fullmatch(device or "") else new_token()
     room = DogstormRoom(
-        code=_new_code(db),
+        code=code,
         status="lobby",
         goal="world",
         seats=[{"name": _clean_name(name, 0), "pack": 0, "token_hash": hash_token(token)}],
@@ -134,20 +141,32 @@ def create_room(db: Session, name: str, ip: str = "") -> Joined:
     return Joined(token=token, room=_view(room, 0, now))
 
 
-def join_room(db: Session, code: str, name: str) -> Joined:
-    """A seat in a room that hasn't started, with the first pack nobody has."""
+def join_room(db: Session, code: str, name: str, device: str = "") -> Joined:
+    """A seat in a room that hasn't started, with the first pack nobody has.
+
+    `device` is a random key the player's browser keeps. Joining again from the same
+    browser hands back the seat it already holds, at any stage of the game."""
     room = _room(db, code, lock=True)
+    token = _device_token(room.code, device) if _DEVICE.fullmatch(device or "") else new_token()
+    mine = _seat(room, token)
+    if mine is not None:
+        return Joined(token=token, room=_view(room, mine, utcnow()))
     if room.status != "lobby":
         raise RoomFull("That game has already started.")
     seats = list(room.seats)
     if len(seats) >= MAX_SEATS:
         raise RoomFull("That room already has four players.")
+    clean = _clean_name(name, len(seats))
+    same = next((s["name"] for s in seats if s["name"].casefold() == clean.casefold()), None)
+    if same is not None:
+        raise NameTaken(
+            f"Someone called {same} is already in this room. If that's you on another "
+            "phone or browser, ask whoever started the room to remove that seat, or join "
+            "with a different name."
+        )
     taken = {s["pack"] for s in seats}
     pack = next(p for p in range(len(rules.PACKS)) if p not in taken)
-    token = new_token()
-    seats.append(
-        {"name": _clean_name(name, len(seats)), "pack": pack, "token_hash": hash_token(token)}
-    )
+    seats.append({"name": clean, "pack": pack, "token_hash": hash_token(token)})
     room.seats = seats
     _touch(room)
     db.commit()
@@ -220,6 +239,19 @@ def _lobby(room: DogstormRoom, me: int, kind: str, action: dict[str, Any]) -> No
         return
     if me != room.host:
         raise NotAllowed("Only the player who started the room can do that.")
+    if kind == "remove":
+        seat = action.get("seat")
+        if not isinstance(seat, int) or isinstance(seat, bool) or seat not in range(len(seats)):
+            raise BadMove("Pick a seat to remove.")
+        if seat == room.host:
+            raise BadMove("You started this room, so your seat stays.")
+        if action.get("name") is not None and action.get("name") != seats[seat]["name"]:
+            raise BadMove("The seats just changed. Look again and try once more.")
+        del seats[seat]
+        room.seats = seats
+        if room.host > seat:
+            room.host -= 1
+        return
     if kind == "goal":
         if action.get("goal") not in rules.GOALS:
             raise BadMove("Pick the whole world or two thirds.")
@@ -302,6 +334,17 @@ def _seat(room: DogstormRoom, token: str) -> int | None:
         if hmac.compare_digest(s["token_hash"], wanted):
             return k
     return None
+
+
+_DEVICE = re.compile(r"[A-Za-z0-9_-]{16,64}")
+
+
+def _device_token(code: str, device: str) -> str:
+    """The seat token for this browser in this room: the same on every try, and only
+    worked out by someone who has the browser's own key."""
+    key = base_settings().secret_key.encode()
+    msg = f"dogstorm-seat:{code}:{device}".encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 
 def _touch(room: DogstormRoom) -> None:
