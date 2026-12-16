@@ -211,7 +211,7 @@ def test_board_meeting_week_summarises_feedback_for_the_board_only(db, people, f
     wr.run_if_due(db, now=MONDAY)
     mails = _mails(db)
     # Every board member gets it, todos or not; management gets its usual email.
-    managers = {"office@management.example", "m@example.com"}
+    managers = {"m@example.com"}
     assert set(mails) == {"b1@example.com", "a1@example.com"} | managers
     board = mails["b1@example.com"]
     assert board.subject == "Board meeting Thursday: owners' feedback"

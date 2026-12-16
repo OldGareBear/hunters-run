@@ -29,6 +29,7 @@ from app.models import Automation, AutomationRun, as_utc
 from app.permissions import Perm, has_perm
 from app.services import automation_reads as reads
 from app.services import automations as svc
+from app.services import management
 from app.services import scheduled_automations as scheduled
 from app.services import starter_automations as starters
 from app.services.reservations import tz
@@ -100,6 +101,9 @@ class AutomationView:
     does_words: str = ""
     ask: str = ""
     emails_management: bool = False
+    # Whether it would email management at all: every forward does, and a scheduled one
+    # that tells management. With nobody in the Management role, it sends nothing.
+    reaches_management: bool = False
 
 
 @dataclass(frozen=True)
@@ -191,6 +195,11 @@ def _view(row: Automation, actor: Actor, runs: list[AutomationRun] | None = None
         ask=card.get("ask", ""),
         emails_management="management" in (row.recipients or [])
         and scheduled.EMAIL in (row.does or []),
+        reaches_management=not st
+        and (
+            (row.trigger or "email") == "email"
+            or ("management" in (row.recipients or []) and scheduled.EMAIL in (row.does or []))
+        ),
     )
 
 
@@ -217,6 +226,14 @@ def everything(db: Session, actor: Actor) -> tuple[AutomationView, ...]:
     order = {svc.ON: 0, svc.DRAFT: 1, svc.PAUSED: 2, svc.OFF: 3}
     rows = db.scalars(select(Automation).order_by(Automation.created_at.desc())).all()
     return tuple(_view(r, actor) for r in sorted(rows, key=lambda r: order.get(r.status, 9)))
+
+
+def management_reach(db: Session, actor: Actor) -> management.Reach:
+    """Who an automation that reaches management would email right now: the people with
+    the Management role. Nobody means it sends nothing to management, and the page says so."""
+    _enabled()
+    actor.require(Perm.AUTOMATIONS_MANAGE)
+    return management.reach(db)
 
 
 def waiting(db: Session, actor: Actor) -> tuple[RunView, ...]:

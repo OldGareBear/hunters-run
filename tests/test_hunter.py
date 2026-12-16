@@ -88,6 +88,11 @@ def keyword(monkeypatch):  # the AWS default; stems words, unlike the test embed
     monkeypatch.setattr(get_settings(), "retrieval", "keyword")
 
 
+@pytest.fixture(autouse=True)
+def someone_in_management(make_user):  # so an escalation has someone to go to
+    make_user(Role.MANAGEMENT, "manager@example.com", name="Robin Lee")
+
+
 @pytest.fixture
 def fake(monkeypatch):
     holder = FakeContext()

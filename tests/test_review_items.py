@@ -31,7 +31,8 @@ from app.usecases.base import NotAllowed
 
 MONDAY = datetime(2027, 3, 1, 9, tzinfo=tz())
 TODAY = MONDAY.date()
-NOTIFY = "office@management.example"  # on the management notify list in conftest
+# A management firm's office inbox, invited with the Management role where a test says so.
+NOTIFY = "office@management.example"
 
 
 def _duty(db, title, due, *, owners=("board",), repeat="none"):
@@ -105,16 +106,19 @@ def test_a_link_names_its_holder_and_item_and_cant_be_altered(db):
         links.read("nonsense")
 
 
-def test_only_staff_and_the_notify_list_hold_links(db, make_user):
+def test_only_active_staff_hold_links(db, make_user, monkeypatch):
     board = make_user(Role.BOARD, "b@example.com")
     make_user(Role.HOMEOWNER, "h@example.com")
     make_user(Role.BOARD, "gone@example.com", active=False)
     assert links.holder(db, "B@example.com").user.id == board.id
-    assert links.holder(db, NOTIFY).user is None
+    # An address with no account holds nothing, even one the old setting named.
+    monkeypatch.setenv("MANAGEMENT_NOTIFY_EMAILS", NOTIFY)
+    assert links.holder(db, NOTIFY) is None
+    office = make_user(Role.MANAGEMENT, NOTIFY, name="Front Office")
+    assert links.holder(db, NOTIFY).user.id == office.id
     assert links.holder(db, "h@example.com") is None
     assert links.holder(db, "gone@example.com") is None
     assert links.holder(db, "stranger@example.com") is None
-    assert links.choices(links.holder(db, NOTIFY), links.SUGGESTION) == ("done",)
     assert links.choices(links.holder(db, board.email), links.SUGGESTION) == (
         "done",
         "add",
@@ -126,7 +130,8 @@ def test_only_staff_and_the_notify_list_hold_links(db, make_user):
 # --- closing a calendar duty from the email -------------------------------------------
 
 
-def test_a_notify_address_marks_a_duty_done_with_a_note(db, client):
+def test_management_marks_a_duty_done_with_a_note(db, client, make_user):
+    office = make_user(Role.MANAGEMENT, NOTIFY, name="Front Office")
     duty = _duty(db, "Hazardous tree notices", date.today() + timedelta(days=3))
     path = _path(NOTIFY, links.DUTY, duty.id, duty.first_due)
 
@@ -139,15 +144,15 @@ def test_a_notify_address_marks_a_duty_done_with_a_note(db, client):
     page = client.post_form(path, {"choice": "done", "note": note})
     assert page.status_code == 200 and "Marked done" in page.text
     row = db.scalar(select(DutyInstance))
-    assert row.due == duty.first_due and row.completed_by_id is None
-    assert row.completed_by_email == NOTIFY and row.note == note
+    assert row.due == duty.first_due and row.completed_by_id == office.id
+    assert row.note == note
     entry = db.scalar(select(AuditLog).where(AuditLog.action == "duty.done"))
     assert entry.details["by"] == NOTIFY and entry.details["via"] == "review email"
 
     again = client.post_form(path, {"choice": "done"})
     assert "already" in again.text
     assert len(db.scalars(select(DutyInstance)).all()) == 1
-    assert NOTIFY in client.get(path).text and note in client.get(path).text
+    assert "Front Office" in client.get(path).text and note in client.get(path).text
 
 
 def test_a_link_stops_working_when_its_holder_leaves(db, client, make_user):
@@ -213,19 +218,19 @@ def test_a_board_member_can_add_or_reject_from_the_email(db, make_user):
     assert drop.status == "dismissed" and drop.decision_note == "Done 2025"
 
 
-def test_a_notify_address_can_only_mark_a_suggestion_done(db, client):
+def test_an_address_with_no_account_cant_use_a_link(db, client):
     row = _suggestion(db)
     path = _path(NOTIFY, links.SUGGESTION, row.id)
     with pytest.raises(NotAllowed):
-        cases.act(db, path.rsplit("/", 1)[1], "reject")
-    page = client.get(path)
-    assert "Mark done" in page.text and "Not needed" not in page.text
-    assert client.post_form(path, {"choice": "done"}).status_code == 200
+        cases.act(db, path.rsplit("/", 1)[1], "done")
+    assert client.get(path).status_code == 403
+    assert client.post_form(path, {"choice": "done"}).status_code == 403
     db.expire_all()
-    assert row.status == "added" and row.decided_by_email == NOTIFY
+    assert row.status == "open"
 
 
-def test_a_notify_address_cant_see_a_board_only_suggestion(db, client):
+def test_management_cant_see_a_board_only_suggestion(db, client, make_user):
+    make_user(Role.MANAGEMENT, NOTIFY, name="Front Office")
     secret = _minutes(db, "Executive session minutes", "x", met=TODAY, roles=(Role.BOARD,))
     row = _suggestion(db, doc_ids=[secret.id])
     assert client.get(_path(NOTIFY, links.SUGGESTION, row.id)).status_code == 404
@@ -266,7 +271,7 @@ def _key(prompt, text):
 
 
 def _staff(prompt):
-    return [_key(prompt, "Morgan ("), _key(prompt, f"{NOTIFY} (")]
+    return [_key(prompt, "Morgan (")]
 
 
 def _doc_key(prompt, title):
@@ -306,16 +311,15 @@ def test_an_item_from_minutes_becomes_a_suggestion_with_links(db, make_user, rev
              met=TODAY - timedelta(days=10))  # fmt: skip
 
     reviewer(_from_minutes)
-    assert wr.run_if_due(db, now=MONDAY) == 2  # Morgan and the notify address
+    assert wr.run_if_due(db, now=MONDAY) == 1  # Morgan, the one person in management
     row = db.scalar(select(DutySuggestion))
     assert row.title == "Send the tree removal notices" and row.source == "minutes"
-    assert row.status == "open" and row.owners == ["mgr@example.com", "management"]
+    assert row.status == "open" and row.owners == ["mgr@example.com"]
 
     mails = {m.to_email: m for m in db.scalars(select(EmailMessage))}
-    office = _links(mails[NOTIFY].text_body)
-    assert len(office) == 1 and "do=done" in office[0]  # done only, no account
+    assert set(mails) == {"mgr@example.com"}
     assert len(_links(mails["mgr@example.com"].text_body)) == 3  # done, add, reject
-    assert "Mark done:" in mails[NOTIFY].text_body
+    assert "Mark done:" in mails["mgr@example.com"].text_body
 
 
 def test_a_closed_item_doesnt_come_back(db, make_user, reviewer):
@@ -323,7 +327,7 @@ def test_a_closed_item_doesnt_come_back(db, make_user, reviewer):
     minutes = _minutes(db, "Board meeting minutes, February", "Management to send tree notices.",
                        met=TODAY - timedelta(days=10))  # fmt: skip
     row = _suggestion(db, doc_ids=[minutes.id])
-    cases.act(db, links.make(NOTIFY, links.SUGGESTION, row.id), "done", note="August.")
+    cases.act(db, links.make("mgr@example.com", links.SUGGESTION, row.id), "done", note="August.")
 
     fake = reviewer(_from_minutes)
     assert wr.run_if_due(db, now=MONDAY) == 0
@@ -342,7 +346,7 @@ def test_an_open_suggestion_is_the_item_and_isnt_made_twice(db, make_user, revie
         return {"actions": [_act(suggested_item=_key(prompt, row.title), title="Tree notices")]}
 
     reviewer(answer)
-    assert wr.run_if_due(db, now=MONDAY) == 2
+    assert wr.run_if_due(db, now=MONDAY) == 1  # Morgan
     found = select(DutySuggestion).where(DutySuggestion.source.in_(ds.ACTION_SOURCES))
     assert len(db.scalars(found).all()) == 1
     review = db.scalar(select(WeeklyReview))

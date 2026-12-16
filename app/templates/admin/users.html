@@ -2,6 +2,11 @@
 {% block title %}People{% endblock %}
 {% block content %}
 <h1>People</h1>
+<section class="card">
+  <h2>Management</h2>
+  <p class="muted small">The management company is on the portal like anyone else: invite the property manager, and anyone else at the firm who should hear from the community, with the Management role. They get everything the portal sends to management, and see what management may see.</p>
+  {% include "_management_reach.html" %}
+</section>
 {% if invite_roles %}
 <section class="card">
   <h2>Invite someone</h2>

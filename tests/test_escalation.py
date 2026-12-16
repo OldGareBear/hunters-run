@@ -31,7 +31,7 @@ def test_one_email_to_management_with_the_asker_copied(client_for, make_user, ou
     assert resp.status_code == 303 and resp.headers["location"] == f"/chat/{conv_id}"
     assert len(outbox) == 1
     mail = outbox[0]
-    assert mail.to == "manager@example.com, office@management.example"
+    assert mail.to == "manager@example.com"  # the active people with the Management role
     assert mail.cc == "owner@example.com" and mail.reply_to == "owner@example.com"
     assert mail.subject.startswith("HOA Portal: Hot tub (from ")
     assert "Rear patio" in mail.text
@@ -48,7 +48,9 @@ def test_one_email_to_management_with_the_asker_copied(client_for, make_user, ou
     assert "Hot tub" not in str(entry.details)
 
 
-def test_ask_management_without_a_conversation(client_for, outbox):
+def test_ask_management_without_a_conversation(client_for, make_user, outbox):
+    # A firm's shared office inbox can be invited as one of its people.
+    make_user(Role.MANAGEMENT, "office@management.example")
     owner = client_for(Role.HOMEOWNER, "owner@example.com")
     assert owner.get("/ask-management").status_code == 200
     resp = owner.post_form("/ask-management", {"subject": "Streetlight out", "details": "By 12"})
@@ -65,8 +67,9 @@ def test_subject_is_required(client_for, outbox):
     assert not outbox
 
 
-def test_daily_limit(client_for, outbox, monkeypatch):
+def test_daily_limit(client_for, make_user, outbox, monkeypatch):
     monkeypatch.setattr(get_settings(), "escalations_per_day", 2)
+    make_user(Role.MANAGEMENT, "manager@example.com")
     owner = client_for(Role.HOMEOWNER, "owner@example.com")
     for i in range(2):
         assert owner.post_form("/ask-management", {"subject": f"q{i}"}).status_code == 303
@@ -78,12 +81,34 @@ def test_daily_limit(client_for, outbox, monkeypatch):
     assert other.post_form("/ask-management", {"subject": "q"}).status_code == 303
 
 
-def test_no_management_address_is_an_error_not_a_lost_message(client_for, outbox, monkeypatch):
-    monkeypatch.setattr(get_settings(), "management_notify_emails", "")
+def test_nobody_in_management_is_said_plainly_not_a_lost_message(client_for, make_user, outbox):
+    make_user(Role.MANAGEMENT, "gone@example.com", active=False)  # deactivated doesn't count
     owner = client_for(Role.HOMEOWNER, "owner@example.com")
+    form = owner.get("/ask-management")
+    assert "Management isn't on the portal yet" in form.text
+    assert "Send to management" not in form.text  # no form to fill in for nothing
+    assert "People page" not in form.text  # that hint is for people who can invite
     resp = owner.post_form("/ask-management", {"subject": "Gate code"})
-    assert resp.status_code == 400 and "an address for management" in resp.text
+    assert resp.status_code == 400 and "Management isn't on the portal yet" in resp.text
     assert not outbox
+
+
+def test_the_management_role_is_who_management_is(db, make_user, monkeypatch):
+    """There's no address for management in the settings: an old one set anyway is ignored."""
+    from app.services import management
+
+    monkeypatch.setenv("MANAGEMENT_NOTIFY_EMAILS", "placeholder@example.com")
+    assert management.addresses(db) == [] and management.reach(db).nobody
+    make_user(Role.MANAGEMENT, "Pm@Firm.example", name="Robin Lee")
+    make_user(Role.MANAGEMENT, "office@firm.example", name="Front Office")
+    make_user(Role.BOARD, "board@example.com")
+    assert management.addresses(db) == ["office@firm.example", "pm@firm.example"]
+    reach = management.reach(db)
+    assert reach.words == (
+        "Email to management goes to Robin Lee (Pm@Firm.example) and Front Office "
+        "(office@firm.example)."
+    )
+    assert not hasattr(get_settings(), "management_notify_emails")
 
 
 def test_cannot_escalate_someone_elses_conversation(client_for, outbox):
@@ -101,7 +126,8 @@ def test_management_cannot_send_to_itself(client_for):
     assert mgr.post_form("/ask-management", {"subject": "x"}).status_code == 403
 
 
-def test_email_copies_only_the_questions(client_for, docs, llm, outbox):
+def test_email_copies_only_the_questions(client_for, make_user, docs, llm, outbox):
+    make_user(Role.MANAGEMENT, "manager@example.com")
     board = client_for(Role.BOARD, "board@example.com")
     conv_id = _ask(board, "What did the board decide about the Lot 7 attorney?")
     assert "Executive minutes" in board.get(f"/chat/{conv_id}").text  # the answer cites it

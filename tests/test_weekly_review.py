@@ -164,11 +164,11 @@ def test_plain_version_sends_required_duties_to_their_usual_owners(db, make_user
     )
     _duty(db, "Tree work", TODAY + timedelta(days=12))  # not required: plain skips it
 
-    assert wr.run_if_due(db, now=MONDAY) == 3  # Pat, the management user, the notify inbox
+    assert wr.run_if_due(db, now=MONDAY) == 2  # Pat and the management user
     mails = {m.to_email: m for m in _mails(db)}
-    assert set(mails) == {"b1@example.com", "m@example.com", "office@management.example"}
+    assert set(mails) == {"b1@example.com", "m@example.com"}
     review = db.scalar(select(WeeklyReview))
-    assert review.status == "sent" and review.mode == "plain" and review.emails == 3
+    assert review.status == "sent" and review.mode == "plain" and review.emails == 2
     assert "offline" in review.note
     pat = next(r for r in review.items if r["email"] == b1.email)
     assert [i["title"] for i in pat["items"]] == ["Draft budget"]
@@ -179,7 +179,7 @@ def test_plain_version_sends_required_duties_to_their_usual_owners(db, make_user
     assert wr.run_if_due(db, now=MONDAY + timedelta(hours=3)) == 0
     assert wr.run_if_due(db, now=MONDAY + timedelta(days=2)) == 0
     sent = db.scalars(select(AuditLog).where(AuditLog.action == "weekly_review.sent")).all()
-    assert len(sent) == 3
+    assert len(sent) == 2  # one for each person emailed
 
 
 def test_email_bodies_are_not_kept_after_sending(db, make_user):
@@ -271,7 +271,7 @@ def test_assistant_actions_are_checked_and_kept_to_their_audience(db, make_user,
                     _act(
                         documents=[_key(prompt, 'title="Legal advice')],
                         title="Lawsuit",
-                        owners=["n0"],  # the management inbox isn't a board choice
+                        owners=["u999"],  # not an id it was given
                     ),
                 ]
             }
@@ -288,7 +288,7 @@ def test_assistant_actions_are_checked_and_kept_to_their_audience(db, make_user,
         }
 
     fake = reviewer(answer)
-    assert wr.run_if_due(db, now=MONDAY) == 4
+    assert wr.run_if_due(db, now=MONDAY) == 3
 
     # Each audience only saw what it may read, and only its own people.
     board_prompt, mgmt_prompt = fake.prompts["board"], fake.prompts["management"]
@@ -304,7 +304,6 @@ def test_assistant_actions_are_checked_and_kept_to_their_audience(db, make_user,
         "pat@example.com",
         "sam@example.com",
         "mgr@example.com",
-        "office@management.example",
     }
     review = db.scalar(select(WeeklyReview))
     assert review.mode == "model"
@@ -313,7 +312,6 @@ def test_assistant_actions_are_checked_and_kept_to_their_audience(db, make_user,
     assert items["sam@example.com"] == ["A thing"]  # the gutters
     # The forgotten hard deadline was added for its usual owners, management.
     assert items["mgr@example.com"] == ["Pool permit", "Pool contract notice"]
-    assert items["office@management.example"] == ["Pool permit"]
     pat_items = next(r for r in review.items if r["email"] == pat.email)["items"]
     assert "evil" not in pat_items[0]["action"] and "555" not in pat_items[0]["action"]
     assert pat_items[0]["documents"] == [minutes.title]

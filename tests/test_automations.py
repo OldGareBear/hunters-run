@@ -189,7 +189,7 @@ def test_first_forwards_wait_for_the_board_then_go_to_management(db, fake):
     auto.approve(db, run, bea)
     (fwd,) = _forwards(db)
     assert fwd.subject == "Hunter's Run: Fwd: Holiday garbage schedule"
-    assert fwd.to_email == "manager@example.com, office@management.example"
+    assert fwd.to_email == "manager@example.com"  # the people with the Management role
     assert "Please send this to all owners." in fwd.text_body
     assert QUOTE in fwd.text_body and "village.example.gov/agenda" in fwd.text_body
     assert "unsubscribe" not in fwd.text_body.lower() and "list-manage" not in fwd.text_body

@@ -3,20 +3,20 @@
 Every item in the review is a calendar duty or a suggested duty (see
 app/services/weekly_review.py). Under each one the email has a link that only works for
 the person it was sent to, so a manager reading it on a phone can say "already done"
-where they read it, including someone on the management notify list who has no account.
+where they read it.
 
 What a link may do:
 
 - A calendar duty: mark that due date done, with an optional note.
 - A suggested duty: mark it done (it goes on the calendar as a one-time duty, marked
-  done), and, for people who keep the calendar (board, admins and management with an
-  account), add it to the calendar or reject it.
+  done), and, for people who keep the calendar (board, admins and management), add it to
+  the calendar or reject it.
 
 How it's kept safe:
 
 - A link is signed and names the community, the person's address, and the item. It
-  stops working after LINK_DAYS, or once that address is no longer on the board, among
-  the admins, in management or on the management notify list.
+  stops working after LINK_DAYS, or once that address is no longer an active account on
+  the board, among the admins or in management.
 - Opening a link changes nothing: it shows a page with a button. Mail scanners that
   follow links (Outlook's Safe Links, for one) can't mark anything done.
 - Every change is in the audit log with the address it came from, and can be undone on
@@ -33,7 +33,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import base_settings, get_settings
-from app.models import Document, DocumentAccess, DutySuggestion, InboundEmail, User
+from app.models import DutySuggestion, User
 from app.permissions import Perm, Role, has_perm
 from app.tenancy import require_community
 
@@ -57,7 +57,7 @@ class Link:
 
 @dataclass(frozen=True)
 class Holder:
-    """Whoever the link was sent to: an account, or a management notify address."""
+    """Whoever the link was sent to: an active board, admin or management account."""
 
     email: str
     role: str
@@ -110,9 +110,6 @@ def holder(db: Session, email: str) -> Holder | None:
     if user is not None:
         if user.is_active and user.role in STAFF_ROLES:
             return Holder(email, user.role, user)
-        return None
-    if email.lower() in {e.lower() for e in get_settings().management_notify_list}:
-        return Holder(email, Role.MANAGEMENT.value, None)
     return None
 
 
@@ -129,21 +126,6 @@ def may_see(db: Session, who: Holder, suggestion: DutySuggestion) -> bool:
     """Whether this person may see what a suggestion rests on."""
     from app.services import duty_suggestions
 
-    if who.user is not None:
-        return duty_suggestions.may_see(who.user, suggestion, db)
-    # A notify address reads what management may read, and members' emails only.
-    found = [suggestion.review_doc_id] if suggestion.review_doc_id else []
-    for doc_id in [*(suggestion.doc_ids or []), *found]:
-        doc = db.get(Document, doc_id)
-        if doc is None or not db.scalar(
-            select(DocumentAccess.document_id).where(
-                DocumentAccess.document_id == doc_id,
-                DocumentAccess.role == Role.MANAGEMENT.value,
-            )
-        ):
-            return False
-    for email_id in suggestion.email_ids or []:
-        email = db.get(InboundEmail, email_id)
-        if email is None or email.audience != "all" or not email.from_staff:
-            return False
-    return True
+    if who.user is None:  # links are only ever held by accounts
+        return False
+    return duty_suggestions.may_see(who.user, suggestion, db)

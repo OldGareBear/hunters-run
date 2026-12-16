@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import Duty, DutySuggestion, Poll, as_utc
 from app.permissions import Role
-from app.services import board_meetings, inbound_email
+from app.services import board_meetings, inbound_email, management
 from app.services import weekly_review as review
 from app.services.duties import marked, open_dates, overdue_dates
 from app.services.reservations import tz
@@ -79,8 +79,7 @@ def role_for(recipients: list[str]) -> Role:
     return Role.MANAGEMENT if MANAGEMENT in recipients else Role.BOARD
 
 
-def _management_owned(duty: Duty) -> bool:
-    mgmt = {e.lower() for e in get_settings().management_notify_list}
+def _management_owned(duty: Duty, mgmt: set[str]) -> bool:
     for hint in duty.owners or []:
         if hint == Role.MANAGEMENT.value or hint.lower() in mgmt:
             return True
@@ -92,8 +91,9 @@ def _calendar_todos(db: Session, role: Role, now: datetime) -> list[tuple[str, s
     done = marked(db)
     start, end = today + timedelta(days=1), today + timedelta(days=LOOKAHEAD_DAYS)
     rows: list[tuple[date, str]] = []
+    mgmt = management.address_set(db) if role == Role.MANAGEMENT else set()
     for duty in db.scalars(select(Duty).order_by(Duty.id)):
-        if role == Role.MANAGEMENT and not _management_owned(duty):
+        if role == Role.MANAGEMENT and not _management_owned(duty, mgmt):
             continue
         mine = done.get(duty.id, {})
         for due in overdue_dates(duty, mine, today):
