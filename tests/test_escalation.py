@@ -126,7 +126,8 @@ def test_management_cannot_send_to_itself(client_for):
     assert mgr.post_form("/ask-management", {"subject": "x"}).status_code == 403
 
 
-def test_email_copies_only_the_questions(client_for, docs, llm, outbox):
+def test_email_copies_only_the_questions(client_for, make_user, docs, llm, outbox):
+    make_user(Role.MANAGEMENT, "manager@example.com")
     board = client_for(Role.BOARD, "board@example.com")
     conv_id = _ask(board, "What did the board decide about the Lot 7 attorney?")
     assert "Executive minutes" in board.get(f"/chat/{conv_id}").text  # the answer cites it

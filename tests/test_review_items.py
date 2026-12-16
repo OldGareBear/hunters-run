@@ -346,7 +346,7 @@ def test_an_open_suggestion_is_the_item_and_isnt_made_twice(db, make_user, revie
         return {"actions": [_act(suggested_item=_key(prompt, row.title), title="Tree notices")]}
 
     reviewer(answer)
-    assert wr.run_if_due(db, now=MONDAY) == 2
+    assert wr.run_if_due(db, now=MONDAY) == 1  # Morgan
     found = select(DutySuggestion).where(DutySuggestion.source.in_(ds.ACTION_SOURCES))
     assert len(db.scalars(found).all()) == 1
     review = db.scalar(select(WeeklyReview))

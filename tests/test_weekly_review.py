@@ -179,7 +179,7 @@ def test_plain_version_sends_required_duties_to_their_usual_owners(db, make_user
     assert wr.run_if_due(db, now=MONDAY + timedelta(hours=3)) == 0
     assert wr.run_if_due(db, now=MONDAY + timedelta(days=2)) == 0
     sent = db.scalars(select(AuditLog).where(AuditLog.action == "weekly_review.sent")).all()
-    assert len(sent) == 3
+    assert len(sent) == 2  # one for each person emailed
 
 
 def test_email_bodies_are_not_kept_after_sending(db, make_user):
