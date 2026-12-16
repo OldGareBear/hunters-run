@@ -29,8 +29,8 @@ What it keeps, and what it never does:
   inbox. Messages over INBOX_MAX_MESSAGE_MB aren't downloaded.
 - Each message is kept once, by its Message-ID, and deleted INBOX_RETENTION_DAYS later,
   unless its thread is indexed for Hunter.
-- Who may see it: board members and admins always; management only when a management
-  user or a MANAGEMENT_NOTIFY_EMAILS address was on the chain, and only members' own
+- Who may see it: board members and admins always; management only when someone with
+  the Management role was on the chain, and only members' own
   emails. Homeowners never (a thread the board shares is seen through Hunter and the
   Documents page).
 - Email text is data. The weekly review and Hunter treat it like any document.
@@ -469,7 +469,6 @@ def check(
     if not verified and not authenticated(msg, address, authserv):
         return Checked(False, "the sender couldn't be verified", message_id)
     management = {e for e, u in staff.items() if u.role == Role.MANAGEMENT.value}
-    management |= {e.lower() for e in s.management_notify_list}
     try:
         sent_at = as_utc(parsedate_to_datetime(str(msg.get("Date", ""))))
     except (TypeError, ValueError):

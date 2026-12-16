@@ -53,9 +53,10 @@ def test_email_to_a_management_user_carries_the_prefix(db, make_user, monkeypatc
     assert _send(db, "Manager@Example.com") == "Hunter's Run: Holiday refuse schedule"
 
 
-def test_management_on_cc_or_the_notify_list_counts(db, make_user, monkeypatch):
+def test_management_on_to_or_cc_counts(db, make_user, monkeypatch):
     monkeypatch.setattr(get_settings(), "management_subject_prefix", "Hunter's Run")
     make_user(Role.BOARD, "board@example.com")
+    make_user(Role.MANAGEMENT, "office@management.example")
     assert _send(db, "board@example.com", cc="office@management.example").startswith(
         "Hunter's Run: "
     )
@@ -68,9 +69,13 @@ def test_email_without_management_has_no_prefix(db, make_user, monkeypatch):
     make_user(Role.MANAGEMENT, "gone@example.com", active=False)
     assert _send(db, "board@example.com") == "Holiday refuse schedule"
     assert _send(db, "gone@example.com") == "Holiday refuse schedule"
+    # Nor does an address no one in the Management role has, whatever the old setting said.
+    monkeypatch.setenv("MANAGEMENT_NOTIFY_EMAILS", "office@management.example")
+    assert _send(db, "office@management.example") == "Holiday refuse schedule"
 
 
-def test_prefix_defaults_to_the_community_name(db, monkeypatch):
+def test_prefix_defaults_to_the_community_name(db, make_user, monkeypatch):
+    make_user(Role.MANAGEMENT, "office@management.example")
     monkeypatch.setattr(get_settings(), "management_subject_prefix", "")
     monkeypatch.setattr(get_settings(), "hoa_name", "Birch Grove")
     assert _send(db, "office@management.example") == "Birch Grove: Holiday refuse schedule"

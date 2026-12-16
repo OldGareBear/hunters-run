@@ -167,7 +167,6 @@ gh variable set AWS_DEPLOY_ROLE_ARN --body arn:aws:iam::123456789012:role/github
 gh variable set TF_STATE_BUCKET --body hoa-portal-tfstate-123456789012
 gh variable set HOA_NAME --body "Your HOA name"
 gh variable set EMAIL_FROM --body "Your HOA <yourhoa@gmail.com>"
-gh variable set MANAGEMENT_NOTIFY_EMAILS --body "office@yourmanagementcompany.com"
 gh variable set MANAGEMENT_SUBJECT_PREFIX --body "Your HOA name"
 ```
 

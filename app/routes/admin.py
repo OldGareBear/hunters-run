@@ -9,7 +9,7 @@ from app.db import get_db, utcnow
 from app.models import AuditLog, Invite, User
 from app.permissions import Perm, Role, has_perm, roles_user_may_invite
 from app.security.auth import require_perm, revoke_user_sessions
-from app.services import accounts, offices
+from app.services import accounts, management, offices
 from app.web import kick_outbox, redirect, render
 
 router = APIRouter(prefix="/admin")
@@ -32,6 +32,7 @@ def users(
         office_names={o.key: o.name for o in offices.offices(db)},
         invites=invites,
         invite_roles=roles_user_may_invite(user),
+        reach=management.reach(db),
     )
 
 

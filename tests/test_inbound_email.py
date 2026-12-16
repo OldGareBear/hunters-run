@@ -162,7 +162,8 @@ def test_management_sees_only_chains_management_was_on(db, staff):
     people = ie._staff(db)
     assert ie.check(_raw(), people).audience == "board"
     assert ie.check(_raw(cc="Morgan <mgr@mgmt.example>"), people).audience == "all"
-    assert ie.check(_raw(to=f"{INBOX}, office@management.example"), people).audience == "all"
+    # An address that isn't anyone's with the Management role doesn't open a chain to it.
+    assert ie.check(_raw(to=f"{INBOX}, office@management.example"), people).audience == "board"
     assert ie.check(_raw("mgr@mgmt.example"), people).audience == "all"
 
 

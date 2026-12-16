@@ -67,11 +67,10 @@ def test_secrets_are_sealed_and_bound_to_their_row():
 
 def test_another_community_never_borrows_the_first_ones_mail_or_contacts(oak):
     first = base_settings()
-    assert first.management_notify_emails  # set for the tests
     with for_community(2):
         s = get_settings()
         assert (s.smtp_username, s.smtp_password) == ("board@oak.example", "oak-app-password")
-        assert s.management_notify_emails == "" and s.inbox_address == ""
+        assert s.inbox_address == ""
         assert s.email_from == type(s).model_fields["email_from"].get_default()
         assert s.secret_key == first.secret_key  # deployment-wide settings still apply
     assert get_settings().smtp_password == first.smtp_password

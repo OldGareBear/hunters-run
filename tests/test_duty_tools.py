@@ -26,7 +26,6 @@ from app.usecases import weekly_review as review
 from app.usecases.base import Actor, NotAllowed, NotFound, UseCaseError
 
 TODAY = duty_service.local_today()
-NOTIFY = "office@management.example"  # on the management notify list in conftest
 
 
 def _suggestion(db, title="Send the tree removal notices", **kw):
@@ -161,7 +160,7 @@ def staff(db, make_user):
 def test_a_preview_shows_who_would_get_what_and_sends_nothing(db, staff):
     p = review.preview(db, staff, now=MONDAY)
     sent_to = {e.to for e in p.emails}
-    assert {"mgr@example.com", NOTIFY} <= sent_to
+    assert "mgr@example.com" in sent_to
     morgan = next(e for e in p.emails if e.to == "mgr@example.com")
     assert morgan.role == "management" and morgan.subject.startswith("This week:")
     item = morgan.items[0]

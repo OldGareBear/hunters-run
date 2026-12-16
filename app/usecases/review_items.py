@@ -2,7 +2,7 @@
 
 Each item in the review is a calendar duty or a suggested duty. The link under it names
 the item and the person it was sent to (app/services/review_links.py), so whoever holds
-it, an account or a management notify address with none, can mark the item done (with
+it can mark the item done (with
 a note, such as "Notices went out to owners in August"), and people who keep the
 calendar can add a suggestion to it or reject it. Either way the record lands on the
 calendar and the suggestion list, which the review, the newsletter and Hunter all read,

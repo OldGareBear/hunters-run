@@ -22,8 +22,8 @@ What the code owns, and the assistant never decides:
 - Timing. Mail is read with the inbox, each hour (app/services/inbound_email.py). Mail
   from a watched sender is kept even when it comes from a mailing list, so the weekly
   email and Hunter can read it too; its sender must still pass SPF or DKIM.
-- Who it reaches. Forwards go only to the portal's management list (management users and
-  MANAGEMENT_NOTIFY_EMAILS), with the community's prefix on the subject. No address in
+- Who it reaches. Forwards go only to the portal's management list (the people with the
+  Management role on the People page), with the community's prefix on the subject. No address in
   what someone wrote, or in an email, ever becomes a recipient.
 - Once per email. A run is keyed by the email's Message-ID, so an email is looked at, and
   forwarded, once per automation. An amended notice is forwarded again only when its
@@ -550,9 +550,9 @@ def _sent_line(msg: Mime) -> str:
 
 
 def management_list(db: Session) -> list[str]:
-    from app.email.outbox import management_addresses
+    from app.services import management
 
-    return sorted(management_addresses(db))
+    return management.addresses(db)
 
 
 def approvers(db: Session) -> list[User]:
@@ -583,7 +583,7 @@ def send(db: Session, run: AutomationRun) -> None:
     s = get_settings()
     to = management_list(db)
     if not to:
-        _finish(run, FAILED, "There's no management address on the portal to send it to.")
+        _finish(run, FAILED, "Nobody had the Management role on the People page to send it to.")
         return
     if run.raw is None:
         _finish(run, FAILED, "The original email is no longer kept.")

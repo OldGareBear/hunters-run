@@ -147,12 +147,6 @@ variable "terms_version" {
   default     = ""
 }
 
-variable "management_notify_emails" {
-  description = "Extra addresses that get homeowners' questions to management, comma separated."
-  type        = string
-  default     = ""
-}
-
 variable "management_subject_prefix" {
   description = "What every email to the management company starts its subject with. Empty means hoa_name."
   type        = string

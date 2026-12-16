@@ -71,7 +71,11 @@ STEPS = (
         "management",
         "Management",
         "Does a management company look after your HOA? Who's your contact there?",
-        "Their questions to management go to this contact.",
+        "Invite your contact from the People page with the Management role. Owners' "
+        "questions to management, and everything else the portal sends management, go to "
+        "the people with that role.",
+        "/admin/users",
+        "People page",
     ),
     Step(
         "homeowners",

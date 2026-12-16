@@ -16,8 +16,7 @@ from app.config import get_settings
 from app.db import utcnow
 from app.email.providers import EmailSendError, OutgoingEmail, get_provider
 from app.email.subjects import with_prefix
-from app.models import EmailAttachment, EmailMessage, User
-from app.permissions import Role
+from app.models import EmailAttachment, EmailMessage
 
 log = logging.getLogger(__name__)
 
@@ -43,11 +42,10 @@ def _addresses(field: str) -> set[str]:
 
 
 def management_addresses(db: Session) -> set[str]:
-    """The management company: active management users and MANAGEMENT_NOTIFY_EMAILS."""
-    users = db.scalars(
-        select(User.email).where(User.is_active.is_(True), User.role == Role.MANAGEMENT.value)
-    )
-    return {e.lower() for e in users} | {e.lower() for e in get_settings().management_notify_list}
+    """The management company: the active people with the Management role."""
+    from app.services import management
+
+    return management.address_set(db)
 
 
 def subject_for(db: Session, subject: str, to: str, cc: str = "") -> str:

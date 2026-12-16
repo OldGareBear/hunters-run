@@ -726,8 +726,8 @@ def mark_done(
     by_email: str = "",
     note: str = "",
 ) -> DutyInstance:
-    """Mark one due date done. `by` is the person; from the weekly review email, an
-    address with no account (a management notify address) is `by_email` instead. `note`
+    """Mark one due date done. `by` is the person; `by_email` is the address the
+    weekly review email's link was sent to. `note`
     is what they said about it, if anything."""
     if not can_mark(duty, due, today):
         raise DutyError("That isn't one of this duty's due dates.")
