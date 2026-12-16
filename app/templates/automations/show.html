@@ -26,7 +26,7 @@
     <dt>Reads</dt><dd>{{ a.reads }} <span class="muted small">{{ a.reads_as }}</span></dd>
     <dt>Then</dt><dd>{{ a.does_words }}</dd>
     <dt>Asked to</dt><dd>{{ a.ask }}</dd>
-    {% if a.emails_management %}<dt>Approval</dt><dd>{% if a.approvals_left %}The next {{ a.approvals_left }} email{{ "s" if a.approvals_left != 1 }} to management wait for a board member's yes, then it sends on its own.{% else %}It sends on its own.{% endif %}</dd>{% endif %}
+    {% if a.approval %}<dt>Approval</dt><dd>{{ a.approval }}{% include "automations/_approval_hint.html" %}</dd>{% endif %}
     <dt>Never</dt><dd>Every line it writes says which record it came from, and a todo it suggests must quote the record's own words. It runs once each time it's due, emails only the portal's own board members or management list, and changes nothing else.</dd>
   </dl>
   {% if a.may_change %}
@@ -43,7 +43,7 @@
     <dt>Watches mail from</dt><dd>{{ a.senders | join(", ") }}</dd>
     <dt>Only if</dt><dd>{{ a.test }}</dd>
     <dt>Then</dt><dd>Forwards it, with its files, to management (everyone on the portal's management list), with a note that says: {{ a.note_ask }}</dd>
-    <dt>Approval</dt><dd>{% if a.approvals_left %}The next {{ a.approvals_left }} forward{{ "s" if a.approvals_left != 1 }} wait for a board member's yes, then it sends on its own.{% else %}It sends on its own.{% endif %}</dd>
+    <dt>Approval</dt><dd>{{ a.approval }}{% include "automations/_approval_hint.html" %}</dd>
     <dt>Never</dt><dd>It never forwards the same email twice, or a notice with the same dates and details as one it already sent. It sends no more than a few a day, and only to management.</dd>
   </dl>
   <div class="page-actions">

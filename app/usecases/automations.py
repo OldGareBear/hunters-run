@@ -7,7 +7,9 @@ itself, is in app/services/automations.py (mail) and app/services/scheduled_auto
 The board and management may write automations (Perm.AUTOMATIONS_MANAGE), but management
 only ones that reach management alone: one that emails the board, or suggests todos for
 it, needs the board (Perm.AUTOMATIONS_APPROVE) to write, change, turn on or off. Only the
-board approves what waits for approval.
+board approves what waits for approval, and only the board may take the approval step away
+or ask fewer times than the default (app/services/automation_approval.py): it's the board's
+check on what goes out.
 
 The portal's own automations (the weekly todo email, inferred todos, the note before
 board meetings: app/services/starter_automations.py) are listed with the rest. They reach
@@ -27,6 +29,7 @@ from app.audit import audit
 from app.config import get_settings
 from app.models import Automation, AutomationRun, as_utc
 from app.permissions import Perm, has_perm
+from app.services import automation_approval as approval
 from app.services import automation_reads as reads
 from app.services import automations as svc
 from app.services import scheduled_automations as scheduled
@@ -100,6 +103,9 @@ class AutomationView:
     does_words: str = ""
     ask: str = ""
     emails_management: bool = False
+    # The approval step, in plain words, and whether it can be changed in the words.
+    approval: str = ""
+    approval_mode: str = ""
 
 
 @dataclass(frozen=True)
@@ -166,6 +172,14 @@ def _view(row: Automation, actor: Actor, runs: list[AutomationRun] | None = None
     board_only = bool(st) or scheduled.reaches_board(row)
     may = has_perm(actor.user, Perm.AUTOMATIONS_APPROVE if board_only else Perm.AUTOMATIONS_MANAGE)
     card = scheduled.describe(row) if row.trigger == "schedule" else {}
+    emails_management = "management" in (row.recipients or []) and scheduled.EMAIL in (
+        row.does or []
+    )
+    step = ""
+    if not st and (row.trigger != "schedule" or emails_management):
+        step = approval.describe(
+            row, "email to management" if row.trigger == "schedule" else "forward"
+        )
     return AutomationView(
         id=row.id,
         name=row.name,
@@ -189,8 +203,9 @@ def _view(row: Automation, actor: Actor, runs: list[AutomationRun] | None = None
         reads_as=card.get("as", ""),
         does_words=card.get("does", ""),
         ask=card.get("ask", ""),
-        emails_management="management" in (row.recipients or [])
-        and scheduled.EMAIL in (row.does or []),
+        emails_management=emails_management,
+        approval=step,
+        approval_mode=approval.of(row).mode if step else "",
     )
 
 
@@ -255,6 +270,17 @@ def _compile(db: Session, wrote: str) -> svc.Card:
         raise UseCaseError(str(exc)) from exc
 
 
+def _may_set_approval(actor: Actor, card: svc.Card) -> None:
+    if approval.lowers_board_check(card.approval or approval.default()) and not has_perm(
+        actor.user, Perm.AUTOMATIONS_APPROVE
+    ):
+        raise UseCaseError(
+            "Only a board member can let it send without a board member's yes, or ask "
+            "fewer times than the first "
+            f"{approval.default().count}. Leave that out, and the board approves its first ones."
+        )
+
+
 def write(db: Session, actor: Actor, *, wrote: str) -> Done:
     """Turn what someone wrote into a card to check. Nothing runs until it's turned on."""
     _enabled()
@@ -262,6 +288,7 @@ def write(db: Session, actor: Actor, *, wrote: str) -> Done:
     card = _compile(db, wrote)
     if scheduled.card_reaches_board(card):
         actor.require(Perm.AUTOMATIONS_APPROVE)
+    _may_set_approval(actor, card)
     row = svc.save_draft(db, actor.user, wrote, card)
     audit(db, "automation.written", actor=actor.user, ip=actor.ip,
           target_type="automation", target_id=row.id, name=row.name)  # fmt: skip
@@ -282,6 +309,7 @@ def rewrite(db: Session, actor: Actor, automation_id: int, *, wrote: str) -> Don
     card = _compile(db, wrote)
     if scheduled.card_reaches_board(card):
         actor.require(Perm.AUTOMATIONS_APPROVE)
+    _may_set_approval(actor, card)
     svc.update_from_words(db, row, wrote, card)
     audit(db, "automation.rewritten", actor=actor.user, ip=actor.ip,
           target_type="automation", target_id=row.id, name=row.name)  # fmt: skip
