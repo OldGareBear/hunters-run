@@ -22,7 +22,7 @@ from app.db import utcnow
 from app.email.outbox import enqueue
 from app.models import RESERVATION_ACTIVE, Reservation, User
 from app.permissions import Perm, has_perm
-from app.services.escalation import management_recipients
+from app.services import management
 
 
 class ReservationError(Exception):
@@ -414,7 +414,7 @@ def book(
     db.add(r)
     db.flush()
     if pending:
-        for email in management_recipients(db):
+        for email in management.addresses(db):
             enqueue(
                 db,
                 to=email,

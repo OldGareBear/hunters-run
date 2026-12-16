@@ -22,9 +22,9 @@ What the code owns, and the assistant never decides:
   is still run within GRACE, and each time runs once (the run's key is the time).
 - What it reads, and as whom: only the sources the card names, as the narrowest group it
   reaches may see them, so nothing board-only reaches management.
-- Who it reaches: the board members on the portal, or the portal's management list (with
-  the community's prefix on the subject). Never an address from what someone wrote or
-  from a record. Owners aren't reachable yet.
+- Who it reaches: the board members on the portal, or the people with the Management role
+  on the People page (with the community's prefix on the subject). Never an address from
+  what someone wrote or from a record. Owners aren't reachable yet.
 - Approval. An automation that emails management waits for a board member's yes on its
   first AUTOMATIONS_FIRST_APPROVALS emails, like a forward.
 - What it may write. Every line must cite a record it read; a todo must quote the

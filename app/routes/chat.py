@@ -9,7 +9,7 @@ from app.models import Conversation, User
 from app.permissions import Perm, has_perm
 from app.security.auth import require_perm, require_user
 from app.services import chat as chat_service
-from app.services import chat_limits, escalation, setup
+from app.services import chat_limits, escalation, management, setup
 from app.web import kick_outbox, redirect, render
 
 router = APIRouter()
@@ -122,9 +122,19 @@ def delete_chat(conv_id: int, user: User = Depends(require_user), db: Session = 
 SENT_MESSAGE = "Sent to management. You're copied on the email, and their reply will come to you."
 
 
-def _escalation_form(request: Request, conv: Conversation | None, status: int = 200, **ctx):
+def _escalation_form(
+    request: Request, db: Session, conv: Conversation | None, status: int = 200, **ctx
+):
     questions = escalation.conversation_questions(conv) if conv else []
-    return render(request, "escalation/form.html", status, conv=conv, questions=questions, **ctx)
+    return render(
+        request,
+        "escalation/form.html",
+        status,
+        conv=conv,
+        questions=questions,
+        reach=management.reach(db),
+        **ctx,
+    )
 
 
 def _send(
@@ -140,7 +150,7 @@ def _send(
         escalation.escalate(db, user=user, subject=subject, details=details, conversation=conv)
     except escalation.EscalationError as exc:
         return _escalation_form(
-            request, conv, 400, subject=subject, details=details, error=str(exc)
+            request, db, conv, 400, subject=subject, details=details, error=str(exc)
         )
     audit(
         db,
@@ -156,8 +166,12 @@ def _send(
 
 
 @router.get("/ask-management")
-def ask_management_form(request: Request, user: User = Depends(require_perm(Perm.ASK_MANAGEMENT))):
-    return _escalation_form(request, None)
+def ask_management_form(
+    request: Request,
+    user: User = Depends(require_perm(Perm.ASK_MANAGEMENT)),
+    db: Session = Depends(get_db),
+):
+    return _escalation_form(request, db, None)
 
 
 @router.post("/ask-management")
@@ -181,7 +195,7 @@ def escalate_form(
 ):
     conv = _own_conversation(db, user, conv_id)
     last_q = next((m.content for m in reversed(conv.messages) if m.role == "user"), "")
-    return _escalation_form(request, conv, subject=chat_service.title_from(last_q))
+    return _escalation_form(request, db, conv, subject=chat_service.title_from(last_q))
 
 
 @router.post("/chat/{conv_id}/escalate")

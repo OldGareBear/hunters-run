@@ -13,6 +13,7 @@
 {% block content %}
 <h1>Weekly review</h1>
 <p class="muted">Every {{ settings().weekly_review_day | capitalize }} from {{ settings().duty_reminder_hour }}:00, the portal reviews the duty calendar and recent documents (meeting minutes above all) and emails board and management members their next best actions. Board members only see what comes from documents the board can read, and management only what management can read. This page is for admins because it shows both.</p>
+{% include "_management_reach.html" %}
 
 <section class="card">
   <h2>Preview this week</h2>

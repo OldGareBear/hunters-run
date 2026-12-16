@@ -200,7 +200,7 @@ def test_draft_submit_and_the_emailed_pdf(client_for, db, live_form, make_user, 
     assert r.status_code == 303, r.text
     db.refresh(sub)
     assert sub.status == "submitted" and sub.title == SAMPLE["title"]
-    assert sub.sent_to == "committee@example.com, manager@example.com, office@management.example"
+    assert sub.sent_to == "committee@example.com, manager@example.com"
 
     to_board, copy = outbox[-2], outbox[-1]
     assert to_board.to == sub.sent_to and to_board.reply_to == "owner@example.com"

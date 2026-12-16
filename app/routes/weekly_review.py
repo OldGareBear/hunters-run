@@ -11,7 +11,7 @@ from app.db import get_db
 from app.models import User, WeeklyReview
 from app.permissions import Perm
 from app.security.auth import require_perm
-from app.services import weekly_review
+from app.services import management, weekly_review
 from app.web import render
 
 router = APIRouter(prefix="/admin/weekly-review")
@@ -22,7 +22,9 @@ def _page(request: Request, db: Session, **ctx):
     reviews = list(
         db.scalars(select(WeeklyReview).order_by(WeeklyReview.week_start.desc()).limit(12))
     )
-    return render(request, "admin/weekly_review.html", reviews=reviews, **ctx)
+    return render(
+        request, "admin/weekly_review.html", reviews=reviews, reach=management.reach(db), **ctx
+    )
 
 
 @router.get("")

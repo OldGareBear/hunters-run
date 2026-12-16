@@ -29,7 +29,7 @@ from app.models import AuditLog, Conversation, User
 from app.permissions import Role
 from app.rag import llm as llm_module
 from app.rag.retrieval import retrieve
-from app.services import chat_limits
+from app.services import chat_limits, management
 
 log = logging.getLogger(__name__)
 
@@ -41,12 +41,8 @@ class EscalationError(Exception):
 
 
 def management_recipients(db: Session) -> list[str]:
-    users = db.scalars(
-        select(User).where(User.role == Role.MANAGEMENT.value, User.is_active.is_(True))
-    )
-    emails = {u.email for u in users}
-    emails.update(get_settings().management_notify_list)
-    return sorted(emails)
+    """Who a message to management goes to: the people with the Management role."""
+    return management.addresses(db)
 
 
 def conversation_questions(conversation: Conversation) -> list[str]:
@@ -209,8 +205,8 @@ def escalate(
     recipients = management_recipients(db)
     if not recipients:
         raise EscalationError(
-            "The portal doesn't have an address for management yet. Contact the management "
-            "office directly."
+            "Management isn't on the portal yet, so this can't be sent. Contact the "
+            "management office directly."
         )
     # A copy of the questions, taken now: the answers in the conversation may quote
     # documents management can't see.

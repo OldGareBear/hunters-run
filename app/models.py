@@ -862,8 +862,9 @@ class DutyInstance(CommunityOwned, Base):
     due: Mapped[date] = mapped_column(Date)
     completed_at: Mapped[datetime] = _ts(default=utcnow)
     completed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
-    # Marked from the weekly review email by an address with no account (a management
-    # notify address): who it was. Empty when completed_by says who.
+    # Marked from the weekly review email by an address with no account: who it was. Only
+    # older rows have one (a management address from the retired MANAGEMENT_NOTIFY_EMAILS
+    # setting); links now go only to accounts. Empty when completed_by says who.
     completed_by_email: Mapped[str] = mapped_column(String(320), default="", server_default="")
     # What they said about it, if anything ("Notices went out to owners in August").
     note: Mapped[str] = mapped_column(Text, default="", server_default="")

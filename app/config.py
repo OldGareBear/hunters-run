@@ -339,9 +339,8 @@ class Settings(BaseSettings):
     postmark_broadcast_stream: str = "broadcast"
 
     # --- Asking management --------------------------------------------------
-    # Extra addresses that get messages homeowners send to management (e.g. the
-    # management company's shared inbox), comma separated. Management users always do.
-    management_notify_emails: str = ""
+    # Who management is isn't a setting: it's the people with the Management role on the
+    # People page (app/services/management.py).
     # What every email to management starts its subject with, so a management company
     # that looks after several communities sees at once which one it's about
     # ("Hunter's Run: ..."). Empty means the community's name (HOA_NAME).
@@ -506,10 +505,6 @@ class Settings(BaseSettings):
     def dropbox_folder_map(self) -> list[tuple[str, list[str]]]:
         """(lower-cased folder path, roles), deepest folders first."""
         return parse_folder_roles(self.dropbox_folder_roles)
-
-    @property
-    def management_notify_list(self) -> list[str]:
-        return [e.strip() for e in self.management_notify_emails.split(",") if e.strip()]
 
     @property
     def management_prefix(self) -> str:
@@ -727,7 +722,6 @@ COMMUNITY_FIELDS = frozenset(
         "topbar_icon",
         "base_url",
         "hoa_timezone",
-        "management_notify_emails",
         "management_subject_prefix",
         "escalations_per_day",
         "chat_daily_limit_per_user",
@@ -772,7 +766,6 @@ NOT_INHERITED = frozenset(
         "hoa_name",
         "topbar_icon",
         "base_url",
-        "management_notify_emails",
         "management_subject_prefix",
         "email_from",
         "email_reply_to",
@@ -785,9 +778,28 @@ NOT_INHERITED = frozenset(
 )
 
 
+# Settings the portal no longer reads, and what took their place. Set anyway, they're
+# ignored, with a warning in the log at start-up so nobody thinks they still do something.
+RETIRED = {
+    "MANAGEMENT_NOTIFY_EMAILS": (
+        "management is now the people with the Management role on the People page; "
+        "invite the property manager there"
+    ),
+}
+
+
+def _warn_retired() -> None:
+    import logging
+
+    for name, instead in RETIRED.items():
+        if os.environ.get(name, "").strip():
+            logging.getLogger(__name__).warning("%s is no longer read: %s", name, instead)
+
+
 @lru_cache
 def base_settings() -> Settings:
     """The deployment's settings, before any community's own."""
+    _warn_retired()
     return Settings()
 
 

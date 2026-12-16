@@ -44,11 +44,11 @@ What is decided by code, and what by the assistant:
 Safety:
 
 - The review runs once for the board (board members and admins, with documents the
-  board can read) and once for management (management users and MANAGEMENT_NOTIFY_EMAILS,
-  with documents management can read). So board-only material can't reach management,
+  board can read) and once for management (the people with the Management role, with
+  documents management can read). So board-only material can't reach management,
   and the other way round, whatever the assistant writes.
-- Recipients are only active board, admin and management users and the management
-  notify list. The assistant picks them by id from that list; anything else is dropped.
+- Recipients are only active board, admin and management users. The assistant picks
+  them by id from that list; anything else is dropped.
   Homeowners are never included.
 - Document text is data. The assistant's answer is checked: every id it uses must be
   one it was given, links and contact details are taken out of what it writes, and
@@ -112,7 +112,7 @@ MINUTES_CATEGORY = "meetings.minutes"
 
 @dataclass
 class Person:
-    key: str  # "u12" for a user, "n0" for a management notify address
+    key: str  # "u12": the user's id
     email: str
     name: str
     role: str
@@ -275,11 +275,6 @@ def _people(db: Session) -> tuple[list[Person], list[Person]]:
         held = tuple(names[k] for k in names if k in (u.offices or []))
         person = Person(f"u{u.id}", u.email.lower(), u.display_name, u.role, u, held)
         (management if u.role == Role.MANAGEMENT.value else board).append(person)
-    taken = {p.email for p in board + management}
-    for i, email in enumerate(get_settings().management_notify_list):
-        if email.lower() not in taken:
-            taken.add(email.lower())
-            management.append(Person(f"n{i}", email.lower(), email, "management"))
     return board, management
 
 
@@ -932,8 +927,7 @@ def validate(data: dict, aud: Audience, items: list[CalendarItem], today: date) 
 
 
 def _hints(owners: list[str], persons: dict[str, Person]) -> list[str]:
-    """Who acts, as a suggestion keeps it: a member's email, or "management" for a
-    notify address."""
+    """Who acts, as a suggestion keeps it: a member's email, or "management"."""
     out = [persons[k].email if persons[k].user else Role.MANAGEMENT.value for k in owners]
     return list(dict.fromkeys(out))
 
@@ -1215,20 +1209,16 @@ def _meeting_and_feedback(
 
 def gets_feedback(person: Person) -> bool:
     """Owners' feedback on management goes to board members and administrators: never to
-    management, nor to a management notify address."""
+    management."""
     return person.user is not None and person.role in (Role.BOARD.value, Role.ADMIN.value)
 
 
 def _may_read(person: Person, doc: Document) -> bool:
-    if person.user is not None:
-        return can_view_document(person.user, doc)
-    return Role.MANAGEMENT.value in doc.role_names
+    return person.user is not None and can_view_document(person.user, doc)
 
 
 def _may_read_email(person: Person, email: InboundEmail) -> bool:
-    if person.user is not None:
-        return inbound_email.may_see(person.user, email)
-    return email.audience == "all"  # a management notify address
+    return person.user is not None and inbound_email.may_see(person.user, email)
 
 
 def _sources_of(

@@ -190,7 +190,7 @@ def test_clubhouse_requests_wait_for_management(db, owner, make_user):
     r = book(db, a, "clubhouse", party, 180, purpose="Birthday party, 25 guests")
     assert r.status == "pending"
     mails = list(db.scalars(select(EmailMessage).where(EmailMessage.kind == "reservation")))
-    assert sorted(m.to_email for m in mails) == ["manager@example.com", "office@management.example"]
+    assert sorted(m.to_email for m in mails) == ["manager@example.com"]
     assert "Birthday party" in mails[0].text_body
     # A pending request holds the time.
     assert "already booked" in refused(db, b, "clubhouse", party, 120, purpose="Meeting")
@@ -298,7 +298,7 @@ def test_clubhouse_request_and_approval_through_the_pages(client_for, db, outbox
     assert resp.status_code == 303
     r = db.scalar(select(Reservation))
     assert r.status == "pending"
-    assert {m.to for m in outbox} == {"manager@example.com", "office@management.example"}
+    assert {m.to for m in outbox} == {"manager@example.com"}
     page = mgr.get("/reservations/manage")
     assert "Graduation party" in page.text
     outbox.clear()

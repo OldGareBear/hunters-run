@@ -1,0 +1,3 @@
+{# Who an email to management reaches right now: `reach` is app.services.management.Reach. #}
+{% if reach.nobody %}<p class="notice">{{ reach.words }}{% if has_perm(user, Perm.USERS_INVITE_ANY) %} Invite the property manager on the <a href="/admin/users">People page</a> with the Management role.{% endif %}</p>
+{% else %}<p class="muted small">{{ reach.words }}</p>{% endif %}

@@ -128,9 +128,9 @@ def replace(db: Session, form: Form, data: dict) -> None:
 def recipients(db: Session, form: Form) -> list[str]:
     out = list(form.recipients or [])
     if form.notify_management:
-        from app.services.escalation import management_recipients
+        from app.services import management
 
-        out += [a for a in management_recipients(db) if a.lower() not in {x.lower() for x in out}]
+        out += [a for a in management.addresses(db) if a.lower() not in {x.lower() for x in out}]
     return out
 
 

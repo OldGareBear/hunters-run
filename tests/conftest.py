@@ -25,7 +25,6 @@ os.environ.update(
         "SECRETS_ENCRYPTION_KEY": "c2VjcmV0cy1rZXktc2VjcmV0cy1rZXktc2VjcmV0cyE=",
         "BASE_URL": "http://testserver",
         "SECRET_KEY": "test-secret-key-test-secret-key-test",
-        "MANAGEMENT_NOTIFY_EMAILS": "office@management.example",
         "TERMS_VERSION": "off",  # tests of the agree step turn it on themselves
     }
 )

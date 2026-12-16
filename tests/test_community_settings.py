@@ -27,6 +27,7 @@ def oak(db):
                 "base_url": OAK,
                 "hoa_timezone": "America/Chicago",
                 "chat_monthly_budget_usd": "3",
+                # A setting the portal no longer reads, left on the row: ignored.
                 "management_notify_emails": "office@oak.example",
             },
         )
@@ -45,7 +46,7 @@ def test_a_community_overrides_only_its_own_settings(oak):
         assert s.hoa_name == "Oak Hill HOA"  # its name
         assert (s.base_url, s.hoa_timezone) == (OAK, "America/Chicago")
         assert s.chat_monthly_budget_usd == 3.0
-        assert s.management_notify_list == ["office@oak.example"]
+        assert not hasattr(s, "management_notify_emails")
         assert s.secret_key == base_settings().secret_key  # the rest is inherited
     assert get_settings().hoa_timezone == base_settings().hoa_timezone
     assert get_settings().base_url == "http://testserver"

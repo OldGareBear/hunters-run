@@ -38,14 +38,17 @@ def _list(request: Request, user: User, db: Session, status: int = 200, **ctx):
         request, "automations/index.html", status,
         automations=_or_404(uc.everything, db, actor),
         waiting=_or_404(uc.waiting, db, actor),
+        reach=_or_404(uc.management_reach, db, actor),
         max_chars=uc.MAX_WROTE, **ctx,
     )  # fmt: skip
 
 
 def _card(request: Request, user: User, db: Session, automation_id: int, status=200, **ctx):
-    view = _or_404(uc.one, db, cases.actor(request, user), automation_id)
-    return render(request, "automations/show.html", status, a=view, max_chars=uc.MAX_WROTE,
-                  **ctx)  # fmt: skip
+    actor = cases.actor(request, user)
+    view = _or_404(uc.one, db, actor, automation_id)
+    reach = _or_404(uc.management_reach, db, actor)
+    return render(request, "automations/show.html", status, a=view, reach=reach,
+                  max_chars=uc.MAX_WROTE, **ctx)  # fmt: skip
 
 
 @router.get("")
