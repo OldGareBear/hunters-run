@@ -1,8 +1,16 @@
-"""The built-in recipes: what Hunter can prepare for a duty.
+"""Skills: the code-backed work an automation tied to a duty can use.
 
-A recipe is fixed work with a fixed list of what it may propose, so the board knows what
-it will get and Hunter can't be talked into anything else; the board's note on the duty
-steers it within that ("keep dues flat if we can"). More recipes come one at a time.
+A skill is fixed work with a fixed list of what it may propose (its packet), so the board
+knows what it will get and Hunter can't be talked into anything else. The automation
+decides when it runs, who its emails reach and how far it goes on its own; the board's
+standing note in the automation's words steers the skill within that ("keep dues flat if
+we can"). Numbers come from code, words from the model: a skill has the model read and
+write, and its own code checks the figures, adds them up and builds the files.
+
+These were the duty's "recipes" until duties and automations became one system. Each one
+also says what an automation that uses it starts as (`suggested`), so a duty given a skill
+gets the same behavior the recipe had: the budget waits for a board member's press, and
+the newsletter starts itself on each due date and emails the duty's people.
 """
 
 from __future__ import annotations
@@ -19,7 +27,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class Proposed:
-    """What a recipe made of one head start: its items (unsaved), and a line for people.
+    """What a skill made of one run: its packet's items (unsaved), and a line for people.
     `usage` holds what the model reported: model, input_tokens, output_tokens."""
 
     items: list = field(default_factory=list)
@@ -27,8 +35,8 @@ class Proposed:
     usage: list[dict] = field(default_factory=list)
 
 
-class RecipeFailed(Exception):
-    """The recipe couldn't prepare anything; the message is for the board. `usage` is
+class SkillFailed(Exception):
+    """The skill couldn't prepare anything; the message is for the board. `usage` is
     what the model used before it failed, which is still spent."""
 
     def __init__(self, message: str, usage: list[dict] | None = None):
@@ -37,21 +45,25 @@ class RecipeFailed(Exception):
 
 
 @dataclass(frozen=True)
-class Recipe:
+class Suggested:
+    """How an automation that uses a skill starts out (the duty trigger, the dial, and
+    who its emails reach); the board can change the trigger on the duty's page."""
+
+    trigger: dict  # app/services/duty_triggers.py
+    mode: str  # "ready" or "do"
+    audience: str  # "board" or "duty"
+
+
+@dataclass(frozen=True)
+class Skill:
     key: str
     name: str  # what the duty's page calls it
-    button: str  # the button that starts it
+    button: str  # the Run now button
     reads: str  # what Hunter reads, for the page
     proposes: str  # what Hunter proposes, for the page
     model: str  # "" uses HELPER_MODEL
     prepare: Callable[[Session, HeadStart, object], Proposed]
-    # Hunter starts it on its own on each due date (the worker's pass), rather than
-    # waiting for a board member's press, and prepares that due date rather than the
-    # next open one. See runs.start_due.
-    starts_itself: bool = False
-    # Its emails to the duty's own people go as soon as it's ready, with no press. Only
-    # ever to the duty's board members and administrators (see delivery.py).
-    sends_itself: bool = False
+    suggested: Suggested
 
 
 def _budget(db, head_start, model) -> Proposed:
@@ -66,10 +78,10 @@ def _newsletter(db, head_start, model) -> Proposed:
     return newsletter.prepare(db, head_start, model)
 
 
-RECIPES: dict[str, Recipe] = {
-    r.key: r
-    for r in (
-        Recipe(
+SKILLS: dict[str, Skill] = {
+    s.key: s
+    for s in (
+        Skill(
             key="budget",
             name="Draft next year's budget",
             button="Have Hunter draft the budget",
@@ -83,8 +95,9 @@ RECIPES: dict[str, Recipe] = {
             ),
             model="",
             prepare=_budget,
+            suggested=Suggested(trigger={"on": "run_now"}, mode="ready", audience="board"),
         ),
-        Recipe(
+        Skill(
             key="newsletter",
             name="Write this month's newsletter",
             button="Have Hunter write it now",
@@ -95,20 +108,19 @@ RECIPES: dict[str, Recipe] = {
             proposes=(
                 "the month's newsletter, named after this duty, as a page, with anything "
                 "that might touch someone's privacy marked to check, and emails it to this "
-                "duty's people. It starts on its own on each due date"
+                "duty's people"
             ),
             model="",
             prepare=_newsletter,
-            starts_itself=True,
-            sends_itself=True,
+            suggested=Suggested(trigger={"on": "due", "days": 0}, mode="do", audience="duty"),
         ),
     )
 }
 
 
-def get(key: str) -> Recipe | None:
-    return RECIPES.get(key)
+def get(key: str) -> Skill | None:
+    return SKILLS.get(key)
 
 
 def choices() -> list[tuple[str, str]]:
-    return [(r.key, r.name) for r in RECIPES.values()]
+    return [(s.key, s.name) for s in SKILLS.values()]

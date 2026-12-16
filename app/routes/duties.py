@@ -20,7 +20,6 @@ from app.services import action_items, duty_steps, email_index, suggestion_check
 from app.services import duties as duty_service
 from app.services import duty_suggestions as suggestions
 from app.services import offices as office_service
-from app.services.helpers import recipes as helper_recipes
 from app.usecases import automations as automation_cases
 from app.usecases import duty_steps as step_cases
 from app.usecases import head_starts as head_start_cases
@@ -194,16 +193,8 @@ def _head_start(request: Request, db: Session, duty: Duty | None) -> dict:
     user = getattr(request.state, "user", None)  # set by require_user
     if duty is None or user is None or not has_perm(user, Perm.HEAD_STARTS):
         return {}
-    from app.services.helpers import delivery, runs
-
-    today = duty_service.local_today()
-    recipe = helper_recipes.get(duty.helper_recipe)
     return {
-        "recipes": helper_recipes.RECIPES,
-        "recipe": recipe,
-        "head_start": head_start_cases.current(db, cases.actor(request, user), duty.id),
-        "next_open": runs.due_for(duty, recipe, today, duty_service.marked(db).get(duty.id)),
-        "duty_people": [delivery.name_of(u) for u in delivery.duty_people(db, duty.owners)],
+        "helper": head_start_cases.help_for(db, cases.actor(request, user), duty.id),
         "dollars_of": lambda micros: f"${micros / 1_000_000:,.2f}",
     }
 

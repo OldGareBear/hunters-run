@@ -32,7 +32,7 @@
   {% if not yours %}<p class="muted">None yet.</p>{% endif %}
   <ul>
   {% for a in yours %}
-    <li><a href="/automations/{{ a.id }}">{{ a.name }}</a> <span class="pill">{{ a.status_words }}</span></li>
+    <li><a href="/automations/{{ a.id }}">{{ a.name }}</a>{% if a.duty_title %} <span class="muted small">for {{ a.duty_title }}</span>{% endif %} <span class="pill">{{ a.status_words }}</span></li>
   {% endfor %}
   </ul>
 </section>

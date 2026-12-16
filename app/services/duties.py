@@ -728,7 +728,8 @@ def mark_done(
 ) -> DutyInstance:
     """Mark one due date done. `by` is the person; `by_email` is the address the
     weekly review email's link was sent to. `note`
-    is what they said about it, if anything."""
+    is what they said about it, if anything. Starts any automation of the same job
+    that waits for this being marked done (app/services/duty_automations.py)."""
     if not can_mark(duty, due, today):
         raise DutyError("That isn't one of this duty's due dates.")
     row = db.scalar(select(DutyInstance).where(DutyInstance.duty_id == duty.id,
@@ -742,6 +743,10 @@ def mark_done(
             note=note.strip()[:MAX_NOTE],
         )
         db.add(row)
+        db.flush()
+        from app.services import duty_automations
+
+        duty_automations.on_marked(db, duty, due)
     return row
 
 

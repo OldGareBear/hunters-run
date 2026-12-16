@@ -766,9 +766,9 @@ class Duty(CommunityOwned, Base):
         ForeignKey("duties.id", ondelete="SET NULL"), index=True
     )
     offset_days: Mapped[int | None] = mapped_column(Integer)
-    # What Hunter can prepare for it: one of the built-in recipes in
-    # app/services/helpers/recipes.py, or "" for none. The note is the board's own word
-    # to Hunter on it ("keep dues flat if we can"), read with every head start.
+    # No longer used: what Hunter prepared for a duty moved to an automation tied to it
+    # (Automation.duty_id, app/services/duty_automations.py) in migration 0049. Kept one
+    # release for a rollback, as remind_days was.
     helper_recipe: Mapped[str] = mapped_column(String(40), default="", server_default="")
     helper_note: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -795,8 +795,14 @@ class HeadStart(CommunityOwned, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     duty_id: Mapped[int] = mapped_column(ForeignKey("duties.id", ondelete="CASCADE"), index=True)
-    due: Mapped[date] = mapped_column(Date)  # the due date it prepares
+    due: Mapped[date] = mapped_column(Date)  # the due date it prepares (the occurrence)
+    # The skill it ran (app/services/helpers/skills.py); named recipe before skills.
     recipe: Mapped[str] = mapped_column(String(40))
+    # The automation it ran for: a head start is one run of a duty automation, and its
+    # items are that run's packet. Null only on one an automation since removed made.
+    automation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("automations.id", ondelete="SET NULL"), index=True
+    )
     # The board's note when it started: the duty's standing note, then anything added
     # for this one ("Ask Hunter to change it" adds the change wanted).
     note: Mapped[str] = mapped_column(Text, default="")
@@ -811,6 +817,7 @@ class HeadStart(CommunityOwned, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     duty: Mapped[Duty] = relationship()
+    automation: Mapped[Automation | None] = relationship()
     started_by: Mapped[User | None] = relationship()
     items: Mapped[list[HeadStartItem]] = relationship(
         back_populates="head_start", order_by="HeadStartItem.position", cascade="all, delete-orphan"
@@ -1417,7 +1424,8 @@ class Automation(CommunityOwned, Base):
     approvals_left: Mapped[int] = mapped_column(Integer, default=0)
     approval: Mapped[str] = mapped_column(String(10), default="first", server_default="first")
     approval_count: Mapped[int] = mapped_column(Integer, default=0, server_default="2")
-    # "email" (it looks at mail from `senders`) or "schedule" (it runs at set times:
+    # "email" (it looks at mail from `senders`), "duty" (tied to a duty: see below) or
+    # "schedule" (it runs at set times:
     # app/services/scheduled_automations.py). A scheduled one reads from the portal's
     # fixed list of sources (`reads`), does what `does` lists, for the groups in
     # `recipients` ("board", "management"), as `ask` says in plain words.
@@ -1429,6 +1437,16 @@ class Automation(CommunityOwned, Base):
     does: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     recipients: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     ask: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # Tied to a duty (trigger "duty", app/services/duty_automations.py): the duty, the
+    # skill it uses (app/services/helpers/skills.py) and how far it goes on its own:
+    # "ready" (get it ready: everything waits in the packet) or "do" (do it for us: its
+    # sends follow the approval rule). `schedule` then holds the duty trigger
+    # (app/services/duty_triggers.py) and `ask` the board's standing note to Hunter.
+    duty_id: Mapped[int | None] = mapped_column(
+        ForeignKey("duties.id", ondelete="SET NULL"), index=True
+    )
+    skill: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    mode: Mapped[str] = mapped_column(String(10), default="ready", server_default="ready")
     created_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
@@ -1436,6 +1454,7 @@ class Automation(CommunityOwned, Base):
     turned_on_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     created_by: Mapped[User | None] = relationship()
+    duty: Mapped[Duty | None] = relationship()
 
 
 class AutomationRun(CommunityOwned, Base):

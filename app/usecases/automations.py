@@ -11,6 +11,11 @@ board approves what waits for approval, and only the board may take the approval
 or ask fewer times than the default (app/services/automation_approval.py): it's the board's
 check on what goes out.
 
+An automation tied to a duty (trigger "duty": app/services/duty_automations.py) is
+set up on its duty's page, where its skill, note and start are chosen. Here it's listed
+with the rest, for board members only, and the board may pause or turn it off; its
+words and its runs live on its duty's page.
+
 The portal's own automations (the weekly todo email, inferred todos, the note before
 board meetings: app/services/starter_automations.py) are listed with the rest. They reach
 the board, so only the board pauses, turns off or rewrites them; their words change the
@@ -32,6 +37,7 @@ from app.permissions import Perm, has_perm
 from app.services import automation_approval as approval
 from app.services import automation_reads as reads
 from app.services import automations as svc
+from app.services import duty_automations as duty_autos
 from app.services import management
 from app.services import scheduled_automations as scheduled
 from app.services import starter_automations as starters
@@ -110,6 +116,9 @@ class AutomationView:
     # Whether it would email management at all: every forward does, and a scheduled one
     # that tells management. With nobody in the Management role, it sends nothing.
     reaches_management: bool = False
+    # One tied to a duty: the duty, set up and run on its page.
+    duty_id: int | None = None
+    duty_title: str = ""
 
 
 @dataclass(frozen=True)
@@ -171,16 +180,47 @@ def _run_view(run: AutomationRun, actor: Actor) -> RunView:
     )
 
 
-def _view(row: Automation, actor: Actor, runs: list[AutomationRun] | None = None) -> AutomationView:
+def _is_duty(row: Automation) -> bool:
+    return row.trigger == duty_autos.DUTY
+
+
+def _may_see(row: Automation, actor: Actor) -> bool:
+    """A duty's automation prepares the board's own work, so only those who see Hunter's
+    head starts (the board) see it."""
+    return not _is_duty(row) or has_perm(actor.user, Perm.HEAD_STARTS)
+
+
+def _reaches_board(row: Automation) -> bool:
+    return _is_duty(row) or scheduled.reaches_board(row)
+
+
+def _duty_card(db: Session, row: Automation) -> dict:
+    if not _is_duty(row) or db is None:
+        return {}
+    from app.services import duty_triggers
+
+    return {
+        "when": duty_triggers.describe(row.schedule or {}, duty_autos.step_title(db, row)),
+        "does": duty_autos.describe(db, row),
+        "ask": row.ask or "",
+    }
+
+
+def _view(
+    row: Automation,
+    actor: Actor,
+    runs: list[AutomationRun] | None = None,
+    db: Session | None = None,
+) -> AutomationView:
     st = starters.starter(row)
-    board_only = bool(st) or scheduled.reaches_board(row)
+    board_only = bool(st) or _reaches_board(row)
     may = has_perm(actor.user, Perm.AUTOMATIONS_APPROVE if board_only else Perm.AUTOMATIONS_MANAGE)
-    card = scheduled.describe(row) if row.trigger == "schedule" else {}
+    card = scheduled.describe(row) if row.trigger == "schedule" else _duty_card(db, row)
     emails_management = "management" in (row.recipients or []) and scheduled.EMAIL in (
         row.does or []
     )
     step = ""
-    if not st and (row.trigger != "schedule" or emails_management):
+    if not st and not _is_duty(row) and (row.trigger != "schedule" or emails_management):
         step = approval.describe(
             row, "email to management" if row.trigger == "schedule" else "forward"
         )
@@ -211,14 +251,21 @@ def _view(row: Automation, actor: Actor, runs: list[AutomationRun] | None = None
         approval=step,
         approval_mode=approval.of(row).mode if step else "",
         reaches_management=not st and ((row.trigger or "email") == "email" or emails_management),
+        duty_id=row.duty_id if _is_duty(row) else None,
+        duty_title=row.duty.title if _is_duty(row) and row.duty is not None else "",
     )
 
 
-def _get(db: Session, automation_id: int) -> Automation:
+def _get(db: Session, automation_id: int, actor: Actor | None = None) -> Automation:
     row = db.get(Automation, automation_id)
-    if row is None:
+    if row is None or (actor is not None and not _may_see(row, actor)):
         raise NotFound("There's no such automation.")
     return row
+
+
+def _not_duty(row: Automation) -> None:
+    if _is_duty(row):
+        raise UseCaseError("This one is set up on its duty's page. Change it there.")
 
 
 def _get_run(db: Session, run_id: int) -> AutomationRun:
@@ -235,8 +282,12 @@ def everything(db: Session, actor: Actor) -> tuple[AutomationView, ...]:
     starters.ensure(db)
     db.commit()
     order = {svc.ON: 0, svc.DRAFT: 1, svc.PAUSED: 2, svc.OFF: 3}
-    rows = db.scalars(select(Automation).order_by(Automation.created_at.desc())).all()
-    return tuple(_view(r, actor) for r in sorted(rows, key=lambda r: order.get(r.status, 9)))
+    rows = [
+        r
+        for r in db.scalars(select(Automation).order_by(Automation.created_at.desc())).all()
+        if _may_see(r, actor)
+    ]
+    return tuple(_view(r, actor, db=db) for r in sorted(rows, key=lambda r: order.get(r.status, 9)))
 
 
 def management_reach(db: Session, actor: Actor) -> management.Reach:
@@ -263,10 +314,12 @@ def one(db: Session, actor: Actor, automation_id: int, runs: int = 50) -> Automa
     """One automation's card, and what it did with the mail it looked at, newest first."""
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
-    row = _get(db, automation_id)
+    row = _get(db, automation_id, actor)
     if row.builtin:
         starters.ensure(db)
         db.commit()
+    if _is_duty(row):
+        return _view(row, actor, db=db)
     recent = db.scalars(
         select(AutomationRun)
         .where(AutomationRun.automation_id == row.id)
@@ -313,7 +366,8 @@ def rewrite(db: Session, actor: Actor, automation_id: int, *, wrote: str) -> Don
     """Change an automation by changing its words. One that was on waits for a new yes."""
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
-    row = _get(db, automation_id)
+    row = _get(db, automation_id, actor)
+    _not_duty(row)
     if row.builtin:
         return _rewrite_starter(db, actor, row, wrote)
     if scheduled.reaches_board(row):
@@ -352,9 +406,11 @@ def set_status(db: Session, actor: Actor, automation_id: int, *, status: str) ->
     """Turn it on, pause it, or turn it off."""
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
-    row = _get(db, automation_id)
-    if row.builtin or scheduled.reaches_board(row):
+    row = _get(db, automation_id, actor)
+    if row.builtin or _reaches_board(row):
         actor.require(Perm.AUTOMATIONS_APPROVE)
+    if _is_duty(row) and status == svc.ON and row.duty_id is None:
+        raise UseCaseError("Its duty was deleted, so there's nothing for it to prepare.")
     try:
         if row.builtin:
             starters.set_status(db, row, status)
@@ -365,7 +421,7 @@ def set_status(db: Session, actor: Actor, automation_id: int, *, status: str) ->
     audit(db, f"automation.{status}", actor=actor.user, ip=actor.ip,
           target_type="automation", target_id=row.id)  # fmt: skip
     db.commit()
-    if row.builtin:
+    if row.builtin or _is_duty(row):
         return Done(STARTER_WORDS[status], row.id)
     if row.trigger == "schedule":
         when = scheduled.describe_schedule(row.schedule or {}).lower()
@@ -387,7 +443,8 @@ def try_it(db: Session, actor: Actor, automation_id: int) -> tuple[TrialView, ..
     """What it would do with the latest mail the portal kept from its senders. Sends nothing."""
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
-    row = _get(db, automation_id)
+    row = _get(db, automation_id, actor)
+    _not_duty(row)
     if row.builtin or row.trigger == "schedule":
         raise UseCaseError("This one doesn't read mail, so there's nothing to try it on.")
     try:
@@ -432,7 +489,8 @@ def preview(db: Session, actor: Actor, automation_id: int) -> PreviewView:
     """What a scheduled one would send and suggest if it ran now. Sends and saves nothing."""
     _enabled()
     actor.require(Perm.AUTOMATIONS_MANAGE)
-    row = _get(db, automation_id)
+    row = _get(db, automation_id, actor)
+    _not_duty(row)
     if row.trigger != "schedule":
         raise UseCaseError("This one runs when mail comes in. Try it on recent mail instead.")
     if scheduled.reaches_board(row):

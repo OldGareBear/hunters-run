@@ -20,6 +20,23 @@
     {% if a.status != "off" %}<form method="post" action="/automations/{{ a.id }}/off" class="inline" data-confirm="Turn this off? It stops until someone turns it back on.">{{ csrf_input(request) }}<button class="link danger">Turn off</button></form>{% endif %}
   </div>
   {% else %}<p class="muted small">Only the board can change this one.</p>{% endif %}
+  {% elif a.trigger == "duty" %}
+  <h2>What it does</h2>
+  <dl class="automation-card">
+    <dt>For</dt><dd>{% if a.duty_id %}<a href="/duties/{{ a.duty_id }}#head-start">{{ a.duty_title }}</a>{% else %}A duty that was deleted{% endif %}</dd>
+    <dt>When</dt><dd>{{ a.when }}</dd>
+    <dt>Then</dt><dd>{{ a.does_words }}</dd>
+    {% if a.ask %}<dt>The board's note</dt><dd>{{ a.ask }}</dd>{% endif %}
+    <dt>Never</dt><dd>It prepares each due date once, never marks the duty done, and emails only the board or the duty's own board members, never owners.</dd>
+  </dl>
+  {% if a.may_change %}
+  <div class="page-actions">
+    {% if a.status != "on" and a.duty_id %}<form method="post" action="/automations/{{ a.id }}/on" class="inline">{{ csrf_input(request) }}<button class="primary">Turn it on</button></form>{% endif %}
+    {% if a.status == "on" %}<form method="post" action="/automations/{{ a.id }}/paused" class="inline">{{ csrf_input(request) }}<button>Pause</button></form>{% endif %}
+    {% if a.status != "off" %}<form method="post" action="/automations/{{ a.id }}/off" class="inline" data-confirm="Turn this off? Hunter stops preparing this duty until someone turns it back on.">{{ csrf_input(request) }}<button class="link danger">Turn off</button></form>{% endif %}
+  </div>
+  {% endif %}
+  {% if a.duty_id %}<p class="muted small">Change what it prepares, its note or when it starts, and see what it prepared, on <a href="/duties/{{ a.duty_id }}#head-start">its duty's page</a>.</p>{% endif %}
   {% elif a.trigger == "schedule" %}
   <h2>What it will do</h2>
   <dl class="automation-card">
@@ -76,7 +93,7 @@
   {% endfor %}
 </section>
 {% endif %}
-{% if a.may_change %}
+{% if a.may_change and a.trigger != "duty" %}
 <section class="card">
   <h2>In your words</h2>
   <p class="muted small">{% if a.builtin %}Change the words and save to change what it does, like the day, the time or what it reads. The card above shows what it does once saved.{% else %}Change the words and save to change what it does. If it's on, you'll check the new card before it runs again.{% endif %}</p>
@@ -90,7 +107,7 @@
   {% if a.created_by %}<p class="muted small">{{ "Last rewritten by" if a.builtin else "Written by" }} {{ a.created_by.full_name or a.created_by.email }}.</p>{% endif %}
 </section>
 {% endif %}
-{% if not a.builtin %}
+{% if not a.builtin and a.trigger != "duty" %}
 <section class="card">
   <h2>What it did</h2>
   {% if not a.runs %}<p class="muted">Nothing yet.</p>{% endif %}

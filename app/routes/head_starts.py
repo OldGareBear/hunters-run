@@ -33,7 +33,7 @@ def run_head_start(head_start_id: int) -> None:
 
 
 @router.post("/{duty_id}/helper")
-def set_recipe(
+def set_skill(
     request: Request,
     duty_id: int,
     recipe: str = Form(""),
@@ -44,7 +44,26 @@ def set_recipe(
     """Choose what Hunter can prepare for this duty, and the board's note on it."""
     return cases.run(
         f"/duties/{duty_id}#head-start",
-        lambda: hs.set_recipe(db, cases.actor(request, user), duty_id, recipe=recipe, note=note),
+        lambda: hs.set_skill(db, cases.actor(request, user), duty_id, skill=recipe, note=note),
+    )
+
+
+@router.post("/{duty_id}/helper/when")
+def set_trigger(
+    request: Request,
+    duty_id: int,
+    on: str = Form(""),
+    days: str = Form("0"),
+    step: str = Form(""),
+    user: User = Depends(board),
+    db: Session = Depends(get_db),
+):
+    """Say when Hunter starts it: days before each due date, when a step is marked done,
+    or only when someone presses Run now."""
+    trigger = {"on": on, "days": days, "step": step}
+    return cases.run(
+        f"/duties/{duty_id}#head-start",
+        lambda: hs.set_trigger(db, cases.actor(request, user), duty_id, trigger=trigger),
     )
 
 
