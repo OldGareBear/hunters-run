@@ -654,7 +654,9 @@ TOOLS: tuple[Tool, ...] = (
         description=(
             "The automations the board and management wrote in plain words: each one's own "
             "words, the card it runs by (whose mail it watches, the test an email must pass, "
-            "what the note to management asks), whether it's on, paused or off, and what it "
+            "what the note to management asks, and its approval step: whether what it sends "
+            "to management waits for a board member's yes), whether it's on, paused or off, "
+            "and what it "
             "did with the last ten emails it looked at. Also the forwards waiting for a board "
             "member's approval. Changing, approving or turning one on is done on the "
             "Automations page."

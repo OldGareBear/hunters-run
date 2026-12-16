@@ -4,6 +4,7 @@
 <section class="card">
   <h1>Automations</h1>
   <p>Say in your own words what the portal should do, and it does it on its own. An automation can forward email from someone to management, or run on a schedule: read the calendar, inferred todos, minutes and documents, the board's inbox, meetings or polls, then email the board or management, or suggest todos. You'll see exactly what it will do before it's on.</p>
+  <p class="muted small">What it sends to management waits for a board member's yes the first few times, then goes on its own. Say otherwise in its words if you like, such as &ldquo;send without asking&rdquo; or &ldquo;always ask a board member first.&rdquo;</p>
   {% include "_errors.html" %}
   {% if reach.nobody %}{% include "_management_reach.html" %}{% endif %}
   <form method="post" action="/automations">

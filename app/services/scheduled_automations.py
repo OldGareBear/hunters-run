@@ -46,6 +46,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import utcnow
 from app.models import Automation, AutomationRun, Duty, DutySuggestion, as_utc
+from app.services import automation_approval as approval
 from app.services import automation_reads as reads
 from app.services import automations as auto_svc
 from app.services import board_meetings
@@ -536,7 +537,7 @@ def ask_approval(db: Session, run: AutomationRun) -> int:
             template="automation_send_approval", kind="automation_approval",
             hoa_name=s.hoa_name, name=person.display_name, automation_name=run.automation.name,
             subject_line=run.subject, note="\n".join(run.facts or []),
-            approvals_left=run.automation.approvals_left,
+            approval_words=approval.in_email(run.automation, "email to management"),
             url=f"{s.base_url.rstrip('/')}/automations/runs/{run.id}",
         )  # fmt: skip
     return len(people)
@@ -596,7 +597,7 @@ def run_one(
     if not run.facts and not saved:
         auto_svc._finish(run, auto_svc.SKIPPED, "Nothing new to report this time.")
         result.skipped += 1
-    elif run.facts and reads.MANAGEMENT in (auto.recipients or []) and auto.approvals_left > 0:
+    elif run.facts and reads.MANAGEMENT in (auto.recipients or []) and approval.needs_yes(auto):
         run.status = auto_svc.WAITING_APPROVAL
         ask_approval(db, run)
         result.waiting_approval += 1

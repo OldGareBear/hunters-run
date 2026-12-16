@@ -1397,7 +1397,9 @@ class Automation(CommunityOwned, Base):
     for the record. A mail one forwards to the portal's management list; a scheduled one
     emails the board or management, or suggests todos. Recipients are always portal
     groups, never an address in the card.
-    `approvals_left` counts the forwards that still wait for a board member's yes."""
+    The approval step (app/services/automation_approval.py), set by its words: `approval`
+    is "first" (the first `approval_count` sends to management wait for a board member's
+    yes), "always" or "none"; `approvals_left` counts the first ones still to approve."""
 
     __tablename__ = "automations"
 
@@ -1413,6 +1415,8 @@ class Automation(CommunityOwned, Base):
     # A built-in (the weekly email, say) that came set up: its key. Empty for one written here.
     builtin: Mapped[str] = mapped_column(String(40), default="", server_default="")
     approvals_left: Mapped[int] = mapped_column(Integer, default=0)
+    approval: Mapped[str] = mapped_column(String(10), default="first", server_default="first")
+    approval_count: Mapped[int] = mapped_column(Integer, default=0, server_default="2")
     # "email" (it looks at mail from `senders`) or "schedule" (it runs at set times:
     # app/services/scheduled_automations.py). A scheduled one reads from the portal's
     # fixed list of sources (`reads`), does what `does` lists, for the groups in
