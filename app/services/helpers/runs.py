@@ -1,10 +1,12 @@
-"""Running a head start: once, in the background, after a board member starts it.
+"""Running a head start (one run of a duty automation): once, in the background.
 
-The web request saves it as waiting and hands it to the background (the tasks function
-on AWS). `run` claims it, so it runs once however many workers see it, checks the month's
-spend, has the recipe prepare it and saves the items. A head start still waiting after a
-couple of minutes (the hand-off failed) is run by the worker's next pass, and one stuck
-working (the process died) is marked failed so the board can start it again.
+A run is created waiting, by a board member's Run now or by its automation's trigger
+(app/services/duty_automations.py), and handed to the background (the tasks function on
+AWS) or left for the worker. `run` claims it, so it runs once however many workers see
+it, checks the month's spend, has the skill prepare it and saves its packet. A head start
+still waiting after a couple of minutes (the hand-off failed, or a trigger made it) is
+run by the worker's next pass, and one stuck working (the process died) is marked failed
+so the board can start it again.
 """
 
 from __future__ import annotations
@@ -16,21 +18,17 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.audit import audit
 from app.config import MODELS, get_settings
 from app.db import utcnow
-from app.models import ChatUsage, Duty, HeadStart
+from app.models import ChatUsage, HeadStart
 from app.services import chat_limits
-from app.services.helpers import delivery, recipes
-from app.services.helpers.recipes import Recipe, RecipeFailed
+from app.services import duty_automations as automations
+from app.services.helpers import delivery, skills
+from app.services.helpers.skills import SkillFailed
 
 log = logging.getLogger(__name__)
 
 PICK_UP_AFTER = timedelta(minutes=2)
-# How far back a recipe that starts itself still prepares a due date it missed (the
-# worker was down, or the duty was just added: a newsletter added on the 6th still
-# writes that month's issue).
-CATCH_UP = timedelta(days=10)
 GIVE_UP_AFTER = timedelta(minutes=20)
 # A generous guess at a head start's cost before it runs, for the month's spend check:
 # a full prompt and a full answer.
@@ -43,64 +41,9 @@ def today() -> date:
     return duties.local_today()
 
 
-def due_for(duty: Duty, recipe: Recipe | None, today: date, done: dict | None) -> date | None:
-    """The due date a head start prepares. A recipe that starts itself prepares the latest
-    due date that has come (within CATCH_UP) and isn't marked done; otherwise, and for
-    every other recipe, the duty's next open due date (an overdue one first)."""
-    from app.services import duties
-
-    done = done or {}
-    if recipe is not None and recipe.starts_itself:
-        came = [d for d in duties.occurrences(duty, today - CATCH_UP, today) if d not in done]
-        if came:
-            return came[-1]
-    return duties.next_due(duty, today, done)
-
-
-def start_due(db: Session, on: date | None = None) -> list[int]:
-    """For the worker: start a head start for each duty whose recipe starts itself and
-    whose due date has come, once per due date (one the board started, or that failed,
-    isn't started again: the board can press the button). Returns the new ones' ids."""
-    from app.services import duties
-
-    on = on or today()
-    marked = duties.marked(db)
-    started = []
-    for duty in db.scalars(select(Duty).where(Duty.helper_recipe != "").order_by(Duty.id)):
-        recipe = recipes.get(duty.helper_recipe)
-        if recipe is None or not recipe.starts_itself:
-            continue
-        came = list(duties.occurrences(duty, on - CATCH_UP, on))
-        due = came[-1] if came else None
-        if due is None or due in marked.get(duty.id, {}):
-            continue
-        if db.scalar(
-            select(HeadStart.id).where(HeadStart.duty_id == duty.id, HeadStart.due == due)
-        ):
-            continue
-        head_start = HeadStart(
-            duty_id=duty.id, due=due, recipe=recipe.key, note=duty.helper_note.strip()
-        )
-        db.add(head_start)
-        db.flush()
-        audit(
-            db,
-            "head_start.started",
-            target_type="duty",
-            target_id=duty.id,
-            head_start=head_start.id,
-            recipe=recipe.key,
-            due=due.isoformat(),
-            automatic=True,
-        )
-        started.append(head_start.id)
-    db.commit()
-    return started
-
-
-def model_for(recipe_key: str) -> str:
-    recipe = recipes.get(recipe_key)
-    return (recipe.model if recipe else "") or get_settings().helper_model
+def model_for(skill_key: str) -> str:
+    skill = skills.get(skill_key)
+    return (skill.model if skill else "") or get_settings().helper_model
 
 
 def price(model: str):
@@ -130,7 +73,7 @@ def usage_of(reply) -> dict:
 
 
 class AnthropicHelper:
-    """One request whose answer is JSON in a schema, on the recipe's model."""
+    """One request whose answer is JSON in a schema, on the skill's model."""
 
     def __init__(self) -> None:
         import anthropic
@@ -230,9 +173,9 @@ def run(db: Session, head_start_id: int, *, model=None) -> HeadStart | None:
     if claimed.rowcount != 1:
         return None
     head_start = db.get(HeadStart, head_start_id)
-    recipe = recipes.get(head_start.recipe)
-    if recipe is None:
-        return _finish(db, head_start, "failed", "This duty's recipe isn't one Hunter has.")
+    skill = skills.get(head_start.recipe)
+    if skill is None:
+        return _finish(db, head_start, "failed", "That isn't something Hunter can prepare.")
     model = model or get_model()
     if model is None:
         return _finish(db, head_start, "failed", "Hunter is turned off here, so it can't help.")
@@ -246,8 +189,8 @@ def run(db: Session, head_start_id: int, *, model=None) -> HeadStart | None:
             "Hunter has used this month's budget, so it can't start this now.",
         )
     try:
-        proposed = recipe.prepare(db, head_start, model)
-    except RecipeFailed as exc:
+        proposed = skill.prepare(db, head_start, model)
+    except SkillFailed as exc:
         _record(db, head_start, exc.usage)
         return _finish(db, head_start, "failed", str(exc))
     except ReviewFailed as exc:
@@ -282,7 +225,7 @@ def run(db: Session, head_start_id: int, *, model=None) -> HeadStart | None:
     for item in proposed.items:
         head_start.items.append(item)
     summary = proposed.summary
-    if recipe.sends_itself:
+    if automations.sends_itself(head_start.automation):
         db.flush()
         if not delivery.send_ready(db, head_start) and any(
             i.kind == "email" and i.audience == "duty" for i in head_start.items

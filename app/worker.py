@@ -240,12 +240,14 @@ def maybe_finish_head_starts(db) -> None:
 
 
 def maybe_start_head_starts(db) -> None:
-    """Start the head starts that start themselves (the monthly newsletter) on their due
-    dates, and run them now."""
+    """Start the duty automations whose trigger is a due date (the monthly newsletter, on
+    its due date) once per occurrence, and run them now. Ones started by a step being
+    marked done are run by maybe_finish_head_starts."""
+    from app.services import duty_automations
     from app.services.helpers import runs
 
     try:
-        started = runs.start_due(db)
+        started = duty_automations.start_due(db)
         for head_start_id in started:
             runs.run(db, head_start_id)
     except Exception:

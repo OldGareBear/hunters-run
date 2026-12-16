@@ -1,4 +1,4 @@
-"""The recipe "Write this month's newsletter".
+"""The skill "Write this month's newsletter".
 
 On the duty's due date (the 1st, for a monthly newsletter) Hunter reads what happened
 and what's coming: the community calendar, documents added or dated lately, the minutes,
@@ -41,7 +41,7 @@ from app.models import (
 from app.permissions import Role
 from app.services import events as event_service
 from app.services import hunter_notes
-from app.services.helpers.recipes import Proposed, RecipeFailed
+from app.services.helpers.skills import Proposed, SkillFailed
 
 SECTIONS = (
     ("community", "Around the community"),
@@ -424,7 +424,7 @@ def stories(issue: dict) -> int:
     return sum(len(sec["stories"]) for sec in issue["sections"])
 
 
-# --- The recipe ---------------------------------------------------------------------------
+# --- The skill ----------------------------------------------------------------------------
 
 
 def prepare(db: Session, head_start: HeadStart, model) -> Proposed:
@@ -434,7 +434,7 @@ def prepare(db: Session, head_start: HeadStart, model) -> Proposed:
     w = Window.for_due(head_start.due, runs.today())
     read = sources(db, w)
     if not read:
-        raise RecipeFailed(
+        raise SkillFailed(
             "Hunter found nothing to write about: no events on the calendar and no recent "
             "documents. Add some, then start it again."
         )
@@ -451,7 +451,7 @@ def prepare(db: Session, head_start: HeadStart, model) -> Proposed:
     data = reply.data if isinstance(reply.data, dict) else {}
     issue = build_issue(data, read, resident_names(db))
     if not issue["sections"]:
-        raise RecipeFailed("Hunter couldn't write any stories it could tie to a source.", usage)
+        raise SkillFailed("Hunter couldn't write any stories it could tie to a source.", usage)
     issue.update(
         name=issue_name(head_start.duty),
         month=month,

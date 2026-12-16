@@ -23,7 +23,7 @@ from app.models import (
     HeadStartItem,
 )
 from app.permissions import Role
-from app.services import doc_tagging, duties
+from app.services import doc_tagging, duties, duty_automations
 from app.services.helpers import budget, runs, sheet
 from app.services.weekly_review import ModelReply, ReviewFailed
 from app.usecases import head_starts as hs
@@ -135,7 +135,9 @@ def duty(db, board):
         hard_deadline="",
     )
     d = duties.save(db, fields, by=board)
-    d.helper_recipe, d.helper_note = "budget", "Keep dues increases under 4%."
+    duty_automations.set_skill(
+        db, d, skill_key="budget", note="Keep dues increases under 4%.", by=board
+    )
     db.commit()
     return d
 
@@ -263,7 +265,7 @@ def test_one_at_a_time_and_only_with_a_recipe(db, board, duty, documents):
     hs.start(db, Actor(board), duty.id)
     with pytest.raises(UseCaseError, match="already working"):
         hs.start(db, Actor(board), duty.id)
-    duty.helper_recipe = ""
+    duty_automations.set_skill(db, duty, skill_key="", note="", by=board)
     db.commit()
     with pytest.raises(UseCaseError, match="Choose what Hunter"):
         hs.start(db, Actor(board), duty.id)

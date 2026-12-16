@@ -22,7 +22,7 @@ from app.models import (
     HunterNote,
 )
 from app.permissions import Role
-from app.services import duties
+from app.services import duties, duty_automations
 from app.services.helpers import newsletter, runs
 from app.services.weekly_review import ModelReply
 
@@ -156,13 +156,13 @@ def duty(db, board, community):
         hard_deadline="",
     )
     d = duties.save(db, fields, by=board)
-    d.helper_recipe = "newsletter"
+    duty_automations.set_skill(db, d, skill_key="newsletter", note="", by=board)
     db.commit()
     return d
 
 
 def _run_due(db, model=None, on=TODAY):
-    ids = runs.start_due(db, on)
+    ids = duty_automations.start_due(db, on)
     return [runs.run(db, i, model=model or FakeModel()) for i in ids]
 
 
@@ -171,7 +171,7 @@ def test_it_starts_itself_and_backfills_a_month_just_begun(db, duty):
     (h,) = _run_due(db)
     assert h.due == date(2026, 12, 1) and h.status == "ready"  # ...but its issue is written
     assert h.started_by_id is None
-    assert runs.start_due(db, TODAY) == []  # once per due date
+    assert duty_automations.start_due(db, TODAY) == []  # once per due date
     log = db.scalar(select(AuditLog).where(AuditLog.action == "head_start.started"))
     assert log.details["automatic"] is True
 
@@ -259,11 +259,11 @@ def test_finished_duties_carry_the_day_they_were_marked_done(db, duty, board):
 
 
 def test_not_before_its_day_nor_long_after_nor_once_done(db, duty, board):
-    assert runs.start_due(db, date(2026, 11, 30)) == []
-    assert runs.start_due(db, date(2026, 12, 20)) == []  # past the catch-up
+    assert duty_automations.start_due(db, date(2026, 11, 30)) == []
+    assert duty_automations.start_due(db, date(2026, 12, 20)) == []  # past the catch-up
     db.add(DutyInstance(duty_id=duty.id, due=date(2026, 12, 1), completed_by_id=board.id))
     db.commit()
-    assert runs.start_due(db, TODAY) == []
+    assert duty_automations.start_due(db, TODAY) == []
     (h,) = _run_due(db, on=date(2027, 1, 1))
     assert h.due == date(2027, 1, 1)
 
@@ -277,9 +277,9 @@ def test_each_hoa_names_its_own(db, duty, monkeypatch):
 
 
 def test_other_recipes_wait_for_a_press(db, duty):
-    duty.helper_recipe = "budget"
+    duty_automations.set_skill(db, duty, skill_key="budget", note="", by=None)
     db.commit()
-    assert runs.start_due(db, TODAY) == []
+    assert duty_automations.start_due(db, TODAY) == []
 
 
 def test_with_nobody_on_the_board_to_send_to_it_waits(db, duty, make_user):

@@ -1,4 +1,4 @@
-"""The recipe "Draft next year's budget".
+"""The skill "Draft next year's budget".
 
 Hunter reads the board's latest budgets, its latest financial statement and the last
 year's minutes, and drafts next year's lines in last year's layout, each with a short
@@ -27,7 +27,7 @@ from app.models import (
     HeadStart,
     HeadStartItem,
 )
-from app.services.helpers.recipes import Proposed, RecipeFailed
+from app.services.helpers.skills import Proposed, SkillFailed
 
 MAX_LINES = 150
 MAX_QUESTIONS = 8
@@ -315,7 +315,7 @@ def figures(year: int, t: dict, lines: list[dict]) -> str:
     return " ".join(parts)
 
 
-# --- The recipe ---------------------------------------------------------------------------
+# --- The skill ----------------------------------------------------------------------------
 
 
 def prepare(db: Session, head_start: HeadStart, model) -> Proposed:
@@ -326,7 +326,7 @@ def prepare(db: Session, head_start: HeadStart, model) -> Proposed:
     read = sources(db, runs.today())
     budgets = [text for role, _, text in read if role == "budget"]
     if not budgets:
-        raise RecipeFailed(
+        raise SkillFailed(
             "Hunter couldn't find a budget among the board's documents to work from. Add "
             "last year's budget to Documents, for the board, and start again."
         )
@@ -340,7 +340,7 @@ def prepare(db: Session, head_start: HeadStart, model) -> Proposed:
     data = reply.data if isinstance(reply.data, dict) else {}
     lines = check_lines(data.get("lines") or [], numbers_in("\n".join(budgets)))
     if not lines:
-        raise RecipeFailed("Hunter couldn't read any budget lines from last year's budget.", usage)
+        raise SkillFailed("Hunter couldn't read any budget lines from last year's budget.", usage)
     t = totals(lines)
     assumptions = [a for a in (_clean(x, 400) for x in data.get("assumptions") or []) if a][:12]
     questions = [q for q in (_clean(x, 400) for x in data.get("questions") or []) if q]

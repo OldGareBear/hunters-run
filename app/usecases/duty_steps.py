@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.audit import audit
 from app.models import Duty
 from app.permissions import Perm
-from app.services import duty_steps
+from app.services import duty_automations, duty_steps
 from app.services.duties import DutyError
 from app.usecases.base import Actor, Done, NotFound, UseCaseError
 
@@ -111,6 +111,8 @@ def delete_duty(db: Session, actor: Actor, duty_id: int) -> Done:
     duty = _duty(db, duty_id)
     parent = duty.parent
     steps = list(duty.steps)
+    for gone in (*steps, duty):
+        duty_automations.duty_removed(db, gone)
     for step in steps:
         audit(db, "duty.deleted", actor=actor.user, target_type="duty", target_id=step.id,
               ip=actor.ip, parent=duty.id)  # fmt: skip

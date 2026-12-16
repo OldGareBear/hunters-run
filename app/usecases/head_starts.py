@@ -1,9 +1,10 @@
-"""Use cases for Hunter's head start on a duty: choose what Hunter prepares for it, start
-one, ask for a change, and act on what it proposes (send the email to the board, set an
-item aside, download the file).
+"""Use cases for Hunter's head start on a duty: choose the skill Hunter uses for it (an
+automation tied to the duty), say when it starts, run it now, ask for a change, and act on
+what it proposes (send the email, set an item aside, download the file).
 
-Nothing here sends anything without a board member pressing the button for that item, and
-nothing marks the duty done: that stays the board's own act on the Duties page.
+Nothing here sends anything without a board member pressing the button for that item,
+except an automation set to "do it for us" once its approvals are used up, and nothing
+marks the duty done: that stays the board's own act on the Duties page.
 """
 
 from __future__ import annotations
@@ -17,10 +18,12 @@ from sqlalchemy.orm import Session
 
 from app.audit import audit
 from app.db import utcnow
-from app.models import Duty, HeadStart, HeadStartItem, User
+from app.models import Automation, Duty, HeadStart, HeadStartItem, User
 from app.permissions import Perm
 from app.services import duties as duty_service
-from app.services.helpers import delivery, recipes, runs, sheet
+from app.services import duty_automations as automations
+from app.services import duty_triggers as triggers
+from app.services.helpers import delivery, sheet, skills
 from app.usecases.base import Actor, Done, NotFound, Person, UseCaseError, plain
 
 MAX_NOTE = 2000
@@ -117,13 +120,109 @@ def _note(text: str) -> str:
     return text.strip()[:MAX_NOTE]
 
 
-def set_recipe(db: Session, actor: Actor, duty_id: int, *, recipe: str, note: str) -> Done:
-    """Choose what Hunter can prepare for this duty (or nothing), with the board's note."""
+@dataclass(frozen=True)
+class SkillView:
+    """Something Hunter can prepare for a duty."""
+
+    key: str
+    name: str
+    button: str
+    reads: str
+    proposes: str
+
+
+@dataclass(frozen=True)
+class StepChoice:
+    """A duty of the same job whose being marked done can start the automation."""
+
+    id: int
+    title: str
+
+
+@dataclass(frozen=True)
+class AutomationView:
+    """The automation tied to a duty, as its duty's page shows it."""
+
+    id: int
+    skill: SkillView
+    note: str
+    trigger: dict[str, Any]
+    when: str
+    sentence: str
+    mode: str
+    audience: str
+    sends_itself: bool
+    approvals_left: int
+    status: str
+
+
+@dataclass(frozen=True)
+class DutyHelpView:
+    """Everything the duty's page shows of Hunter's head start."""
+
+    skills: tuple[SkillView, ...]
+    automation: AutomationView | None
+    head_start: HeadStartView | None
+    next_open: date | None
+    duty_people: tuple[str, ...]
+    steps: tuple[StepChoice, ...]
+
+
+def _skill_view(skill: skills.Skill) -> SkillView:
+    return SkillView(skill.key, skill.name, skill.button, skill.reads, skill.proposes)
+
+
+def _automation_view(db: Session, auto: Automation) -> AutomationView:
+    trigger = dict(auto.schedule or {})
+    return AutomationView(
+        id=auto.id,
+        skill=_skill_view(skills.get(auto.skill)),
+        note=auto.ask or "",
+        trigger=trigger,
+        when=triggers.describe(trigger, automations.step_title(db, auto)),
+        sentence=automations.describe(db, auto),
+        mode=auto.mode,
+        audience=automations.audience(auto),
+        sends_itself=automations.sends_itself(auto),
+        approvals_left=auto.approvals_left or 0,
+        status=auto.status,
+    )
+
+
+def _job_steps(duty: Duty) -> tuple[StepChoice, ...]:
+    """The duties of this duty's job: the duty itself (or its parent) and its steps."""
+    top = duty.parent or duty
+    found = [top, *sorted(top.steps, key=lambda d: (-(d.offset_days or 0), d.id))]
+    return tuple(StepChoice(d.id, d.title) for d in found)
+
+
+def help_for(db: Session, actor: Actor, duty_id: int) -> DutyHelpView:
+    """What the duty's page shows of Hunter's head start (board members only)."""
     actor.require(Perm.HEAD_STARTS)
     duty = _duty(db, duty_id)
-    if recipe and recipes.get(recipe) is None:
+    auto = automations.skill_automation(db, duty.id)
+    today = duty_service.local_today()
+    return DutyHelpView(
+        skills=tuple(_skill_view(k) for k in skills.SKILLS.values()),
+        automation=None if auto is None else _automation_view(db, auto),
+        head_start=current(db, actor, duty.id),
+        next_open=None if auto is None else automations.next_open(db, auto, duty, today),
+        duty_people=tuple(delivery.name_of(u) for u in delivery.duty_people(db, duty.owners)),
+        steps=_job_steps(duty),
+    )
+
+
+def set_skill(db: Session, actor: Actor, duty_id: int, *, skill: str, note: str) -> Done:
+    """Choose what Hunter prepares for this duty (or nothing), with the board's note. It's
+    kept as an automation tied to the duty, which starts from the skill's suggested
+    trigger and dial."""
+    actor.require(Perm.HEAD_STARTS)
+    duty = _duty(db, duty_id)
+    if skill and skills.get(skill) is None:
         raise UseCaseError("Choose one of the things Hunter can prepare.")
-    duty.helper_recipe, duty.helper_note = recipe, _note(note) if recipe else ""
+    auto = automations.set_skill(
+        db, duty, skill_key=skill, note=_note(note) if skill else "", by=actor.user
+    )
     audit(
         db,
         "duty.helper_set",
@@ -131,12 +230,39 @@ def set_recipe(db: Session, actor: Actor, duty_id: int, *, recipe: str, note: st
         target_type="duty",
         target_id=duty.id,
         ip=actor.ip,
-        recipe=recipe,
+        recipe=skill,
+        automation=auto.id if auto is not None else None,
     )
     db.commit()
-    if not recipe:
+    if not skill:
         return Done("Hunter won't prepare anything for this duty.", duty.id)
-    return Done(f"Hunter can now prepare this: {recipes.get(recipe).name.lower()}.", duty.id)
+    return Done(f"Hunter can now prepare this: {skills.get(skill).name.lower()}.", duty.id)
+
+
+def set_trigger(db: Session, actor: Actor, duty_id: int, *, trigger: dict[str, Any]) -> Done:
+    """Say when Hunter starts the duty's automation: a number of days before each due
+    date, when a step of the job is marked done, or only when someone presses Run now."""
+    actor.require(Perm.HEAD_STARTS)
+    duty = _duty(db, duty_id)
+    auto = automations.skill_automation(db, duty.id)
+    if auto is None:
+        raise UseCaseError("Choose what Hunter should prepare for this duty first.")
+    try:
+        chosen = automations.set_trigger(db, auto, trigger)
+    except triggers.TriggerError as exc:
+        raise UseCaseError(str(exc)) from None
+    audit(
+        db,
+        "automation.trigger_set",
+        actor=actor.user,
+        target_type="automation",
+        target_id=auto.id,
+        ip=actor.ip,
+        trigger=chosen,
+    )
+    db.commit()
+    when = triggers.describe(chosen, automations.step_title(db, auto))
+    return Done(f"Saved. {when}, Hunter will start it.", duty.id)
 
 
 def current(db: Session, actor: Actor, duty_id: int) -> HeadStartView | None:
@@ -152,40 +278,24 @@ def current(db: Session, actor: Actor, duty_id: int) -> HeadStartView | None:
 
 
 def start(db: Session, actor: Actor, duty_id: int, *, change: str = "") -> Done:
-    """Have Hunter prepare the duty's next open due date (an overdue one first). `change`
-    is what the board wants different from the last one, read with the duty's note."""
+    """Run the duty's automation now, for its next open due date (an overdue one first).
+    `change` is what the board wants different from the last one, read with its note."""
     actor.require(Perm.HEAD_STARTS)
     duty = _duty(db, duty_id)
-    recipe = recipes.get(duty.helper_recipe)
-    if recipe is None:
+    auto = automations.skill_automation(db, duty.id)
+    if auto is None:
         raise UseCaseError("Choose what Hunter should prepare for this duty first.")
-    today = duty_service.local_today()
-    due = runs.due_for(duty, recipe, today, duty_service.marked(db).get(duty.id))
+    due = automations.next_open(db, auto, duty, duty_service.local_today())
     if due is None:
         raise UseCaseError("This duty has no due date coming up for Hunter to prepare.")
     if db.scalar(
         select(HeadStart).where(HeadStart.duty_id == duty.id, HeadStart.status.in_(WORKING))
     ):
         raise UseCaseError("Hunter is already working on this one.")
-    note = duty.helper_note.strip()
+    note = (auto.ask or "").strip()
     if change.strip():
         note = f"{note}\n\nWhat the board wants changed from the last draft:\n{_note(change)}"
-    head_start = HeadStart(
-        duty_id=duty.id, due=due, recipe=recipe.key, note=note.strip(), started_by_id=actor.user.id
-    )
-    db.add(head_start)
-    db.flush()
-    audit(
-        db,
-        "head_start.started",
-        actor=actor.user,
-        target_type="duty",
-        target_id=duty.id,
-        ip=actor.ip,
-        head_start=head_start.id,
-        recipe=recipe.key,
-        due=due.isoformat(),
-    )
+    head_start = automations.start(db, auto, due, note=note, by=actor.user)
     db.commit()
     return Done("Hunter is on it. This page shows what it prepares when it's done.", head_start.id)
 
@@ -213,10 +323,24 @@ def send_email(db: Session, actor: Actor, item_id: int, *, subject: str, body: s
     people = delivery.send(
         db, item, subject=subject, body=body, sender=sender, by=actor.user, ip=actor.ip
     )
+    _approved(item)
     db.commit()
     n = len(people)
     who = "the board" if item.audience == "board" else ", ".join(map(delivery.name_of, people))
     return Done(f"Sent to {who} ({n} {'person' if n == 1 else 'people'}).", item.id)
+
+
+def _approved(item: HeadStartItem) -> None:
+    """A board member sent one of a "do it for us" automation's emails to the duty's
+    people: one fewer to approve before it sends them itself."""
+    auto = item.head_start.automation
+    if (
+        auto is not None
+        and auto.mode == automations.DO
+        and item.audience == "duty"
+        and (auto.approvals_left or 0) > 0
+    ):
+        auto.approvals_left -= 1
 
 
 def page(db: Session, actor: Actor, item_id: int) -> PageView:
