@@ -111,3 +111,34 @@ variable "board_email_domain" {
   type        = string
   default     = ""
 }
+
+variable "codebuild" {
+  description = <<-EOT
+    Optional: "on" deploys from AWS CodeBuild instead of GitHub Actions (DEPLOY.md,
+    step 7). Makes a connection to GitHub (finished once in the console), a CodeBuild
+    project that runs the checks and scripts/deploy.sh, its role (the same permissions
+    as GitHub's deploy role), its log group and the SSM parameter it reads the portal's
+    settings from. Free for about 4 deploys a month, then about 11 cents a deploy.
+    Leave empty to skip.
+  EOT
+  type        = string
+  default     = ""
+  validation {
+    condition     = contains(["", "on"], var.codebuild)
+    error_message = "codebuild is \"on\" or empty."
+  }
+}
+
+variable "codebuild_auto_deploy" {
+  description = <<-EOT
+    Optional, with codebuild: "on" starts a CodeBuild deploy on every push to main.
+    Set it only once the GitHub connection is finished (DEPLOY.md, step 7); until then
+    deploys are started by hand. Leave empty for that.
+  EOT
+  type        = string
+  default     = ""
+  validation {
+    condition     = contains(["", "on"], var.codebuild_auto_deploy)
+    error_message = "codebuild_auto_deploy is \"on\" or empty."
+  }
+}

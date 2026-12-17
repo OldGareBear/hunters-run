@@ -32,3 +32,12 @@ output "web_nameservers" {
   description = "Set these as the domain's nameservers at the registrar (DEPLOY.md, step 9)."
   value       = var.web_domain == "" ? "" : join("\n", sort(aws_route53_zone.web[0].name_servers))
 }
+
+output "codebuild" {
+  description = "Where to finish and start CodeBuild deploys (DEPLOY.md, step 7)."
+  value = local.codebuild ? {
+    connection = "https://console.aws.amazon.com/codesuite/settings/connections?region=${var.region}"
+    project    = "https://console.aws.amazon.com/codesuite/codebuild/projects/${local.codebuild_name}?region=${var.region}"
+    status     = aws_codeconnections_connection.github[0].connection_status
+  } : null
+}
