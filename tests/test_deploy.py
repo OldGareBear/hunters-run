@@ -479,60 +479,155 @@ def test_migrate_leaves_a_newer_database_alone(monkeypatch, tmp_path, caplog):
     engine.dispose()
 
 
-# --- the deploy workflow ---------------------------------------------------------
-def _deploy_steps() -> list[dict]:
+# --- the deploy (scripts/deploy.sh, run by GitHub Actions and by AWS CodeBuild) ------
+def _root():
     from pathlib import Path
 
+    return Path(__file__).resolve().parent.parent
+
+
+def _deploy_script() -> str:
+    return (_root() / "scripts/deploy.sh").read_text()
+
+
+def _deploy_step(title: str) -> str:
+    """The part of scripts/deploy.sh from `step "<title>"` to the next step."""
+    script = _deploy_script()
+    start = script.index(f'step "{title}')
+    end = script.find("\nstep ", start + 1)
+    return script[start : end if end != -1 else None]
+
+
+def _deploy_settings() -> list[str]:
+    import re
+
+    return re.search(r'^SETTINGS="([^"]+)"', _deploy_script(), re.M).group(1).split()
+
+
+def _deploy_passes(name: str) -> None:
+    """Both ways of deploying pass the setting to infra/app: GitHub Actions by its
+    repository variable, CodeBuild from the settings parameter (same names)."""
+    assert name in _deploy_settings()
+    workflow = (_root() / ".github/workflows/deploy.yml").read_text()
+    assert f"      {name}: ${{{{ vars.{name} }}}}\n" in workflow
+
+
+def test_both_ways_of_deploying_run_the_same_checks_and_script():
     import yaml  # comes with uvicorn[standard]
 
-    wf = yaml.safe_load((Path(__file__).parents[1] / ".github/workflows/deploy.yml").read_text())
-    return wf["jobs"]["deploy"]["steps"]
+    root = _root()
+    workflow = yaml.safe_load((root / ".github/workflows/deploy.yml").read_text())
+    runs = [s.get("run", "") for s in workflow["jobs"]["deploy"]["steps"]]
+    assert runs[-1] == "./scripts/deploy.sh"
+    assert workflow["jobs"]["checks"]["uses"] == "./.github/workflows/ci.yml"
+    # Not both at once: GitHub skips its deploy once CodeBuild deploys instead.
+    for job in ("checks", "deploy"):
+        assert "vars.DEPLOY_WITH != 'codebuild'" in workflow["jobs"][job]["if"]
+    ci = (root / ".github/workflows/ci.yml").read_text()
+    buildspec = (root / "infra/codebuild/buildspec.yml").read_text()
+    for check in ("lint", "tests", "migrations", "infra", "image"):
+        assert f"./scripts/checks.sh {check}" in ci
+        assert f"./scripts/checks.sh {check}" in buildspec
+    build = yaml.safe_load(buildspec)["phases"]["build"]["commands"]
+    assert build[-1].endswith("./scripts/deploy.sh")
+    assert build[0].index("checks.sh tests") < build[0].index("checks.sh image")
+    assert 'IMAGE_TAG="$CODEBUILD_RESOLVED_SOURCE_VERSION"' in build[-1]
+    boot = (root / "infra/bootstrap/main.tf").read_text()
+    assert 'buildspec       = "infra/codebuild/buildspec.yml"' in boot
+
+
+def test_every_setting_the_deploy_passes_is_an_app_variable():
+    import re
+
+    declared = set(
+        re.findall(r'^variable "(\w+)"', (_root() / "infra/app/variables.tf").read_text(), re.M)
+    )
+    settings = _deploy_settings()
+    assert len(settings) == len(set(settings))
+    assert {name.lower() for name in settings} <= declared
+    assert "export \"TF_VAR_$(tr '[:upper:]' '[:lower:]' <<< \"$setting\")=${!setting:-}\"" in (
+        _deploy_script()
+    )
+    # scripts/deploy-settings.sh checks names against the same list.
+    tool = (_root() / "scripts/deploy-settings.sh").read_text()
+    assert '"$REPO/scripts/deploy.sh"' in tool and "^SETTINGS=" in tool
+    # Read back from the web function under the names infra/app gives them.
+    app = (_root() / "infra/app/main.tf").read_text()
+    for setting, env in (
+        ("DOCUMENT_BUCKET", "S3_BUCKET"),
+        ("DOCUMENT_KMS_KEY_ARN", "S3_KMS_KEY_ID"),
+    ):
+        assert f'"{setting}": "{env}"' in tool and f"    {env} " in app
+
+
+def test_codebuild_may_do_what_the_github_deploy_role_may_and_no_more():
+    """infra/bootstrap gives both deploy roles one list of permissions, and the CodeBuild
+    role is named outside the roles a deploy may create or change."""
+    boot = (_root() / "infra/bootstrap/main.tf").read_text()
+    assert boot.count("Statement = local.deploy_statements") == 2
+    assert boot.count("Statement = local.deploy_web_domain_statements") == 2
+    assert 'role_arns = "arn:aws:iam::${local.account}:role/${var.name}-*"' in boot
+    assert 'name  = "codebuild-${var.name}"' in boot
+    build = boot.split('resource "aws_iam_role_policy" "codebuild_build"', 1)[1].split("\n}\n", 1)[
+        0
+    ]
+    assert '"ssm:GetParameter"' in build and "Resource = local.codebuild_params" in build
+    assert '"iam:' not in build and '"*"' not in build
+    webhook = boot.split('resource "aws_codebuild_webhook" "deploy"', 1)[1].split("\n}\n", 1)[0]
+    assert 'var.codebuild_auto_deploy == "on"' in webhook
+    assert 'pattern = "^refs/heads/main$"' in webhook
+    settings = boot.split('resource "aws_ssm_parameter" "deploy_settings"', 1)[1]
+    assert 'type        = "String"' in settings  # nothing secret: secrets stay in the secret
+    assert "ignore_changes = [value]" in settings
 
 
 def test_deploy_can_be_rerun_for_the_same_commit():
-    build = next(s for s in _deploy_steps() if s.get("name") == "Build and push the image")
-    script = build["run"]
-    assert script.index("aws ecr describe-images") < script.index("docker build")
+    build = _deploy_step("Build and push the image")
+    assert build.index("aws ecr describe-images") < build.index("docker build")
 
 
 def test_a_new_secret_value_restarts_the_functions():
-    from pathlib import Path
-
-    steps = _deploy_steps()
-    names = [s.get("name") for s in steps]
-    find = steps[names.index("Find the secret's current version")]
-    assert "describe-secret" in find["run"] and "TF_VAR_secret_version" in find["run"]
-    assert "get-secret-value" not in find["run"]  # metadata only
-    assert names.index("Find the secret's current version") < names.index(
+    script = _deploy_script()
+    find = _deploy_step("Find the secret's current version")
+    assert "describe-secret" in find and "TF_VAR_secret_version" in find
+    assert "get-secret-value" not in script  # metadata only
+    assert script.index("Find the secret's current version") < script.index(
         "Update the tasks function"
     )
-    tf = (Path(__file__).parents[1] / "infra/app/main.tf").read_text()
+    tf = (_root() / "infra/app/main.tf").read_text()
     assert "SECRET_VERSION                = var.secret_version" in tf
 
 
 def test_migrations_run_before_the_web_function_changes():
-    steps = _deploy_steps()
-    names = [s.get("name") for s in steps]
+    script = _deploy_script()
     tasks, migrate, full = (
-        names.index("Update the tasks function"),
-        names.index("Migrate the database"),
-        names.index("Apply infrastructure"),
+        script.index('step "Update the tasks function"'),
+        script.index('step "Migrate the database"'),
+        script.index('step "Apply infrastructure"'),
     )
     assert tasks < migrate < full
-    targeted = steps[tasks]["run"]
+    targeted = _deploy_step("Update the tasks function")
     assert "-target=aws_lambda_function.tasks" in targeted
     assert "-target=aws_iam_role_policy.lambda" in targeted  # lets it read the secret
-    assert "-target" not in steps[full]["run"]
-    invoke = steps[migrate]
-    assert invoke["env"]["AWS_MAX_ATTEMPTS"] == "1"  # no second, overlapping migration
-    assert "--cli-read-timeout 900" in invoke["run"]
+    assert "-target" not in _deploy_step("Apply infrastructure")
+    invoke = _deploy_step("Migrate the database")
+    assert "AWS_MAX_ATTEMPTS=1 aws lambda invoke" in invoke  # no second, overlapping migration
+    assert "--cli-read-timeout 900" in invoke
+    assert "die " in invoke  # a failed migration stops the deploy before the web function
+
+
+def test_codebuild_deploys_one_at_a_time():
+    """GitHub's concurrency group does this for Actions; in CodeBuild a build waits for
+    any earlier build of the project still running, before Terraform starts."""
+    script = _deploy_script()
+    wait = script.split("# --- One deploy at a time", 1)[1].split("# --- Terraform", 1)[0]
+    assert 'select(.buildStatus == "IN_PROGRESS" and .buildNumber < $mine)' in wait
+    assert script.index("# --- One deploy at a time") < script.index("terraform init")
 
 
 def test_deploy_warns_when_no_migration_ran():
-    from pathlib import Path
-
-    wf = (Path(__file__).parents[1] / ".github/workflows/deploy.yml").read_text()
-    assert "newer than this code" in wf and "::warning::" in wf
+    script = _deploy_script()
+    assert "newer than this code" in script and 'echo "::warning::$*"' in script
 
 
 def test_bootstrap_script_settings_match_terraform():
@@ -628,11 +723,11 @@ def test_a_web_address_on_route53_needs_no_certificate_arn():
     assert 'resource "aws_route53_zone" "web"' in boot
     assert 'resource "aws_acm_certificate" "web"' in boot
     assert "web_nameservers" in (root / "infra/bootstrap/outputs.tf").read_text()
-    wf = (root / ".github/workflows/deploy.yml").read_text()
-    assert "api_endpoint" in wf and "::warning::The portal answers at" in wf
-    assert "TF_VAR_web_domain: ${{ vars.WEB_DOMAIN }}" in wf
-    assert "aws acm list-certificates --certificate-statuses ISSUED" in wf
-    assert "TF_VAR_web_certificate_arn=" in wf
+    script = _deploy_script()
+    assert "api_endpoint" in script and "The portal answers at" in script
+    _deploy_passes("WEB_DOMAIN")
+    assert "aws acm list-certificates --certificate-statuses ISSUED" in script
+    assert 'export TF_VAR_web_certificate_arn="$arn"' in script
     # The deploy role may list certificates, which is all the lookup needs.
     assert '"acm:ListCertificates"' in boot
 
@@ -648,7 +743,6 @@ def test_the_domain_itself_is_the_platforms_sign_up_address():
     assert "domain_name = var.web_domain\n" in app and "name    = var.web_domain\n" in app
     boot = (root / "infra/bootstrap/main.tf").read_text()
     assert "domain_name               = var.web_domain" in boot
-    wf = (root / ".github/workflows/deploy.yml").read_text()
     for name in (
         "PLATFORM_EMAIL_FROM",
         "PLATFORM_EMAIL_PROVIDER",
@@ -660,9 +754,8 @@ def test_the_domain_itself_is_the_platforms_sign_up_address():
         "TERMS_VERSION",
         "SIGNUP_BY_REQUEST",
     ):
-        var = name.lower()
-        assert f"TF_VAR_{var}: ${{{{ vars.{name} }}}}" in wf
-        assert f"= var.{var}" in app
+        _deploy_passes(name)
+        assert f"= var.{name.lower()}" in app
     assert "PLATFORM_SMTP_PASSWORD" in (root / "DEPLOY.md").read_text()
 
 
@@ -699,9 +792,8 @@ def test_the_functions_may_use_the_document_bucket_only_once_bootstrap_allows_it
     documents = app_tf.split("local.documents ? [", 1)[1].split("] : []", 1)[0]
     assert "var.document_bucket" in documents and "s3:DeleteObject" not in documents
     assert 'STORAGE_BACKEND         = local.documents ? "s3" : ""' in app_tf
-    workflow = (root / ".github/workflows/deploy.yml").read_text()
-    assert "TF_VAR_document_bucket: ${{ vars.DOCUMENT_BUCKET }}" in workflow
-    assert "TF_VAR_document_kms_key_arn: ${{ vars.DOCUMENT_KMS_KEY_ARN }}" in workflow
+    _deploy_passes("DOCUMENT_BUCKET")
+    _deploy_passes("DOCUMENT_KMS_KEY_ARN")
 
 
 def test_email_from_the_web_domain_puts_its_records_in_the_zone():
@@ -767,9 +859,8 @@ def test_board_mail_is_received_only_once_bootstrap_sets_it_up():
     assert "source_arn     = local.board_email_rule_arn" in permission
     assert "days = 7" in boot.split('"aws_s3_bucket_lifecycle_configuration" "board_email"', 1)[1]
     assert 'board_email_prefix = "mail/"' in boot
-    workflow = (root / ".github/workflows/deploy.yml").read_text()
-    assert "TF_VAR_board_email_domain: ${{ vars.BOARD_EMAIL_DOMAIN }}" in workflow
-    assert "TF_VAR_board_email_bucket: ${{ vars.BOARD_EMAIL_BUCKET }}" in workflow
+    _deploy_passes("BOARD_EMAIL_DOMAIN")
+    _deploy_passes("BOARD_EMAIL_BUCKET")
     outputs = (root / "infra/bootstrap/outputs.tf").read_text()
     assert "BOARD_EMAIL_DOMAIN" in outputs and "BOARD_EMAIL_BUCKET" in outputs
     script = (root / "scripts/bootstrap.sh").read_text()

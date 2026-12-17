@@ -27,18 +27,16 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: ruff check . && ruff format --check .
+      - run: ./scripts/checks.sh lint
       - name: Tests
         env:
           TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://postgres:postgres@localhost:5432/hoa_test' || '' }}
-        run: pytest -q
+        run: ./scripts/checks.sh tests
       - name: Migrations apply cleanly
         if: matrix.db == 'postgres'
         env:
           DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/hoa_test
-        run: |
-          psql "postgresql://postgres:postgres@localhost:5432/hoa_test" -c "drop schema public cascade; create schema public;"
-          alembic upgrade head && alembic check && alembic downgrade base
+        run: ./scripts/checks.sh migrations
 
   infra:
     runs-on: ubuntu-latest
@@ -47,27 +45,6 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "~1.13.0"
-      - run: terraform fmt -check -diff -recursive infra
-      - name: Validate Terraform
-        run: |
-          for dir in infra/bootstrap infra/app; do
-            terraform -chdir=$dir init -backend=false -input=false
-            terraform -chdir=$dir validate
-          done
+      - run: ./scripts/checks.sh infra
       - name: Build the Lambda image and check it imports
-        run: |
-          docker build -f Dockerfile.lambda --provenance=false -t hoa-portal:ci .
-          docker run --rm --entrypoint python hoa-portal:ci -c "import app.lambda_handler, mangum, app.main; print('ok')"
-          # Lambda's disk is read-only: the app must load from the compiled files in the
-          # image, without compiling anything. Prints how long loading the app takes.
-          docker run --rm --read-only --entrypoint python hoa-portal:ci -c "
-          import sys, time
-          t = time.perf_counter()
-          import app.main
-          print(f'app loaded in {time.perf_counter() - t:.2f}s')
-          stale = [m.__name__ for m in list(sys.modules.values())
-                   if (getattr(m, '__file__', '') or '').endswith('.py')
-                   and m.__name__.startswith('app') and m.__spec__.cached
-                   and not __import__('os').path.exists(m.__spec__.cached)]
-          assert not stale, f'not compiled: {stale}'
-          "
+        run: ./scripts/checks.sh image

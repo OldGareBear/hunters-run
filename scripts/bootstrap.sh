@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs infra/bootstrap's Terraform from a fresh shell (DEPLOY.md, steps 1, 5, 6, 9 and 11).
+# Runs infra/bootstrap's Terraform from a fresh shell (DEPLOY.md, steps 1, 5, 6, 7, 9 and 11).
 #
 #   ./scripts/bootstrap.sh plan  [name=value ...]   show what would change
 #   ./scripts/bootstrap.sh apply [name=value ...]   show it, ask, then change it
@@ -19,11 +19,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIR="$REPO/infra/bootstrap"
 SETTINGS="$DIR/settings.auto.tfvars.json"
 WORK="${HOA_TF_WORK:-/tmp/hoa-portal-bootstrap}"
-TF_VERSION=1.13.4
-# From https://releases.hashicorp.com/terraform/1.13.4/terraform_1.13.4_SHA256SUMS
-TF_SHA256_amd64=98aa516201e948306698efd9954ab4cc0d1227c2578ba56245898b5f679e590b
-TF_SHA256_arm64=a17bde150a4d6c9e7ece063ab634c07723b8242e078f3ae9017486277d6690c4
-SETTABLE="region github_repo github_subject_prefix email_domain create_github_oidc_provider grafana_account_id grafana_external_id web_domain document_storage board_email_domain"
+SETTABLE="region github_repo github_subject_prefix email_domain create_github_oidc_provider grafana_account_id grafana_external_id web_domain document_storage board_email_domain codebuild codebuild_auto_deploy"
 
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
@@ -52,21 +48,8 @@ if command -v terraform > /dev/null && tf_ok terraform; then
 elif [ -x "$WORK/bin/terraform" ] && tf_ok "$WORK/bin/terraform"; then
   TF="$WORK/bin/terraform"
 else
-  case "$(uname -m)" in
-    x86_64) arch=amd64 sum=$TF_SHA256_amd64 ;;
-    aarch64 | arm64) arch=arm64 sum=$TF_SHA256_arm64 ;;
-    *) die "install Terraform 1.10 or newer, then run this again." ;;
-  esac
-  [ "$(uname -s)" = Linux ] || die "install Terraform 1.10 or newer, then run this again."
-  say "Downloading Terraform $TF_VERSION to $WORK/bin (kept until the session ends)"
-  zip="$WORK/terraform_${TF_VERSION}_linux_$arch.zip"
-  curl -fsSL -o "$zip" \
-    "https://releases.hashicorp.com/terraform/$TF_VERSION/terraform_${TF_VERSION}_linux_$arch.zip"
-  echo "$sum  $zip" | sha256sum -c --quiet - || die "the Terraform download didn't match its checksum."
-  python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("terraform", sys.argv[2])' \
-    "$zip" "$WORK/bin"
-  chmod +x "$WORK/bin/terraform"
-  rm -f "$zip"
+  say "Getting Terraform (kept in $WORK/bin until the session ends)"
+  "$REPO/scripts/get-terraform.sh" "$WORK/bin"
   TF="$WORK/bin/terraform"
 fi
 

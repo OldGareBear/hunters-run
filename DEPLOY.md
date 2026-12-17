@@ -13,6 +13,7 @@ This sets the portal up on AWS for a few dozen people at close to no cost. Once 
 | Secrets | One AWS Secrets Manager secret | $0.40 a month |
 | Email | The HOA's free Gmail account, over SMTP | $0 (Gmail allows about 500 recipients a day) |
 | Container images | ECR (keeps the last 5) | a few cents |
+| Deploys | GitHub Actions, or AWS CodeBuild in your own AWS account (step 7) | $0 on GitHub; on CodeBuild, about 4 deploys a month free, then about 11 cents each |
 | Logs | CloudWatch, kept 30 days | about $0 |
 | Chatbot | Anthropic API, prepaid credits | capped by the portal's monthly budget (default $5) |
 
@@ -69,7 +70,7 @@ cd ~/hunters-run 2>/dev/null || { git clone https://github.com/OWNER/REPO.git ~/
 git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply
 ```
 
-`scripts/bootstrap.sh` does the rest by itself, and the later steps that change these pieces (5, 6 and 11) run it the same way, so each one works from a new CloudShell session:
+`scripts/bootstrap.sh` does the rest by itself, and the later steps that change these pieces (5, 6, 7 and 11) run it the same way, so each one works from a new CloudShell session:
 
 - It downloads Terraform if CloudShell doesn't have it, runs `terraform init`, and keeps Terraform's plugins in `/tmp`, because the CloudShell home folder holds only 1 GB.
 - It finds the repository from the clone and asks GitHub whether it uses the **immutable OIDC subject** (owner and repository ids in GitHub's token). If it does, the deploy role trusts that subject. Without it, the first deploy fails with "Not authorized to perform sts:AssumeRoleWithWebIdentity".
@@ -212,7 +213,47 @@ Skip this unless you have a domain and want email to come from it (say `no-reply
 
 ### 7. Deploy
 
+There are two ways to deploy, and both run the same checks (`scripts/checks.sh`) and the same deploy (`scripts/deploy.sh`): GitHub Actions, or AWS CodeBuild in your own AWS account for when GitHub Actions isn't available. Use one at a time.
+
+#### With GitHub Actions
+
 Merge the pull request into `main`, or if it's already merged, run the **Deploy** workflow from the Actions tab. It runs the tests, builds the image, updates the tasks function, runs the database migrations with it, applies the rest of `infra/app` and checks that the site answers. If the first run fails (say the secret wasn't filled in yet), fix the cause and use **Re-run jobs**: the image built the first time is reused. On the very first deploy the migration can also fail with an access-denied error on the secret, because AWS takes a few seconds to apply the functions' new permissions; re-run it. The workflow summary shows the portal's address, which looks like `https://abc123.execute-api.us-east-1.amazonaws.com`.
+
+#### With AWS CodeBuild
+
+CodeBuild reads the code from GitHub through a connection you approve once, and deploys with a role that may do exactly what GitHub's deploy role may. Everything is done in the AWS console and CloudShell.
+
+**What it costs.** CodeBuild's free tier is 100 build minutes a month on its smallest machine, and it doesn't end after the first year. A deploy takes about 25 minutes, most of it the tests, so about 4 deploys a month are free, and each one after that is about 11 cents ($0.005 a minute). The connection, the settings parameter and the deploy log cost about nothing.
+
+One-time setup:
+
+1. In AWS CloudShell, in the same region as step 1, add the CodeBuild pieces:
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply codebuild=on
+   ```
+   The plan should say **7 to add, 0 to change, 0 to destroy**, plus one more with `web_domain` (step 9) and one more with Grafana (step 11). Type **yes**. If the script warns that it would change or remove something, type anything else and see step 1's last bullet. If `git pull` asks for a username and password, the repository is private: use your GitHub username, and as the password a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for this one repository with **Contents: Read-only**.
+2. Approve the connection to GitHub. AWS can't do this part by itself. Print the console links:
+   ```
+   cd ~/hunters-run && ./scripts/bootstrap.sh output codebuild
+   ```
+   Open the `connection` link, choose **hoa-portal-github** (its status is **Pending**) and **Update pending connection**. Sign in to GitHub if asked, choose **Install a new app**, pick the account that owns the repository, choose **Only select repositories** and this repository, and **Install**. Back in AWS, choose **Connect**. The status turns **Available**.
+3. Give CodeBuild the portal's settings. They're the same names and values as GitHub's variables in step 5, kept in one parameter in AWS. If the portal is already deployed, this reads them from it, shows them and saves them once you type **yes**:
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/deploy-settings.sh copy-from-live
+   ```
+   For a portal that was never deployed, set them by name instead, for example `./scripts/deploy-settings.sh set HOA_NAME="Your HOA name" EMAIL_FROM="Your HOA <yourhoa@gmail.com>"`. To see them later, run `cd ~/hunters-run && ./scripts/deploy-settings.sh show`.
+4. Check before anything changes. Open the `project` link from item 2, then **Start build** → **Start build with overrides**. Under **Environment variables override**, add `DEPLOY_MODE` with the value `plan`, and **Start build**. In a few minutes the log ends with what a deploy would change. Expect the two functions' image and nothing else. If it would remove or change a setting, one is missing or different: fix it with `./scripts/deploy-settings.sh set NAME=value` and check again.
+5. Deploy: on the same page, **Start build** (with no overrides). The log shows the tests, the image, the migration and the site check, and its last line is `Deployed <commit> to <address>`. If a build fails, fix the cause and start it again; an image that was already pushed is reused.
+6. Deploy on every merge to `main` from now on:
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply codebuild_auto_deploy=on
+   ```
+   The plan should say **1 to add, 0 to change, 0 to destroy**; type **yes**. Then, so GitHub doesn't deploy as well once Actions works again, add a repository variable on GitHub: the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables** → **New repository variable**, named `DEPLOY_WITH` with the value `codebuild`.
+
+After that, each merge to `main` deploys by itself, one at a time and in order. Watch it on the project page, or in Grafana (step 11) under `/aws/codebuild/hoa-portal-deploy`. A changed setting takes effect at the next deploy; to apply it now, **Start build**.
+
+- If a build fails at once with "Cannot have more than 0 builds in queue", the account's CodeBuild limit is still at its starting value. Ask for a higher **Concurrently running builds** limit in **Service Quotas** → **AWS CodeBuild**, or open a support case, and start the build again once it's raised.
+- To go back to GitHub Actions, delete the `DEPLOY_WITH` variable on GitHub and stop CodeBuild's automatic deploys with `cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply codebuild_auto_deploy=`. Adding `codebuild=` as well removes the CodeBuild pieces.
 
 ### 8. Create the first administrator
 
@@ -544,7 +585,7 @@ A separate note before each board meeting is also available, for an association 
 
 ## Day to day
 
-- **Deploys** happen on every merge to `main`. A failed test stops the deploy before anything changes. After the image is built, the tasks function moves to the new code and runs the migrations; only then does the web function move. So a failed migration leaves the web pages on the previous code and the workflow fails; fix it and merge again. Until then the tasks function runs the new code against the old schema, and on Lambda it does all the email and Dropbox work: if the release touches a table the migration was meant to change, password resets, invitations, notifications and syncs may fail until the fix deploys.
+- **Deploys** happen on every merge to `main`, from GitHub Actions or CodeBuild (step 7). A failed test stops the deploy before anything changes. After the image is built, the tasks function moves to the new code and runs the migrations; only then does the web function move. So a failed migration leaves the web pages on the previous code and the workflow fails; fix it and merge again. Until then the tasks function runs the new code against the old schema, and on Lambda it does all the email and Dropbox work: if the release touches a table the migration was meant to change, password resets, invitations, notifications and syncs may fail until the fix deploys.
 - **Migrations must work with the previous release**, because the web function runs the old code against the new schema for the minute between the migration and its own update. Add columns as nullable or with a default, and drop or rename one only in a later release, once no deployed code uses it.
 - **Search.** If Voyage was down when a document was read, its passages are still searchable by words and the hourly pass embeds them later. The tasks log shows `search: embedded …` when it does.
 - **Logs** are in CloudWatch under `/aws/lambda/hoa-portal-web` and `/aws/lambda/hoa-portal-tasks`, and in Grafana Cloud if you did step 11.

@@ -191,149 +191,155 @@ resource "aws_iam_policy" "lambda_boundary" {
   })
 }
 
+# What a deploy may do, for both ways of deploying: GitHub Actions (aws_iam_role.deploy)
+# and AWS CodeBuild (aws_iam_role.codebuild, below). One list, so they can't drift apart.
+locals {
+  deploy_statements = [
+    {
+      Sid      = "State"
+      Effect   = "Allow"
+      Action   = ["s3:ListBucket"]
+      Resource = aws_s3_bucket.state.arn
+    },
+    {
+      Sid      = "StateObjects"
+      Effect   = "Allow"
+      Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+      Resource = "${aws_s3_bucket.state.arn}/*"
+    },
+    {
+      Sid      = "EcrLogin"
+      Effect   = "Allow"
+      Action   = "ecr:GetAuthorizationToken"
+      Resource = "*"
+    },
+    {
+      Sid    = "EcrPush"
+      Effect = "Allow"
+      Action = [
+        "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
+        "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer", "ecr:DescribeRepositories", "ecr:DescribeImages",
+        "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource",
+      ]
+      Resource = aws_ecr_repository.app.arn
+    },
+    {
+      Sid    = "Functions"
+      Effect = "Allow"
+      Action = [
+        "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration", "lambda:AddPermission",
+        "lambda:RemovePermission", "lambda:InvokeFunction", "lambda:TagResource",
+        "lambda:UntagResource", "lambda:Get*", "lambda:List*",
+        "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency",
+      ]
+      Resource = local.fn_arns
+    },
+    {
+      Sid      = "AppRoles"
+      Effect   = "Allow"
+      Action   = ["iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy"]
+      Resource = local.role_arns
+      Condition = {
+        StringEquals = { "iam:PermissionsBoundary" = aws_iam_policy.lambda_boundary.arn }
+      }
+    },
+    {
+      Sid    = "AppRolesManage"
+      Effect = "Allow"
+      Action = [
+        "iam:GetRole", "iam:DeleteRole", "iam:UpdateRole", "iam:TagRole", "iam:UntagRole",
+        "iam:GetRolePolicy", "iam:DeleteRolePolicy", "iam:DetachRolePolicy",
+        "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole", "iam:UpdateAssumeRolePolicy",
+      ]
+      Resource = local.role_arns
+    },
+    {
+      Sid       = "PassAppRoles"
+      Effect    = "Allow"
+      Action    = "iam:PassRole"
+      Resource  = local.role_arns
+      Condition = { StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" } }
+    },
+    {
+      Sid      = "KeepTheBoundary"
+      Effect   = "Deny"
+      Action   = ["iam:DeleteRolePermissionsBoundary", "iam:PutRolePermissionsBoundary"]
+      Resource = "*"
+    },
+    {
+      Sid      = "ReadBoundary"
+      Effect   = "Allow"
+      Action   = ["iam:GetPolicy", "iam:GetPolicyVersion"]
+      Resource = aws_iam_policy.lambda_boundary.arn
+    },
+    {
+      Sid      = "FindBoundary"
+      Effect   = "Allow"
+      Action   = "iam:ListPolicies"
+      Resource = "*"
+    },
+    {
+      Sid    = "Logs"
+      Effect = "Allow"
+      Action = [
+        "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy",
+        "logs:DeleteRetentionPolicy", "logs:TagResource", "logs:UntagResource",
+        "logs:ListTagsForResource", "logs:ListTagsLogGroup", "logs:TagLogGroup",
+      ]
+      Resource = [local.log_arns, "${local.log_arns}:*"]
+    },
+    {
+      Sid      = "LogsDescribe"
+      Effect   = "Allow"
+      Action   = "logs:DescribeLogGroups"
+      Resource = "*"
+    },
+    {
+      Sid    = "Api"
+      Effect = "Allow"
+      Action = ["apigateway:GET", "apigateway:POST", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE", "apigateway:TagResource", "apigateway:UntagResource"]
+      Resource = [
+        "arn:aws:apigateway:${var.region}::/apis",
+        "arn:aws:apigateway:${var.region}::/apis/*",
+        "arn:aws:apigateway:${var.region}::/domainnames",
+        "arn:aws:apigateway:${var.region}::/domainnames/*",
+        "arn:aws:apigateway:${var.region}::/tags/*",
+      ]
+    },
+    {
+      Sid    = "Schedule"
+      Effect = "Allow"
+      Action = [
+        "events:PutRule", "events:DeleteRule", "events:DescribeRule", "events:PutTargets",
+        "events:RemoveTargets", "events:ListTargetsByRule", "events:ListTagsForResource",
+        "events:TagResource", "events:UntagResource",
+      ]
+      Resource = "arn:aws:events:${var.region}:${local.account}:rule/${var.name}-*"
+    },
+    {
+      Sid      = "ReadSecretMetadata"
+      Effect   = "Allow"
+      Action   = ["secretsmanager:DescribeSecret", "secretsmanager:GetResourcePolicy"]
+      Resource = aws_secretsmanager_secret.app.arn
+    },
+    {
+      Sid      = "CustomDomainCertificate"
+      Effect   = "Allow"
+      Action   = ["acm:DescribeCertificate", "acm:ListCertificates", "acm:ListTagsForCertificate"]
+      Resource = "*"
+    },
+  ]
+}
+
 resource "aws_iam_role_policy" "deploy" {
   name = "deploy"
   role = aws_iam_role.deploy.id
   policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "State"
-        Effect   = "Allow"
-        Action   = ["s3:ListBucket"]
-        Resource = aws_s3_bucket.state.arn
-      },
-      {
-        Sid      = "StateObjects"
-        Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-        Resource = "${aws_s3_bucket.state.arn}/*"
-      },
-      {
-        Sid      = "EcrLogin"
-        Effect   = "Allow"
-        Action   = "ecr:GetAuthorizationToken"
-        Resource = "*"
-      },
-      {
-        Sid    = "EcrPush"
-        Effect = "Allow"
-        Action = [
-          "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
-          "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:BatchGetImage",
-          "ecr:GetDownloadUrlForLayer", "ecr:DescribeRepositories", "ecr:DescribeImages",
-          "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource",
-        ]
-        Resource = aws_ecr_repository.app.arn
-      },
-      {
-        Sid    = "Functions"
-        Effect = "Allow"
-        Action = [
-          "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:UpdateFunctionCode",
-          "lambda:UpdateFunctionConfiguration", "lambda:AddPermission",
-          "lambda:RemovePermission", "lambda:InvokeFunction", "lambda:TagResource",
-          "lambda:UntagResource", "lambda:Get*", "lambda:List*",
-          "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency",
-        ]
-        Resource = local.fn_arns
-      },
-      {
-        Sid      = "AppRoles"
-        Effect   = "Allow"
-        Action   = ["iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy"]
-        Resource = local.role_arns
-        Condition = {
-          StringEquals = { "iam:PermissionsBoundary" = aws_iam_policy.lambda_boundary.arn }
-        }
-      },
-      {
-        Sid    = "AppRolesManage"
-        Effect = "Allow"
-        Action = [
-          "iam:GetRole", "iam:DeleteRole", "iam:UpdateRole", "iam:TagRole", "iam:UntagRole",
-          "iam:GetRolePolicy", "iam:DeleteRolePolicy", "iam:DetachRolePolicy",
-          "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
-          "iam:ListInstanceProfilesForRole", "iam:UpdateAssumeRolePolicy",
-        ]
-        Resource = local.role_arns
-      },
-      {
-        Sid       = "PassAppRoles"
-        Effect    = "Allow"
-        Action    = "iam:PassRole"
-        Resource  = local.role_arns
-        Condition = { StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" } }
-      },
-      {
-        Sid      = "KeepTheBoundary"
-        Effect   = "Deny"
-        Action   = ["iam:DeleteRolePermissionsBoundary", "iam:PutRolePermissionsBoundary"]
-        Resource = "*"
-      },
-      {
-        Sid      = "ReadBoundary"
-        Effect   = "Allow"
-        Action   = ["iam:GetPolicy", "iam:GetPolicyVersion"]
-        Resource = aws_iam_policy.lambda_boundary.arn
-      },
-      {
-        Sid      = "FindBoundary"
-        Effect   = "Allow"
-        Action   = "iam:ListPolicies"
-        Resource = "*"
-      },
-      {
-        Sid    = "Logs"
-        Effect = "Allow"
-        Action = [
-          "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy",
-          "logs:DeleteRetentionPolicy", "logs:TagResource", "logs:UntagResource",
-          "logs:ListTagsForResource", "logs:ListTagsLogGroup", "logs:TagLogGroup",
-        ]
-        Resource = [local.log_arns, "${local.log_arns}:*"]
-      },
-      {
-        Sid      = "LogsDescribe"
-        Effect   = "Allow"
-        Action   = "logs:DescribeLogGroups"
-        Resource = "*"
-      },
-      {
-        Sid    = "Api"
-        Effect = "Allow"
-        Action = ["apigateway:GET", "apigateway:POST", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE", "apigateway:TagResource", "apigateway:UntagResource"]
-        Resource = [
-          "arn:aws:apigateway:${var.region}::/apis",
-          "arn:aws:apigateway:${var.region}::/apis/*",
-          "arn:aws:apigateway:${var.region}::/domainnames",
-          "arn:aws:apigateway:${var.region}::/domainnames/*",
-          "arn:aws:apigateway:${var.region}::/tags/*",
-        ]
-      },
-      {
-        Sid    = "Schedule"
-        Effect = "Allow"
-        Action = [
-          "events:PutRule", "events:DeleteRule", "events:DescribeRule", "events:PutTargets",
-          "events:RemoveTargets", "events:ListTargetsByRule", "events:ListTagsForResource",
-          "events:TagResource", "events:UntagResource",
-        ]
-        Resource = "arn:aws:events:${var.region}:${local.account}:rule/${var.name}-*"
-      },
-      {
-        Sid      = "ReadSecretMetadata"
-        Effect   = "Allow"
-        Action   = ["secretsmanager:DescribeSecret", "secretsmanager:GetResourcePolicy"]
-        Resource = aws_secretsmanager_secret.app.arn
-      },
-      {
-        Sid      = "CustomDomainCertificate"
-        Effect   = "Allow"
-        Action   = ["acm:DescribeCertificate", "acm:ListCertificates", "acm:ListTagsForCertificate"]
-        Resource = "*"
-      },
-    ]
+    Version   = "2012-10-17"
+    Statement = local.deploy_statements
   })
 }
 
@@ -359,29 +365,34 @@ resource "aws_acm_certificate" "web" {
 }
 
 # Lets deploys add the portal's own record (infra/app), in this one zone and no other.
+# Used only with web_domain (both deploy roles' web-domain policies have count).
+locals {
+  deploy_web_domain_statements = [
+    {
+      Sid    = "Records"
+      Effect = "Allow"
+      Action = [
+        "route53:GetHostedZone", "route53:ListResourceRecordSets",
+        "route53:ChangeResourceRecordSets", "route53:ListTagsForResource",
+      ]
+      Resource = one(aws_route53_zone.web[*].arn)
+    },
+    {
+      Sid      = "Lookup"
+      Effect   = "Allow"
+      Action   = ["route53:ListHostedZones", "route53:ListHostedZonesByName", "route53:GetChange"]
+      Resource = "*"
+    },
+  ]
+}
+
 resource "aws_iam_role_policy" "deploy_web_domain" {
   count = var.web_domain == "" ? 0 : 1
   name  = "deploy-web-domain"
   role  = aws_iam_role.deploy.id
   policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid    = "Records"
-        Effect = "Allow"
-        Action = [
-          "route53:GetHostedZone", "route53:ListResourceRecordSets",
-          "route53:ChangeResourceRecordSets", "route53:ListTagsForResource",
-        ]
-        Resource = aws_route53_zone.web[0].arn
-      },
-      {
-        Sid      = "Lookup"
-        Effect   = "Allow"
-        Action   = ["route53:ListHostedZones", "route53:ListHostedZonesByName", "route53:GetChange"]
-        Resource = "*"
-      },
-    ]
+    Version   = "2012-10-17"
+    Statement = local.deploy_web_domain_statements
   })
 }
 
@@ -742,4 +753,213 @@ resource "aws_ses_receipt_rule" "board_email" {
   }
 
   depends_on = [aws_s3_bucket_policy.board_email, aws_lambda_permission.board_email]
+}
+
+# --- Optional: deploy from AWS CodeBuild instead of GitHub Actions (DEPLOY.md, step 7) ---
+# A CodeBuild project that runs infra/codebuild/buildspec.yml: the same checks and the same
+# scripts/deploy.sh as GitHub Actions, with a role that may do exactly what GitHub's deploy
+# role may (local.deploy_statements). It reads the code through a GitHub connection, which
+# is finished once by hand in the console (AWS can't approve the GitHub side by itself),
+# and the portal's settings from one SSM parameter instead of GitHub's variables.
+locals {
+  codebuild        = var.codebuild == "on"
+  codebuild_name   = "${var.name}-deploy"
+  codebuild_logs   = "/aws/codebuild/${local.codebuild_name}"
+  codebuild_params = "arn:aws:ssm:${var.region}:${local.account}:parameter/${var.name}/deploy-settings"
+}
+
+resource "aws_codeconnections_connection" "github" {
+  count         = local.codebuild ? 1 : 0
+  name          = "${var.name}-github"
+  provider_type = "GitHub"
+}
+
+# The portal's settings, under their GitHub variable names. scripts/deploy-settings.sh
+# writes it; Terraform only creates it, and leaves its value alone after that.
+resource "aws_ssm_parameter" "deploy_settings" {
+  count       = local.codebuild ? 1 : 0
+  name        = "/${var.name}/deploy-settings"
+  description = "The portal's settings for CodeBuild deploys (scripts/deploy-settings.sh). Not secret."
+  type        = "String"
+  value       = "{}"
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
+resource "aws_cloudwatch_log_group" "codebuild" {
+  count             = local.codebuild ? 1 : 0
+  name              = local.codebuild_logs
+  retention_in_days = 30
+}
+
+# Named outside role/${var.name}-*, the roles deploys may create and change, so a deploy
+# can never change its own permissions.
+resource "aws_iam_role" "codebuild" {
+  count = local.codebuild ? 1 : 0
+  name  = "codebuild-${var.name}"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "codebuild.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = local.account }
+        ArnLike = {
+          "aws:SourceArn" = "arn:aws:codebuild:${var.region}:${local.account}:project/${local.codebuild_name}"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "codebuild_deploy" {
+  count = local.codebuild ? 1 : 0
+  name  = "deploy"
+  role  = aws_iam_role.codebuild[0].id
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = local.deploy_statements
+  })
+}
+
+resource "aws_iam_role_policy" "codebuild_web_domain" {
+  count = local.codebuild && var.web_domain != "" ? 1 : 0
+  name  = "deploy-web-domain"
+  role  = aws_iam_role.codebuild[0].id
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = local.deploy_web_domain_statements
+  })
+}
+
+# What CodeBuild itself needs, beyond what a deploy does.
+resource "aws_iam_role_policy" "codebuild_build" {
+  count = local.codebuild ? 1 : 0
+  name  = "build"
+  role  = aws_iam_role.codebuild[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "BuildLog"
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "arn:aws:logs:${var.region}:${local.account}:log-group:${local.codebuild_logs}:*"
+      },
+      {
+        Sid    = "ReadTheCode"
+        Effect = "Allow"
+        Action = [
+          "codeconnections:GetConnection", "codeconnections:GetConnectionToken",
+          "codeconnections:UseConnection",
+        ]
+        Resource = aws_codeconnections_connection.github[0].arn
+      },
+      {
+        Sid      = "ReadSettings"
+        Effect   = "Allow"
+        Action   = "ssm:GetParameter"
+        Resource = local.codebuild_params
+      },
+      {
+        # scripts/deploy.sh waits for an earlier deploy still running.
+        Sid      = "OneDeployAtATime"
+        Effect   = "Allow"
+        Action   = ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"]
+        Resource = "arn:aws:codebuild:${var.region}:${local.account}:project/${local.codebuild_name}"
+      },
+    ]
+  })
+}
+
+resource "aws_codebuild_project" "deploy" {
+  count         = local.codebuild ? 1 : 0
+  name          = local.codebuild_name
+  description   = "Checks and deploys the portal (infra/codebuild/buildspec.yml)."
+  service_role  = aws_iam_role.codebuild[0].arn
+  build_timeout = 60 # minutes
+
+  source {
+    type            = "GITHUB"
+    location        = "https://github.com/${var.github_repo}.git"
+    git_clone_depth = 1
+    buildspec       = "infra/codebuild/buildspec.yml"
+    auth {
+      type     = "CODECONNECTIONS"
+      resource = aws_codeconnections_connection.github[0].arn
+    }
+  }
+  source_version = "main"
+
+  environment {
+    # 2 vCPUs and 3 GB: the size CodeBuild's free 100 minutes a month are for.
+    compute_type    = "BUILD_GENERAL1_SMALL"
+    image           = "aws/codebuild/standard:8.0"
+    type            = "LINUX_CONTAINER"
+    privileged_mode = true # to build the Lambda image with Docker
+    # CodeBuild sets AWS_REGION itself, to the project's region (var.region).
+    environment_variable {
+      name  = "TF_STATE_BUCKET"
+      value = aws_s3_bucket.state.bucket
+    }
+    environment_variable {
+      name  = "DEPLOY_SETTINGS_PARAMETER"
+      value = aws_ssm_parameter.deploy_settings[0].name
+    }
+  }
+
+  artifacts {
+    type = "NO_ARTIFACTS"
+  }
+
+  logs_config {
+    cloudwatch_logs {
+      group_name = aws_cloudwatch_log_group.codebuild[0].name
+    }
+  }
+
+  # The role's permissions must be in place before the first build.
+  depends_on = [aws_iam_role_policy.codebuild_deploy, aws_iam_role_policy.codebuild_build]
+}
+
+# Starts a deploy on every push to main. Only once the connection is finished: until
+# then GitHub can't tell CodeBuild about pushes.
+resource "aws_codebuild_webhook" "deploy" {
+  count        = local.codebuild && var.codebuild_auto_deploy == "on" ? 1 : 0
+  project_name = aws_codebuild_project.deploy[0].name
+  build_type   = "BUILD"
+  filter_group {
+    filter {
+      type    = "EVENT"
+      pattern = "PUSH"
+    }
+    filter {
+      type    = "HEAD_REF"
+      pattern = "^refs/heads/main$"
+    }
+  }
+}
+
+# Lets the Grafana role (step 11) read the deploy log too.
+resource "aws_iam_role_policy" "grafana_codebuild_logs" {
+  count = local.grafana && local.codebuild ? 1 : 0
+  name  = "read-deploy-logs"
+  role  = aws_iam_role.grafana_logs[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid    = "ReadDeployLogs"
+      Effect = "Allow"
+      Action = [
+        "logs:GetLogGroupFields", "logs:StartQuery", "logs:GetLogEvents",
+        "logs:FilterLogEvents",
+      ]
+      Resource = [
+        "arn:aws:logs:${var.region}:${local.account}:log-group:${local.codebuild_logs}",
+        "arn:aws:logs:${var.region}:${local.account}:log-group:${local.codebuild_logs}:*",
+      ]
+    }]
+  })
 }
