@@ -213,7 +213,7 @@ Skip this unless you have a domain and want email to come from it (say `no-reply
 
 ### 7. Deploy
 
-There are two ways to deploy, and both run the same checks (`scripts/checks.sh`) and the same deploy (`scripts/deploy.sh`): GitHub Actions, or AWS CodeBuild in your own AWS account for when GitHub Actions isn't available. Use one at a time.
+There are two ways to deploy, and both run the same checks (`scripts/checks.sh`) and the same deploy (`scripts/deploy.sh`): GitHub Actions, or AWS CodeBuild in your own AWS account. Once both are set up, one switch in AWS says which of them deploys each merge, and you can flip it whenever you like (see "Switching between them" below), for example to use one's free minutes when the other's run out.
 
 #### With GitHub Actions
 
@@ -231,7 +231,7 @@ One-time setup:
    ```
    cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply codebuild=on
    ```
-   The plan should say **7 to add, 0 to change, 0 to destroy**, plus one more with `web_domain` (step 9) and one more with Grafana (step 11). Type **yes**. If the script warns that it would change or remove something, type anything else and see step 1's last bullet. If `git pull` asks for a username and password, the repository is private: use your GitHub username, and as the password a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for this one repository with **Contents: Read-only**.
+   The plan should say **8 to add, 1 to change, 0 to destroy**, plus one more to add with `web_domain` (step 9) and one more with Grafana (step 11). The one change is GitHub's deploy role, which may now read which way merges deploy; the script warns about it, and that change is expected. Type **yes**. If it would change anything else, or remove anything, type anything else and see step 1's last bullet. If `git pull` asks for a username and password, the repository is private: use your GitHub username, and as the password a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for this one repository with **Contents: Read-only**.
 2. Approve the connection to GitHub. AWS can't do this part by itself. Print the console links:
    ```
    cd ~/hunters-run && ./scripts/bootstrap.sh output codebuild
@@ -248,12 +248,27 @@ One-time setup:
    ```
    cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply codebuild_auto_deploy=on
    ```
-   The plan should say **1 to add, 0 to change, 0 to destroy**; type **yes**. Then, so GitHub doesn't deploy as well once Actions works again, add a repository variable on GitHub: the repository's **Settings** → **Secrets and variables** → **Actions** → **Variables** → **New repository variable**, named `DEPLOY_WITH` with the value `codebuild`.
+   The plan should say **1 to add, 0 to change, 0 to destroy**; type **yes**. Then send merges to CodeBuild (until now they still go to GitHub Actions):
+   ```
+   cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/deploy-settings.sh deploy-with codebuild
+   ```
 
 After that, each merge to `main` deploys by itself, one at a time and in order. Watch it on the project page, or in Grafana (step 11) under `/aws/codebuild/hoa-portal-deploy`. A changed setting takes effect at the next deploy; to apply it now, **Start build**.
 
 - If a build fails at once with "Cannot have more than 0 builds in queue", the account's CodeBuild limit is still at its starting value. Ask for a higher **Concurrently running builds** limit in **Service Quotas** → **AWS CodeBuild**, or open a support case, and start the build again once it's raised.
-- To go back to GitHub Actions, delete the `DEPLOY_WITH` variable on GitHub and stop CodeBuild's automatic deploys with `cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply codebuild_auto_deploy=`. Adding `codebuild=` as well removes the CodeBuild pieces.
+- To remove CodeBuild altogether, switch merges to GitHub (below), then run `cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/bootstrap.sh apply codebuild= codebuild_auto_deploy=`.
+
+#### Switching between them
+
+With both set up, every merge starts both, and each first reads one switch in AWS: the one it names deploys, and the other stops within a minute. So switching takes one command in CloudShell, and the next merge goes the new way:
+
+```
+cd ~/hunters-run && git checkout -q main && git pull -q && ./scripts/deploy-settings.sh deploy-with github
+```
+
+Put `codebuild` in place of `github` to switch back, or leave the last word off to see which way merges deploy now. Starting a deploy by hand works either way: **Run workflow** on GitHub's Deploy workflow, or **Start build** in CodeBuild.
+
+**Free minutes.** GitHub's free plan includes 2,000 Actions minutes a month for a private repository, and a deploy there uses about 35 of them, since its tests run in three jobs at once. CodeBuild's 100 free minutes cover about 4 deploys. Both reset each month. So to deploy for free as often as possible, deploy through GitHub until its minutes run out, switch to CodeBuild for the rest of the month, and switch back when GitHub's minutes reset. Each merge that the other way stops still uses about a minute there.
 
 ### 8. Create the first administrator
 

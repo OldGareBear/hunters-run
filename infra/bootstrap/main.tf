@@ -330,6 +330,12 @@ locals {
       Effect   = "Allow"
       Action   = ["acm:DescribeCertificate", "acm:ListCertificates", "acm:ListTagsForCertificate"]
       Resource = "*"
+      }, {
+      # scripts/deploy-route.sh: which of GitHub Actions and CodeBuild deploys a merge.
+      Sid      = "DeployRoute"
+      Effect   = "Allow"
+      Action   = "ssm:GetParameter"
+      Resource = "arn:aws:ssm:${var.region}:${local.account}:parameter/${var.name}/deploy-with"
     },
   ]
 }
@@ -782,6 +788,20 @@ resource "aws_ssm_parameter" "deploy_settings" {
   description = "The portal's settings for CodeBuild deploys (scripts/deploy-settings.sh). Not secret."
   type        = "String"
   value       = "{}"
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
+# Which way merges deploy: "github" or "codebuild" (scripts/deploy-route.sh). Both deploys
+# read it, so exactly one of them deploys each merge. Starts at github, so nothing changes
+# until it's switched (scripts/deploy-settings.sh deploy-with); Terraform leaves it alone.
+resource "aws_ssm_parameter" "deploy_with" {
+  count       = local.codebuild ? 1 : 0
+  name        = "/${var.name}/deploy-with"
+  description = "Which way merges to main deploy: github or codebuild (scripts/deploy-settings.sh deploy-with)."
+  type        = "String"
+  value       = "github"
   lifecycle {
     ignore_changes = [value]
   }

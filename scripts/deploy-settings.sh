@@ -6,6 +6,9 @@
 #   ./scripts/deploy-settings.sh set NAME=value ...      change some (NAME= removes one)
 #   ./scripts/deploy-settings.sh copy-from-live          fill them in from the portal as
 #                                                        it's deployed now
+#   ./scripts/deploy-settings.sh deploy-with [github|codebuild]
+#                                                        which way merges deploy (shows
+#                                                        it, or switches it)
 #
 # Made for AWS CloudShell. None of these is secret; secrets stay in Secrets Manager.
 # A change takes effect at the next deploy.
@@ -18,11 +21,11 @@ BOOTSTRAP_SETTINGS="$REPO/infra/bootstrap/settings.auto.tfvars.json"
 
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 command="${1:-}"
 [ $# -gt 0 ] && shift
-case "$command" in show | set | copy-from-live) ;; *) usage ;; esac
+case "$command" in show | set | copy-from-live | deploy-with) ;; *) usage ;; esac
 command -v aws > /dev/null || die "the AWS CLI isn't installed. Run this in AWS CloudShell."
 command -v python3 > /dev/null || die "python3 is needed (CloudShell has it)."
 
@@ -60,6 +63,23 @@ EOF
 }
 
 case "$command" in
+  deploy-with)
+    ROUTE="/$NAME/deploy-with"
+    aws ssm get-parameter --name "$ROUTE" > /dev/null 2>&1 \
+      || die "there's no $ROUTE in $REGION yet. Run DEPLOY.md, step 7's first command."
+    if [ $# -gt 0 ]; then
+      case "$1" in github | codebuild) ;; *) die "deploy-with takes github or codebuild." ;; esac
+      aws ssm put-parameter --name "$ROUTE" --type String --overwrite --value "$1" > /dev/null
+    fi
+    now="$(aws ssm get-parameter --name "$ROUTE" --query Parameter.Value --output text)"
+    if [ "$now" = codebuild ]; then
+      echo "Merges to main deploy through AWS CodeBuild. GitHub Actions skips its deploy."
+    else
+      echo "Merges to main deploy through GitHub Actions. CodeBuild skips the builds pushes start."
+    fi
+    echo "Starting a deploy by hand works either way: the Deploy workflow on GitHub, or Start build in CodeBuild."
+    ;;
+
   show)
     current | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin), indent=2, sort_keys=True))'
     ;;
