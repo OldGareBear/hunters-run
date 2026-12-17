@@ -2,9 +2,9 @@ name: Deploy
 # Deploys to AWS on every merge to main, after the same checks as pull requests.
 # Uses GitHub's OIDC token to assume the role from infra/bootstrap, so no AWS keys
 # are stored in GitHub. Skips the deploy until AWS_DEPLOY_ROLE_ARN is set
-# (DEPLOY.md, step 5), and when the repository variable DEPLOY_WITH is "codebuild"
-# (AWS CodeBuild deploys instead; DEPLOY.md, step 7). The deploy itself is
-# scripts/deploy.sh, which CodeBuild runs too.
+# (DEPLOY.md, step 5), and while merges deploy through AWS CodeBuild instead
+# (scripts/deploy-route.sh; DEPLOY.md, step 7). Running the workflow by hand always
+# deploys. The deploy itself is scripts/deploy.sh, which CodeBuild runs too.
 on:
   push:
     branches: [main]
@@ -19,13 +19,40 @@ permissions:
   id-token: write
 
 jobs:
+  route:
+    if: vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.route.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: route
+        name: Which way merges deploy
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          route="$(./scripts/deploy-route.sh)"
+          if [ "$EVENT" = workflow_dispatch ] || [ "$route" = github ]; then
+            echo "deploy=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Merges deploy through AWS CodeBuild right now, so GitHub skips this one."
+            echo "deploy=no" >> "$GITHUB_OUTPUT"
+          fi
+
   checks:
-    if: vars.DEPLOY_WITH != 'codebuild'
+    needs: route
+    if: needs.route.outputs.deploy == 'yes'
     uses: ./.github/workflows/ci.yml
 
   deploy:
-    needs: checks
-    if: vars.AWS_DEPLOY_ROLE_ARN != '' && vars.DEPLOY_WITH != 'codebuild'
+    needs: [route, checks]
+    if: needs.route.outputs.deploy == 'yes'
     runs-on: ubuntu-latest
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}

@@ -37,8 +37,8 @@ error() { if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::error::$*"; else ech
 warning() { if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::warning::$*"; else echo "WARNING: $*"; fi; }
 die() { error "$*"; exit 1; }
 
-: "${AWS_REGION:?AWS_REGION is the portal's region}"
-: "${TF_STATE_BUCKET:?TF_STATE_BUCKET is infra/bootstrap's state bucket}"
+: "${AWS_REGION:?set AWS_REGION to the portal region}"
+: "${TF_STATE_BUCKET:?set TF_STATE_BUCKET to the infra/bootstrap state bucket}"
 : "${IMAGE_TAG:?IMAGE_TAG is the git commit being deployed}"
 MODE="${DEPLOY_MODE:-deploy}"
 case "$MODE" in deploy | plan) ;; *) die "DEPLOY_MODE is deploy or plan, not $MODE." ;; esac

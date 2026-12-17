@@ -520,9 +520,9 @@ def test_both_ways_of_deploying_run_the_same_checks_and_script():
     runs = [s.get("run", "") for s in workflow["jobs"]["deploy"]["steps"]]
     assert runs[-1] == "./scripts/deploy.sh"
     assert workflow["jobs"]["checks"]["uses"] == "./.github/workflows/ci.yml"
-    # Not both at once: GitHub skips its deploy once CodeBuild deploys instead.
+    # Not both at once: each reads the same switch first (see the test below).
     for job in ("checks", "deploy"):
-        assert "vars.DEPLOY_WITH != 'codebuild'" in workflow["jobs"][job]["if"]
+        assert workflow["jobs"][job]["if"] == "needs.route.outputs.deploy == 'yes'"
     ci = (root / ".github/workflows/ci.yml").read_text()
     buildspec = (root / "infra/codebuild/buildspec.yml").read_text()
     for check in ("lint", "tests", "migrations", "infra", "image"):
@@ -534,6 +534,39 @@ def test_both_ways_of_deploying_run_the_same_checks_and_script():
     assert 'IMAGE_TAG="$CODEBUILD_RESOLVED_SOURCE_VERSION"' in build[-1]
     boot = (root / "infra/bootstrap/main.tf").read_text()
     assert 'buildspec       = "infra/codebuild/buildspec.yml"' in boot
+
+
+def test_one_switch_says_which_way_each_merge_deploys():
+    """DEPLOY.md, step 7, switching: GitHub Actions and a CodeBuild build that a push
+    started both read scripts/deploy-route.sh first, and only the one it names deploys.
+    A deploy started by hand always runs. Both roles may read the switch."""
+    import yaml
+
+    root = _root()
+    workflow = yaml.safe_load((root / ".github/workflows/deploy.yml").read_text())
+    route = workflow["jobs"]["route"]
+    assert route["if"] == "vars.AWS_DEPLOY_ROLE_ARN != ''"
+    run = route["steps"][-1]["run"]
+    assert 'route="$(./scripts/deploy-route.sh)"' in run
+    assert '[ "$EVENT" = workflow_dispatch ] || [ "$route" = github ]' in run
+    buildspec = yaml.safe_load((root / "infra/codebuild/buildspec.yml").read_text())
+    first, *rest = buildspec["phases"]["install"]["commands"]
+    assert 'if [ -n "${CODEBUILD_WEBHOOK_TRIGGER:-}" ]' in first
+    assert 'route="$(./scripts/deploy-route.sh)"' in first
+    assert '[ "$route" != codebuild ]' in first and "export SKIP=1" in first
+    for command in rest + buildspec["phases"]["build"]["commands"]:
+        assert '[ -n "$SKIP" ] ||' in command or '[ -z "$SKIP" ] &&' in command, command
+    script = (root / "scripts/deploy-route.sh").read_text()
+    assert 'PARAMETER="/hoa-portal/deploy-with"' in script
+    assert "ParameterNotFound|AccessDenied" in script  # not set up: GitHub deploys
+    boot = (root / "infra/bootstrap/main.tf").read_text()
+    statements = boot.split("deploy_statements = [", 1)[1].split("\n  ]\n}", 1)[0]
+    assert "parameter/${var.name}/deploy-with" in statements
+    parameter = boot.split('resource "aws_ssm_parameter" "deploy_with"', 1)[1].split("\n}\n", 1)[0]
+    assert 'value       = "github"' in parameter and "ignore_changes = [value]" in parameter
+    tool = (root / "scripts/deploy-settings.sh").read_text()
+    assert 'ROUTE="/$NAME/deploy-with"' in tool
+    assert "github | codebuild) ;;" in tool
 
 
 def test_every_setting_the_deploy_passes_is_an_app_variable():

@@ -4,6 +4,10 @@
 #
 # DEPLOY_MODE=plan (Start build with overrides) skips the checks and shows what a
 # deploy would change, without changing anything.
+#
+# A build that a push started does nothing while merges deploy through GitHub Actions
+# (scripts/deploy-route.sh; DEPLOY.md, step 7, switching). A build started by hand
+# always runs.
 version: 0.2
 
 env:
@@ -16,9 +20,18 @@ phases:
     runtime-versions:
       python: "3.12"
     commands:
-      - ./scripts/get-terraform.sh /usr/local/bin
       - |
-        if [ "$DEPLOY_MODE" != plan ]; then
+        export SKIP=""
+        if [ -n "${CODEBUILD_WEBHOOK_TRIGGER:-}" ]; then
+          route="$(./scripts/deploy-route.sh)"
+          if [ "$route" != codebuild ]; then
+            echo "Merges deploy through GitHub Actions right now, so this build does nothing."
+            export SKIP=1
+          fi
+        fi
+      - '[ -n "$SKIP" ] || ./scripts/get-terraform.sh /usr/local/bin'
+      - |
+        if [ -z "$SKIP" ] && [ "$DEPLOY_MODE" != plan ]; then
           # Postgres with pgvector, from Ubuntu's own packages, for the tests and migrations
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
@@ -32,7 +45,7 @@ phases:
   build:
     commands:
       - |
-        if [ "$DEPLOY_MODE" != plan ]; then
+        if [ -z "$SKIP" ] && [ "$DEPLOY_MODE" != plan ]; then
           export TEST_DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/hoa_test
           ./scripts/checks.sh lint
           ./scripts/checks.sh tests
@@ -41,4 +54,4 @@ phases:
           ./scripts/checks.sh image
           export LOCAL_IMAGE=hoa-portal:ci
         fi
-      - IMAGE_TAG="$CODEBUILD_RESOLVED_SOURCE_VERSION" ./scripts/deploy.sh
+      - '[ -n "$SKIP" ] || IMAGE_TAG="$CODEBUILD_RESOLVED_SOURCE_VERSION" ./scripts/deploy.sh'
