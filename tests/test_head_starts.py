@@ -358,7 +358,7 @@ def test_the_page_chooses_starts_shows_and_sends(client_for, db, documents, monk
     db.add(duty)
     db.commit()
     page = c.get(f"/duties/{duty.id}").text
-    assert "Hunter's head start" in page and "Choose what Hunter prepares" in page
+    assert "Automations for this duty" in page and "Choose what Hunter prepares" in page
     resp = c.post_form(f"/duties/{duty.id}/helper", {"recipe": "budget", "note": "Flat dues."})
     assert resp.status_code == 303
     page = c.get(f"/duties/{duty.id}").text
@@ -382,7 +382,7 @@ def test_the_page_chooses_starts_shows_and_sends(client_for, db, documents, monk
 
 def test_management_doesnt_see_or_use_it(client_for, db, duty):
     c = client_for(Role.MANAGEMENT, "mgr@example.com")
-    assert "Hunter's head start" not in c.get(f"/duties/{duty.id}").text
+    assert "Automations for this duty" not in c.get(f"/duties/{duty.id}").text
     assert c.post_form(f"/duties/{duty.id}/head-start", {}).status_code == 403
 
 

@@ -23,6 +23,7 @@ from app.services import offices as office_service
 from app.usecases import automations as automation_cases
 from app.usecases import duty_steps as step_cases
 from app.usecases import head_starts as head_start_cases
+from app.usecases import runway as runway_cases
 from app.web import path_for, redirect, render
 
 router = APIRouter(prefix="/duties")
@@ -158,6 +159,7 @@ def _form(
     duty: Duty | None,
     status: int = 200,
     suggestion: DutySuggestion | None = None,
+    deadline: date | None = None,
     **values,
 ):
     if duty is not None and not values:
@@ -182,19 +184,23 @@ def _form(
         steps=duty_steps.ordered_steps(duty) if duty is not None else [],
         linkable=duty_steps.linkable(db, duty) if duty is not None and not duty.is_step else [],
         offset_label=duty_steps.offset_label,
-        **_head_start(request, db, duty),
+        **_head_start(request, db, duty, deadline),
         v=values,
         error=values.pop("error", None),
     )
 
 
-def _head_start(request: Request, db: Session, duty: Duty | None) -> dict:
+def _head_start(
+    request: Request, db: Session, duty: Duty | None, deadline: date | None = None
+) -> dict:
     """What the duty's page shows of Hunter's head start (board members only)."""
     user = getattr(request.state, "user", None)  # set by require_user
     if duty is None or user is None or not has_perm(user, Perm.HEAD_STARTS):
         return {}
+    actor = cases.actor(request, user)
     return {
-        "helper": head_start_cases.help_for(db, cases.actor(request, user), duty.id),
+        "helper": head_start_cases.help_for(db, actor, duty.id),
+        "runway": runway_cases.runway(db, actor, duty.id, deadline),
         "dollars_of": lambda micros: f"${micros / 1_000_000:,.2f}",
     }
 
@@ -327,9 +333,18 @@ def dismiss(
 
 @router.get("/{duty_id}")
 def edit(
-    request: Request, duty_id: int, user: User = Depends(manager), db: Session = Depends(get_db)
+    request: Request,
+    duty_id: int,
+    due: str = "",
+    user: User = Depends(manager),
+    db: Session = Depends(get_db),
 ):
-    return _form(request, db, _get(db, duty_id))
+    """The duty's page; `due` picks an earlier occurrence of its job for the runway."""
+    try:
+        deadline = date.fromisoformat(due) if due else None
+    except ValueError:
+        deadline = None
+    return _form(request, db, _get(db, duty_id), deadline=deadline)
 
 
 def _save(

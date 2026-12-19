@@ -357,3 +357,10 @@ label.check:has(a) { align-items: flex-start; }
 .automation-card dt { color: var(--muted); }
 .automation-card dd { margin: 0; }
 @media (max-width: 600px) { .automation-card { grid-template-columns: 1fr; } .automation-card dd { margin-bottom: .5rem; } }
+/* The runway on a duty's page: one occurrence's steps in date order. */
+.runway { list-style: none; padding: 0; margin: .5rem 0 0; }
+.runway-step { border-left: 3px solid var(--pill); padding: .25rem 0 .75rem .9rem; margin-bottom: .75rem; }
+.runway-step.here { border-left-color: var(--accent); }
+.runway-step.done h3 a, .runway-step.done h3 { color: var(--muted); }
+.runway-files { margin: .25rem 0 .5rem; padding-left: 1.1rem; }
+.head-start-run { margin: .5rem 0; }

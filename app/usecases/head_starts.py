@@ -20,6 +20,7 @@ from app.audit import audit
 from app.db import utcnow
 from app.models import Automation, Duty, HeadStart, HeadStartItem, User
 from app.permissions import Perm
+from app.services import automations as auto_service
 from app.services import duties as duty_service
 from app.services import duty_automations as automations
 from app.services import duty_triggers as triggers
@@ -265,6 +266,25 @@ def set_trigger(db: Session, actor: Actor, duty_id: int, *, trigger: dict[str, A
     return Done(f"Saved. {when}, Hunter will start it.", duty.id)
 
 
+def set_paused(db: Session, actor: Actor, duty_id: int, *, paused: bool) -> Done:
+    """Pause the duty's automation (it stops starting itself; Run now still works) or
+    turn it back on."""
+    actor.require(Perm.HEAD_STARTS)
+    duty = _duty(db, duty_id)
+    auto = automations.skill_automation(db, duty.id)
+    if auto is None:
+        raise UseCaseError("This duty has no automation to pause.")
+    want = automations.PAUSED if paused else automations.ON
+    if auto.status != want:
+        auto_service.set_status(auto, want)
+        audit(db, f"automation.{want}", actor=actor.user, target_type="automation",
+              target_id=auto.id, ip=actor.ip, where="duty")  # fmt: skip
+        db.commit()
+    if paused:
+        return Done("Paused. It won't start on its own until you turn it back on.", auto.id)
+    return Done("It's on again.", auto.id)
+
+
 def current(db: Session, actor: Actor, duty_id: int) -> HeadStartView | None:
     """The head start the duty's page shows: the newest one not replaced."""
     actor.require(Perm.HEAD_STARTS)
@@ -277,15 +297,21 @@ def current(db: Session, actor: Actor, duty_id: int) -> HeadStartView | None:
     return None if found is None else HeadStartView.of(found)
 
 
-def start(db: Session, actor: Actor, duty_id: int, *, change: str = "") -> Done:
-    """Run the duty's automation now, for its next open due date (an overdue one first).
-    `change` is what the board wants different from the last one, read with its note."""
+def start(
+    db: Session, actor: Actor, duty_id: int, *, change: str = "", due: date | None = None
+) -> Done:
+    """Run the duty's automation now, for its next open due date (an overdue one first),
+    or for `due`, one of its due dates (a redo of that one's packet). `change` is what
+    the board wants different from the last one, read with its note."""
     actor.require(Perm.HEAD_STARTS)
     duty = _duty(db, duty_id)
     auto = automations.skill_automation(db, duty.id)
     if auto is None:
         raise UseCaseError("Choose what Hunter should prepare for this duty first.")
-    due = automations.next_open(db, auto, duty, duty_service.local_today())
+    today = duty_service.local_today()
+    if due is not None and not duty_service.can_mark(duty, due, today):
+        raise UseCaseError("That isn't one of this duty's due dates.")
+    due = due or automations.next_open(db, auto, duty, today)
     if due is None:
         raise UseCaseError("This duty has no due date coming up for Hunter to prepare.")
     if db.scalar(

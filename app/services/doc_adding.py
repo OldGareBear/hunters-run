@@ -100,6 +100,19 @@ def targets(
     return sorted(out, key=lambda t: [n.lower() for n in t.path])
 
 
+def targets_for(db, user: User) -> list[Target]:
+    """The folders this person may add to now, from the stores that take files."""
+    from app.services import doc_folders
+    from app.services import documents as doc_service
+    from app.stores import stores
+
+    found = [st for st in stores(db) if st.can_add]
+    if not found:
+        return []
+    documents = doc_service.list_visible(db, user)
+    return targets(user, documents, found, doc_folders.paths(documents, stores(db)))
+
+
 def outline(found: list[Target]) -> list[tuple[Target, int, str]]:
     """The targets as a tree, for a folder menu: each with its depth under the nearest
     folder also on the menu, and its name relative to that folder."""

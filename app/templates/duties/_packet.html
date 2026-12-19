@@ -1,0 +1,62 @@
+{# What Hunter prepared for one due date of a step (a run and its packet), with the
+   board's buttons. `s` is the runway step it belongs to. #}
+{% macro day(d) %}{{ d.strftime("%b") }} {{ d.day }}, {{ d.year }}{% endmacro %}
+
+{% macro packet(h, s, people) %}
+<div class="head-start-run" id="run-{{ h.id }}">
+  {% if h.status in ("waiting", "working") %}
+  <p role="status"><strong>Hunter is working on the one due {{ day(h.due) }}.</strong> It usually takes a few minutes. <a href="?due={{ runway.deadline.isoformat() }}#run-{{ h.id }}">Refresh this page</a> to see it.</p>
+  {% elif h.status == "failed" %}
+  <p class="flash" role="status">{{ h.summary }}</p>
+  {% elif h.status == "ready" %}
+  <p><strong>Ready for the one due {{ day(h.due) }}.</strong> {{ h.summary }}</p>
+  <p class="muted small">Prepared {{ h.finished_at.strftime("%b") }} {{ h.finished_at.day }}{% if h.started_by %} at {{ h.started_by.full_name or h.started_by.email }}'s request{% endif %}{% if h.cost_micros %}, about {{ dollars_of(h.cost_micros) }} of Hunter's budget{% endif %}.</p>
+  {% for item in h.items %}
+  <div class="card head-start-item{% if item.status != 'proposed' %} muted{% endif %}">
+    {% if item.kind == "file" %}
+    <h4>{{ item.title }}</h4>
+    <p class="small">{{ item.body }}</p>
+    {% if item.status == "set_aside" %}<p class="small">Set aside.</p>{% else %}
+    <p><a class="button" href="/duties/head-start/items/{{ item.id }}/file">Download the spreadsheet</a></p>
+    <form method="post" action="/duties/head-start/items/{{ item.id }}/set-aside" class="inline">{{ csrf_input(request) }}<button class="link">Not needed</button></form>
+    {% endif %}
+    {% elif item.kind == "page" %}
+    <h4>{{ item.title }}</h4>
+    <p class="small">{{ item.body }}</p>
+    <p><a class="button primary" href="/duties/head-start/items/{{ item.id }}/page">Read the issue</a></p>
+    {% elif item.kind == "email" %}
+    <h4>{{ item.title }}</h4>
+    {% set sent_to = (item.data or {}).get("sent_to") %}
+    {% if item.status == "sent" %}
+    <p class="small">Sent to {% if item.audience == "board" %}the board{% else %}{{ (sent_to or []) | join(", ") }}{% endif %}{% if item.decided_by %} by {{ item.decided_by.full_name or item.decided_by.email }}{% else %} by Hunter{% endif %} on {{ item.decided_at.strftime("%b") }} {{ item.decided_at.day }}.</p>
+    {% elif item.status == "set_aside" %}<p class="small">Set aside.</p>
+    {% else %}
+    <form method="post" action="/duties/head-start/items/{{ item.id }}/send">
+      {{ csrf_input(request) }}
+      <p class="muted small">{% if item.audience == "board" %}Goes to every board member, with the spreadsheet attached,{% elif people %}Goes to {{ people | join(", ") }}{% else %}Goes to the board members this duty is assigned to{% endif %} once you press Send. Change anything you like first.</p>
+      <label>Subject <input name="subject" maxlength="200" value="{{ item.subject }}" required></label>
+      <label>Email <textarea name="body" rows="10" maxlength="20000" required>{{ item.body }}</textarea></label>
+      <button>{% if item.audience == "board" %}Send to the board{% else %}Send it{% endif %}</button>
+    </form>
+    <form method="post" action="/duties/head-start/items/{{ item.id }}/set-aside" class="inline">{{ csrf_input(request) }}<button class="link">Don't send it</button></form>
+    {% endif %}
+    {% else %}
+    <h4>{{ item.title }}</h4>
+    {{ item.body | nl2p }}
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% if not s.done %}
+  <details>
+    <summary>Ask Hunter to change it</summary>
+    <form method="post" action="/duties/{{ s.duty_id }}/head-start">
+      {{ csrf_input(request) }}
+      <input type="hidden" name="due" value="{{ h.due.isoformat() }}">
+      <label>What should be different? <textarea name="change" rows="3" maxlength="2000" placeholder="Hold landscaping flat; we're rebidding it in March."></textarea></label>
+      <button>Have Hunter redo it</button>
+    </form>
+  </details>
+  {% endif %}
+  {% endif %}
+</div>
+{% endmacro %}

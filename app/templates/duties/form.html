@@ -97,5 +97,8 @@
   {% endif %}
 </section>
 {% endif %}
-{% if duty and has_perm(user, Perm.HEAD_STARTS) %}{% include "duties/_head_start.html" %}{% endif %}
+{% if duty and has_perm(user, Perm.HEAD_STARTS) %}
+{% if runway %}{% include "duties/_runway.html" %}{% endif %}
+{% include "duties/_head_start.html" %}
+{% endif %}
 {% endblock %}
