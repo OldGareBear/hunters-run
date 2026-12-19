@@ -64,6 +64,9 @@ class Skill:
     model: str  # "" uses HELPER_MODEL
     prepare: Callable[[Session, HeadStart, object], Proposed]
     suggested: Suggested
+    # Builds on last time: it also reads the previous occurrence's files and what the
+    # board kept of its packet (app/services/occurrences.py), as the budget does.
+    reads_last: bool = False
 
 
 def _budget(db, head_start, model) -> Proposed:
@@ -87,7 +90,8 @@ SKILLS: dict[str, Skill] = {
             button="Have Hunter draft the budget",
             reads=(
                 "the latest budgets, the latest financial statement and the last year's "
-                "minutes among the board's documents"
+                "minutes among the board's documents, the files the board added for this "
+                "budget, and what the board sent last time"
             ),
             proposes=(
                 "a draft budget spreadsheet in last year's layout, a cover email to the "
@@ -96,6 +100,7 @@ SKILLS: dict[str, Skill] = {
             model="",
             prepare=_budget,
             suggested=Suggested(trigger={"on": "run_now"}, mode="ready", audience="board"),
+            reads_last=True,
         ),
         Skill(
             key="newsletter",

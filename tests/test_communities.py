@@ -218,6 +218,7 @@ SECURED_BY = (
     "0042_board_meetings",
     "0044_management_feedback",
     "0045_automations",
+    "0050_occurrence_files",
 )
 
 

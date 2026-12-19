@@ -1,0 +1,68 @@
+{% from "duties/_packet.html" import day, packet with context %}
+{% set r = runway %}
+<section class="card" id="runway">
+  <h2>{{ "This time" if r.is_current else "Earlier" }}: {{ r.job_title }}, due {{ day(r.deadline) }}</h2>
+  <p class="muted small">Each step in the order it comes due, with what Hunter prepared for it and the files the board added. Only the board sees this. Files added here are read by Hunter when it prepares a later step for the board.</p>
+  {% if not r.is_current and r.current %}<p class="small"><a href="/duties/{{ duty.id }}?due={{ r.current.isoformat() }}#runway">Back to the one due {{ day(r.current) }}</a></p>{% endif %}
+  {% if r.earlier %}<p class="small">Earlier: {% for d in r.earlier %}<a href="/duties/{{ duty.id }}?due={{ d.isoformat() }}#runway">{{ day(d) }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+  <ol class="runway">
+  {% for s in r.steps %}
+  <li class="runway-step{% if s.done %} done{% endif %}{% if s.here %} here{% endif %}" id="step-{{ s.duty_id }}">
+    <h3>{% if s.here %}{{ s.title }}{% else %}<a href="/duties/{{ s.duty_id }}">{{ s.title }}</a>{% endif %} <span class="muted small">{{ "deadline, " if s.is_job and r.steps | length > 1 else "" }}{{ day(s.due) }}</span>
+      {% if s.done %}<span class="pill open">Done</span>{% elif s.overdue %}<span class="pill overdue">Overdue</span>{% endif %}</h3>
+    {% for p in s.plans %}
+    <p class="small"><strong>Hunter, {{ p.name | lower }}:</strong>
+      {% if p.kind == "ran" %}ran on {{ p.day.strftime("%b") }} {{ p.day.day }}.
+      {% elif p.kind == "starts" %}{% if p.day == r.today %}starts today{% else %}starts {{ day(p.day) }}{% endif %}.
+      {% elif p.kind == "late" %}didn't start: its day, {{ day(p.day) }}, was more than 10 days ago. You can still run it on <a href="/duties/{{ s.duty_id }}#head-start">its page</a>.
+      {% elif p.kind == "after" %}starts when "{{ p.step }}" is marked done.
+      {% elif p.kind == "asked" %}starts when a board member presses its button on <a href="/duties/{{ s.duty_id }}#head-start">its page</a>.
+      {% elif p.kind == "paused" %}paused.
+      {% elif p.kind == "done" %}not needed: this was marked done first.
+      {% endif %}</p>
+    {% endfor %}
+    {% for h in s.runs %}{{ packet(h, s, helper.duty_people if s.here else ()) }}{% endfor %}
+
+    {% if s.files %}
+    <ul class="runway-files">
+      {% for f in s.files %}
+      <li><a href="/duties/occurrence-files/{{ f.id }}">{{ f.filename }}</a> <span class="muted small">added {{ f.added_at.strftime("%b") }} {{ f.added_at.day }}{% if f.added_by %} by {{ f.added_by.full_name or f.added_by.email }}{% endif %}{% if f.filed_at %}, filed in {{ f.filed_path }}{% endif %}</span>
+        <form method="post" action="/duties/occurrence-files/{{ f.id }}/remove" class="inline" data-confirm="Remove {{ f.filename }} from this one? Hunter stops reading it.">{{ csrf_input(request) }}<button class="link">Remove</button></form>
+        {% if r.folders and not f.filed_at %}
+        <details>
+          <summary class="small">File it among the documents</summary>
+          <form method="post" action="/duties/occurrence-files/{{ f.id }}/file">
+            {{ csrf_input(request) }}
+            <label>Folder <select name="folder" required><option value="">Choose a folder</option>{% for fo in r.folders %}<option value="{{ fo.value }}">{{ "· " * fo.depth }}{{ fo.label }}</option>{% endfor %}</select>
+              <span class="muted small">A copy goes there, and whoever can see that folder can read it.</span></label>
+            <button>File it</button>
+          </form>
+        </details>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    <div class="head-row">
+      {% if s.done %}
+      <p class="small">Marked done {{ s.done_at.strftime("%b") }} {{ s.done_at.day }}{% if s.done_by %} by {{ s.done_by.full_name or s.done_by.email }}{% elif s.done_by_email %} by {{ s.done_by_email }}{% endif %}.{% if s.done_note %} "{{ s.done_note }}"{% endif %}</p>
+      <form method="post" action="/duties/{{ s.duty_id }}/runway/not-done" class="inline">{{ csrf_input(request) }}<input type="hidden" name="due" value="{{ s.due.isoformat() }}"><button class="link">Undo</button></form>
+      {% elif s.can_mark %}
+      <form method="post" action="/duties/{{ s.duty_id }}/runway/done" class="inline">{{ csrf_input(request) }}<input type="hidden" name="due" value="{{ s.due.isoformat() }}"><button class="primary">Mark done</button></form>
+      {% endif %}
+    </div>
+    <details>
+      <summary class="small">Add a file to this one</summary>
+      <form method="post" action="/duties/{{ s.duty_id }}/runway/files" enctype="multipart/form-data">
+        {{ csrf_input(request) }}
+        <input type="hidden" name="due" value="{{ s.due.isoformat() }}">
+        <label>File <input type="file" name="file" required>
+          <span class="muted small">Up to {{ r.max_mb }} MB: a PDF, Word, Excel, .csv, .txt or .md file. The board's edited spreadsheet, a quote, a letter. It stays here, board only, until you file it among the documents.</span></label>
+        <button>Add it</button>
+      </form>
+    </details>
+  </li>
+  {% endfor %}
+  </ol>
+</section>

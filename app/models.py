@@ -853,6 +853,37 @@ class HeadStartItem(CommunityOwned, Base):
     decided_by: Mapped[User | None] = relationship()
 
 
+class OccurrenceFile(CommunityOwned, Base):
+    """A file a board member added to one occurrence of a duty: one due date of its job
+    (the 2027 budget), on the job's deadline. The board's edited spreadsheet, a quote, a
+    letter: later steps' automations read its text (app/services/occurrences.py), and the
+    board files it among the documents when it chooses. Board only, like the packet."""
+
+    __tablename__ = "occurrence_files"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # The job (a duty that isn't a step) and the deadline of the occurrence it belongs to.
+    job_id: Mapped[int] = mapped_column(ForeignKey("duties.id", ondelete="CASCADE"), index=True)
+    deadline: Mapped[date] = mapped_column(Date)
+    # The step (or the job itself) it was added on, for the page; null if since deleted.
+    duty_id: Mapped[int | None] = mapped_column(ForeignKey("duties.id", ondelete="SET NULL"))
+    filename: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(120))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    # Its words, read once when it's added, for later steps to read.
+    text: Mapped[str] = mapped_column(Text, default="", deferred=True)
+    uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Where the board filed it among the documents, if it has: the store's path.
+    filed_path: Mapped[str] = mapped_column(String(1000), default="", server_default="")
+    filed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    uploaded_by: Mapped[User | None] = relationship()
+
+
 class DutyInstance(CommunityOwned, Base):
     """One due date of a duty that someone marked done, with who and when.
 

@@ -204,11 +204,7 @@ ADD_LIMIT_MB = 4
 def _add_targets(db: Session, user: User) -> list[doc_adding.Target]:
     if not has_perm(user, Perm.DOCS_UPLOAD):
         return []
-    found = [st for st in stores(db) if st.can_add]
-    if not found:
-        return []
-    documents = doc_service.list_visible(db, user)
-    return doc_adding.targets(user, documents, found, doc_folders.paths(documents, stores(db)))
+    return doc_adding.targets_for(db, user)
 
 
 def _add_page(request, targets, chosen: str, status_code: int = 200, **ctx):

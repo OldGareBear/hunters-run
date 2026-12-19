@@ -13,7 +13,9 @@ answer. A board member sends the email; nothing goes to owners.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import date, timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -28,6 +30,9 @@ from app.models import (
     HeadStartItem,
 )
 from app.services.helpers.skills import Proposed, SkillFailed
+
+if TYPE_CHECKING:
+    from app.services.occurrences import Reading
 
 MAX_LINES = 150
 MAX_QUESTIONS = 8
@@ -51,6 +56,10 @@ sections and line names, in the same order. For each line give:
 - basis: the reason in a few words ("flat", "contract says +3%", "actuals running 12%
   over budget"), naming the document it rests on.
 Leave out subtotal and total lines: they are added up separately.
+
+Files the board added for this budget, and what the board did with last year's draft
+(what it sent and the lines it kept), come before Hunter's own reading: where they
+settle a line, follow them and say so in its basis.
 
 Base each proposal on the documents and on the board's note. Don't invent contracts,
 quotes or prices. Where the documents don't settle a figure, keep last year's amount,
@@ -178,7 +187,12 @@ def sources(db: Session, today: date) -> list[tuple[str, Document, str]]:
     return out
 
 
-def build_prompt(head_start: HeadStart, read: list[tuple[str, Document, str]], year: int) -> str:
+def build_prompt(
+    head_start: HeadStart,
+    read: list[tuple[str, Document, str]],
+    year: int,
+    added: Sequence[Reading] = (),
+) -> str:
     lines = [
         f"Budget year: {year}",
         f"The budget is due: {head_start.due.isoformat()}",
@@ -187,6 +201,13 @@ def build_prompt(head_start: HeadStart, read: list[tuple[str, Document, str]], y
         head_start.note.strip() or "(none)",
         "",
     ]
+    for r in added:
+        lines += [
+            f'<document kind="{r.kind}" title="{r.title}" date="{r.when.isoformat()}">',
+            r.text,
+            "</document>",
+            "",
+        ]
     for role, doc, text in read:
         when = doc.doc_date.isoformat() if doc.doc_date else "undated"
         lines += [
@@ -319,21 +340,27 @@ def figures(year: int, t: dict, lines: list[dict]) -> str:
 
 
 def prepare(db: Session, head_start: HeadStart, model) -> Proposed:
+    from app.services import occurrences
     from app.services.helpers import runs
 
     s = get_settings()
     year = budget_year(head_start.due)
     read = sources(db, runs.today())
+    added = occurrences.readings(db, head_start)
+    # A budget the board added (its edited spreadsheet, last year's adopted one) counts
+    # as a budget Hunter read, for checking last year's figures.
     budgets = [text for role, _, text in read if role == "budget"]
+    budgets += [r.text for r in added if r.kind == "board file" and _BUDGET.search(r.title)]
     if not budgets:
         raise SkillFailed(
             "Hunter couldn't find a budget among the board's documents to work from. Add "
-            "last year's budget to Documents, for the board, and start again."
+            "last year's budget to Documents, for the board, or to this budget on its "
+            "duty's page, and start again."
         )
     reply = model.ask(
         model=runs.model_for("budget"),
         system=SYSTEM_PROMPT.format(hoa_name=s.hoa_name, year=year, questions=MAX_QUESTIONS),
-        prompt=build_prompt(head_start, read, year),
+        prompt=build_prompt(head_start, read, year, added),
         schema=schema(),
     )
     usage = [runs.usage_of(reply)]
@@ -345,7 +372,8 @@ def prepare(db: Session, head_start: HeadStart, model) -> Proposed:
     assumptions = [a for a in (_clean(x, 400) for x in data.get("assumptions") or []) if a][:12]
     questions = [q for q in (_clean(x, 400) for x in data.get("questions") or []) if q]
     questions = questions[:MAX_QUESTIONS]
-    used = [f"{doc.title} ({role})" for role, doc, _ in read]
+    used = [f"{r.title} ({r.kind})" for r in added]
+    used += [f"{doc.title} ({role})" for role, doc, _ in read]
     note = str(data.get("cover_note") or "").strip()[:4000]
     unchecked = sum(not line["found"] for line in lines)
     items = [

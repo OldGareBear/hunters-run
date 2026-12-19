@@ -3,6 +3,8 @@ start it, and send or set aside what it proposes. See app/usecases/head_starts.p
 
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -14,6 +16,7 @@ from app.permissions import Perm
 from app.routes import cases
 from app.security.auth import require_perm
 from app.usecases import head_starts as hs
+from app.usecases import runway as rw
 from app.usecases.base import NotAllowed, NotFound
 from app.web import render
 
@@ -73,17 +76,39 @@ def start(
     background: BackgroundTasks,
     duty_id: int,
     change: str = Form(""),
+    due: str = Form(""),
     user: User = Depends(board),
     db: Session = Depends(get_db),
 ):
-    """Have Hunter prepare the duty's next due date, now, in the background."""
+    """Have Hunter prepare the duty's next due date (or `due`, to redo that one's
+    packet), now, in the background."""
+    try:
+        day = date.fromisoformat(due) if due else None
+    except ValueError:
+        raise HTTPException(400, "That isn't a date.") from None
 
     def call():
-        done = hs.start(db, cases.actor(request, user), duty_id, change=change)
+        done = hs.start(db, cases.actor(request, user), duty_id, change=change, due=day)
         run_later(background, "head-start", run_head_start, head_start_id=done.id)
         return done
 
-    return cases.run(f"/duties/{duty_id}#head-start", call)
+    back = rw.back(db, duty_id, day) if day else f"/duties/{duty_id}#runway"
+    return cases.run(back, call)
+
+
+@router.post("/{duty_id}/helper/pause")
+def pause(
+    request: Request,
+    duty_id: int,
+    paused: str = Form("yes"),
+    user: User = Depends(board),
+    db: Session = Depends(get_db),
+):
+    """Pause the duty's automation, or turn it back on."""
+    return cases.run(
+        f"/duties/{duty_id}#head-start",
+        lambda: hs.set_paused(db, cases.actor(request, user), duty_id, paused=paused == "yes"),
+    )
 
 
 @router.post("/head-start/items/{item_id}/send")
@@ -169,11 +194,11 @@ def _back(db: Session, item_id: int) -> str:
 
     from app.models import HeadStart, HeadStartItem
 
-    duty_id = db.scalar(
-        select(HeadStart.duty_id)
+    found = db.execute(
+        select(HeadStart.duty_id, HeadStart.due)
         .join(HeadStartItem, HeadStartItem.head_start_id == HeadStart.id)
         .where(HeadStartItem.id == item_id)
-    )
-    if duty_id is None:
+    ).first()
+    if found is None:
         raise HTTPException(404)
-    return f"/duties/{duty_id}#head-start"
+    return rw.back(db, found.duty_id, found.due)
