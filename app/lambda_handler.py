@@ -164,11 +164,24 @@ def _head_start(head_start_id: int) -> str:
         db.close()
 
 
+def _finance_report(report_id: int) -> str:
+    from app.db import session_factory
+    from app.services.finances import review
+
+    db = session_factory()()
+    try:
+        return review.run_task(db, report_id)
+    finally:
+        db.close()
+
+
 def _community_task(task: str | None, event: dict) -> str:
     if task == "outbox":
         result = _outbox()
     elif task == "head-start":
         result = _head_start(int(event["head_start_id"]))
+    elif task == "finance-report":
+        result = _finance_report(int(event["report_id"]))
     elif task == "embed":
         result = _embed()
     elif task == "dropbox-sync":

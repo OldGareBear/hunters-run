@@ -399,6 +399,22 @@ class Settings(BaseSettings):
     meeting_brief_minutes_before: int = Field(default=60, ge=15, le=24 * 60)
     meeting_brief_lookback_days: int = Field(default=35, ge=1, le=120)
     meeting_brief_max_chars: int = Field(default=60_000, ge=5_000, le=400_000)
+    # The monthly finance review (app/services/finances): when a management company's
+    # monthly financial report (a PDF) reaches the inbox from a board member or management,
+    # Hunter reads it, maps the spending to the adopted budget, checks the bank, the
+    # reconciliations and the payments, and emails the treasurer what needs a look.
+    finance_review_enabled: bool = True
+    # A payment at or over this many dollars is listed with the approval found for it.
+    finance_review_threshold: int = Field(default=2500, ge=0, le=1_000_000)
+    # A budget line this many percent and FINANCE_REVIEW_OVER_FLOOR dollars ahead of its
+    # pace for the year is raised.
+    finance_review_over_percent: int = Field(default=10, ge=1, le=100)
+    finance_review_over_floor: int = Field(default=1000, ge=0, le=1_000_000)
+    # How far back the inbox is looked at for reports, and the biggest message read.
+    finance_review_lookback_days: int = Field(default=14, ge=1, le=60)
+    finance_review_max_mb: int = Field(default=25, ge=1, le=50)
+    # The month the association's fiscal year starts (1 is January).
+    fiscal_year_start_month: int = Field(default=1, ge=1, le=12)
     # The weekly duties email lists the meetings and events this many days ahead.
     weekly_review_meeting_days: int = Field(default=14, ge=1, le=60)
     # Owners can tell the board how management handled their requests, on the Feedback
@@ -751,6 +767,11 @@ COMMUNITY_FIELDS = frozenset(
         "meeting_brief_enabled",
         "meeting_brief_minutes_before",
         "meeting_brief_lookback_days",
+        "finance_review_enabled",
+        "finance_review_threshold",
+        "finance_review_over_percent",
+        "finance_review_over_floor",
+        "fiscal_year_start_month",
     }
 )
 

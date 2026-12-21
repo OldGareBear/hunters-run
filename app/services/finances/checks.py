@@ -1,0 +1,713 @@
+"""The monthly finance review's arithmetic and judgment rules, as plain functions over
+the statements read from each month's report and the adopted budget. No database, no
+model: everything here is worked out by code, so the email never states a figure the
+reports and the budget don't support.
+
+Inputs:
+
+- statements: what extract.clean returned for each month's report, oldest first.
+- budget: {"year", "lines": [{name, section, kind, annual, found}], "map": {report line:
+  budget line}} from budget.py, or None when no adopted budget was found.
+- approvals: [{date, amount}] that the board's email shows were approved.
+- knobs: the community's settings for the review.
+
+Output: (figures, flags). A flag is {id, level, title, detail}; level is "now" (needs the
+treasurer), "ask" (a question for management) or "info".
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+MONTHS = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
+CENT = 0.01
+
+
+@dataclass(frozen=True)
+class Knobs:
+    threshold: int = 2500
+    over_percent: int = 10
+    over_floor: int = 1000
+    fiscal_start: int = 1
+
+
+def money(v: float | None) -> str:
+    if v is None:
+        return "not given"
+    sign = "-" if v < 0 else ""
+    return f"{sign}${abs(v):,.2f}"
+
+
+def month_label(d: date) -> str:
+    return f"{MONTHS[d.month - 1]} {d.year}"
+
+
+def _d(s: str | None) -> date | None:
+    try:
+        return date.fromisoformat(str(s)[:10]) if s else None
+    except ValueError:
+        return None
+
+
+def fiscal_year_start(d: date, start_month: int) -> date:
+    year = d.year if d.month >= start_month else d.year - 1
+    return date(year, start_month, 1)
+
+
+def months_between(a: date, b: date) -> int:
+    """Months from a's month to b's month, both counted."""
+    return (b.year - a.year) * 12 + b.month - a.month + 1
+
+
+def _close(a: float | None, b: float | None, tol: float = 1.0) -> bool:
+    return a is not None and b is not None and abs(a - b) <= tol
+
+
+def _flag(flags: list, fid: str, level: str, title: str, detail: str = "") -> None:
+    flags.append({"id": fid, "level": level, "title": title, "detail": detail})
+
+
+# --- Each check -------------------------------------------------------------------------
+
+
+def books_start(year_statements: list[dict], fy_start: date) -> date:
+    """The first month the manager's books cover this year: the fiscal year's start,
+    unless the earliest report's year-to-date equals its month (the books began then,
+    as when a new manager takes over mid-year)."""
+    if not year_statements:
+        return fy_start
+    first = year_statements[0]
+    end = _d(first["period_end"])
+    t = first.get("totals") or {}
+    if (
+        end
+        and end.month != fy_start.month
+        and _close(t.get("income_month"), t.get("income_ytd"))
+        and (_close(t.get("expense_month"), t.get("expense_ytd")))
+    ):
+        return date(end.year, end.month, 1)
+    return fy_start
+
+
+def adds_up(statement: dict) -> list[str]:
+    """Where the report's lines don't add up to its own totals (a misreading or a
+    report error); empty when they do or when there's nothing to add."""
+    problems = []
+    t = statement.get("totals") or {}
+    for kind in ("income", "expense"):
+        for span in ("month", "ytd"):
+            total = t.get(f"{kind}_{span}")
+            vals = [
+                ln.get(f"{span}_actual") for ln in statement.get("lines", []) if ln["kind"] == kind
+            ]
+            vals = [v for v in vals if v is not None]
+            if total is None or not vals:
+                continue
+            if abs(sum(vals) - total) > 1.0:
+                problems.append(f"{kind} {'this month' if span == 'month' else 'year to date'}")
+    return problems
+
+
+def missing_months(year_statements: list[dict], start: date, end: date) -> list[date]:
+    have = {(_d(s["period_end"]).year, _d(s["period_end"]).month) for s in year_statements}
+    out, d = [], start
+    while d <= end:
+        if (d.year, d.month) not in have:
+            out.append(d)
+        d = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+    return out
+
+
+def inferred_gaps(year_statements: list[dict]) -> list[dict]:
+    """For a month missing between two reports, its income and spending worked out from
+    the year-to-date figures: the later report's year to date, less the earlier one's, less
+    the later month's own."""
+    out = []
+    for prev, cur in zip(year_statements, year_statements[1:], strict=False):
+        a, b = _d(prev["period_end"]), _d(cur["period_end"])
+        gap = months_between(a, b) - 2
+        if gap <= 0:
+            continue
+        pt, ct = prev.get("totals") or {}, cur.get("totals") or {}
+        row = {"months": gap, "after": prev["period_end"], "before": cur["period_end"]}
+        for kind in ("income", "expense"):
+            y1, y0, m = ct.get(f"{kind}_ytd"), pt.get(f"{kind}_ytd"), ct.get(f"{kind}_month")
+            row[kind] = round(y1 - y0 - m, 2) if None not in (y1, y0, m) else None
+        out.append(row)
+    return out
+
+
+def budget_lines(latest: dict, budget: dict | None, months: int, knobs: Knobs) -> tuple[list, list]:
+    """Each adopted budget line with its year-to-date actual (the sum of the report lines
+    mapped to it), the pace for the months the books cover, and how far off it is; and
+    the report lines mapped to no budget line."""
+    if not budget:
+        return [], []
+    mapping = budget.get("map") or {}
+    actual: dict[str, float] = defaultdict(float)
+    sources: dict[str, list] = defaultdict(list)
+    unmapped = []
+    for ln in latest.get("lines", []):
+        ytd = ln.get("ytd_actual")
+        if ytd is None:
+            continue
+        target = mapping.get(ln["name"], "")
+        if target:
+            actual[target] += ytd
+            sources[target].append(ln["name"])
+        elif abs(ytd) >= 0.5:
+            unmapped.append({"name": ln["name"], "kind": ln["kind"], "ytd_actual": round(ytd, 2)})
+    rows = []
+    for b in budget.get("lines", []):
+        annual = b.get("annual") or 0.0
+        ytd = round(actual.get(b["name"], 0.0), 2)
+        expected = round(annual * months / 12, 2)
+        diff = round(ytd - expected, 2)
+        status = "ok"
+        if b["kind"] == "income":
+            if (
+                expected
+                and diff < 0
+                and -diff >= knobs.over_floor
+                and -diff >= expected * knobs.over_percent / 100
+            ):
+                status = "behind"
+        elif annual <= 0:
+            status = "unbudgeted" if ytd >= knobs.over_floor else "ok"
+        elif ytd > annual + CENT:
+            status = "over"
+        elif diff >= knobs.over_floor and diff >= expected * knobs.over_percent / 100:
+            status = "ahead"
+        rows.append(
+            {
+                "name": b["name"],
+                "section": b.get("section", ""),
+                "kind": b["kind"],
+                "annual": annual,
+                "ytd_actual": ytd,
+                "expected": expected,
+                "variance": diff,
+                "used": round(ytd / annual * 100) if annual else None,
+                "status": status,
+                "from": sources.get(b["name"], []),
+                "found": b.get("found", True),
+            }
+        )
+    return rows, unmapped
+
+
+def payments_over(year_statements: list[dict], latest: dict, approvals: list[dict], knobs: Knobs):
+    """The latest month's payments at or over the threshold, each with the approval found
+    for it (same amount, approved up to 60 days before it was paid, or within 5 after)."""
+    out = []
+    used: set[int] = set()
+    for p in latest.get("payments", []):
+        amount = p.get("amount") or 0
+        if amount < knobs.threshold:
+            continue
+        paid = _d(p.get("date"))
+        match = None
+        for i, a in enumerate(approvals):
+            if i in used or not _close(a["amount"], amount, CENT):
+                continue
+            when = _d(a.get("date"))
+            if (
+                paid is None
+                or when is None
+                or paid - timedelta(days=60) <= when <= paid + timedelta(days=5)
+            ):
+                match = a
+                used.add(i)
+                break
+        out.append({**p, "approval": match.get("date") if match else ""})
+    return out
+
+
+def unpaid_approvals(year_statements: list[dict], approvals: list[dict], end: date) -> list[dict]:
+    """Approvals from the last 60 days of the month (or after it) that no payment in any
+    report matches yet: bills the board said yes to that are still to come out of cash."""
+    paid = [p.get("amount") or 0 for s in year_statements for p in s.get("payments", [])]
+    out = []
+    for a in approvals:
+        when = _d(a.get("date"))
+        if when is None or when < end - timedelta(days=60):
+            continue
+        if any(_close(a["amount"], x, CENT) for x in paid):
+            continue
+        out.append(a)
+    return out
+
+
+def recurring_missing(year_statements: list[dict], latest: dict) -> list[dict]:
+    """Payees paid in at least three earlier months of the year, about the same amount
+    each time, with nothing to them in the latest month."""
+    earlier = year_statements[:-1]
+    if len(earlier) < 3:
+        return []
+    seen: dict[str, list[float]] = defaultdict(list)
+    months: dict[str, set] = defaultdict(set)
+    for s in earlier:
+        for p in s.get("payments", []):
+            key = p["payee"].lower()
+            if key in ("an individual", "a board member") or not p.get("amount"):
+                continue
+            seen[key].append(p["amount"])
+            months[key].add(s["period_end"][:7])
+    now = {p["payee"].lower() for p in latest.get("payments", [])}
+    out = []
+    for key, amounts in seen.items():
+        if len(months[key]) < 3 or key in now:
+            continue
+        typical = sorted(amounts)[len(amounts) // 2]
+        if typical < 100 or sum(abs(a - typical) <= typical * 0.05 for a in amounts) < 3:
+            continue
+        name = next(
+            p["payee"] for s in earlier for p in s.get("payments", []) if p["payee"].lower() == key
+        )
+        out.append({"payee": name, "typical": round(typical, 2), "months": len(months[key])})
+    return sorted(out, key=lambda r: -r["typical"])
+
+
+def duplicates(year_statements: list[dict], latest: dict) -> list[dict]:
+    """Payments in the latest month that look paid twice: the same payee and amount twice
+    that month, or the same payee and invoice number as an earlier payment this year."""
+    out = []
+    month = latest.get("payments", [])
+    count: dict[tuple, int] = defaultdict(int)
+    for p in month:
+        count[(p["payee"].lower(), p.get("amount"))] += 1
+    for (payee, amount), n in count.items():
+        if n > 1 and amount and amount >= 100:
+            out.append({"payee": payee, "amount": amount, "why": f"paid {n} times this month"})
+    earlier = {
+        (p["payee"].lower(), p["memo"].lower().strip())
+        for s in year_statements[:-1]
+        for p in s.get("payments", [])
+        if len(p.get("memo", "").strip()) >= 6
+    }
+    for p in month:
+        key = (p["payee"].lower(), p.get("memo", "").lower().strip())
+        if key in earlier and (p.get("amount") or 0) >= 100:
+            out.append(
+                {
+                    "payee": p["payee"],
+                    "amount": p["amount"],
+                    "why": "the same invoice was paid in an earlier month",
+                }
+            )
+    return out
+
+
+def stuck_accounts(year_statements: list[dict]) -> list[dict]:
+    """Accounts other than reserves whose book balance hasn't moved in three or more
+    reports in a row, up to the latest: often a sign that nobody is reconciling them."""
+    if len(year_statements) < 3:
+        return []
+    out = []
+    latest = year_statements[-1]
+    for acct in latest.get("accounts", []):
+        bal = acct.get("book_balance")
+        if acct["kind"] == "reserve" or not bal:
+            continue
+        run = 0
+        for s in reversed(year_statements):
+            match = next((a for a in s.get("accounts", []) if a["name"] == acct["name"]), None)
+            if match and _close(match.get("book_balance"), bal, CENT):
+                run += 1
+                since = s["period_end"]
+            else:
+                break
+        if run >= 3:
+            out.append({"name": acct["name"], "balance": bal, "reports": run, "since": since})
+    return out
+
+
+def _reserve_monthly(budget: dict | None) -> float | None:
+    if not budget:
+        return None
+    total = sum((b.get("annual") or 0) for b in budget.get("lines", []) if b["kind"] == "reserve")
+    return round(total / 12, 2) if total else None
+
+
+# --- The review -------------------------------------------------------------------------
+
+
+def review(statements: list[dict], budget: dict | None, approvals: list[dict], knobs: Knobs):
+    latest = statements[-1]
+    end = _d(latest["period_end"])
+    fy = fiscal_year_start(end, knobs.fiscal_start)
+    year = [
+        s for s in statements if fiscal_year_start(_d(s["period_end"]), knobs.fiscal_start) == fy
+    ]
+    start = books_start(year, fy)
+    months = months_between(start, end)
+    flags: list[dict] = []
+    f: dict = {
+        "period_end": latest["period_end"],
+        "month": month_label(end),
+        "manager": latest.get("manager", ""),
+        "fiscal_year_start": fy.isoformat(),
+        "books_start": start.isoformat(),
+        "months_covered": months,
+        "reports_this_year": [s["period_end"] for s in year],
+    }
+
+    # Cash, the bank and the reconciliations.
+    recs = latest.get("reconciliations", [])
+    banks = latest.get("bank", [])
+    cash = []
+    for a in latest.get("accounts", []):
+        rec = next(
+            (
+                r
+                for r in recs
+                if r["kind"] == a["kind"]
+                and (
+                    len([x for x in latest["accounts"] if x["kind"] == a["kind"]]) == 1
+                    or a["name"].lower()[:6] in r["account"].lower()
+                )
+            ),
+            None,
+        )
+        bank = next(
+            (
+                b
+                for b in banks
+                if b["kind"] == a["kind"]
+                and (
+                    len([x for x in latest["accounts"] if x["kind"] == a["kind"]]) == 1
+                    or a["name"].lower()[:6] in (b["matches"] + b["account"]).lower()
+                )
+            ),
+            None,
+        )
+        cash.append(
+            {
+                "name": a["name"],
+                "kind": a["kind"],
+                "book": a.get("book_balance"),
+                "bank": bank.get("ending_balance") if bank else None,
+                "lowest": bank.get("lowest_balance") if bank else None,
+                "lowest_date": bank.get("lowest_date") if bank else "",
+                "days_below_zero": bank.get("days_below_zero") if bank else 0,
+                "overdraft_fees": bank.get("overdraft_fees_period") if bank else None,
+                "overdraft_fees_ytd": bank.get("overdraft_fees_ytd") if bank else None,
+                "reconciled": rec is not None,
+                "difference": rec.get("difference") if rec else None,
+            }
+        )
+    f["cash"] = cash
+    f["total_cash"] = round(sum(c["book"] or 0 for c in cash), 2)
+    operating = [c for c in cash if c["kind"] == "operating"]
+    f["operating_book"] = round(sum(c["book"] or 0 for c in operating), 2) if operating else None
+    f["reserve_book"] = round(sum(c["book"] or 0 for c in cash if c["kind"] == "reserve"), 2)
+
+    for r in recs:
+        diff = r.get("difference")
+        if diff is None and None not in (r.get("reconciled_bank_balance"), r.get("book_balance")):
+            diff = round(r["reconciled_bank_balance"] - r["book_balance"], 2)
+        if diff is not None and abs(diff) > CENT:
+            _flag(
+                flags,
+                f"rec-{r['account']}",
+                "now",
+                f"The {r['account']} reconciliation is off by {money(diff)}",
+                "The bank and the books should agree once outstanding checks are counted.",
+            )
+    for c in cash:
+        if (
+            c["kind"] in ("operating", "reserve", "petty_cash")
+            and not c["reconciled"]
+            and (c["book"] or 0) > 0
+        ):
+            _flag(
+                flags,
+                f"norec-{c['name']}",
+                "ask",
+                f"No bank reconciliation for {c['name']}",
+                f"The report shows its book balance ({money(c['book'])}) "
+                "but no reconciliation against the bank.",
+            )
+        if (c["days_below_zero"] or 0) > 0 or (c["lowest"] is not None and c["lowest"] < 0):
+            _flag(
+                flags,
+                f"neg-{c['name']}",
+                "now",
+                f"{c['name']} went below zero at the bank",
+                f"Its lowest balance was {money(c['lowest'])}"
+                f"{' on ' + c['lowest_date'] if c['lowest_date'] else ''}.",
+            )
+        if (c["overdraft_fees"] or 0) > 0:
+            _flag(
+                flags,
+                f"fees-{c['name']}",
+                "now",
+                f"The bank charged {money(c['overdraft_fees'])} in overdraft fees on {c['name']}",
+            )
+
+    # Spending pace and runway: the average month's spending over the reports held.
+    spends = [
+        s["totals"].get("expense_month")
+        for s in year
+        if (s["totals"].get("expense_month") or 0) > 0
+    ]
+    avg = round(sum(spends) / len(spends), 2) if spends else None
+    f["average_month_spending"] = avg
+    owed = unpaid_approvals(year, approvals, end)
+    f["approved_not_paid"] = owed
+    owed_total = round(sum(a["amount"] for a in owed), 2)
+    if f["operating_book"] is not None and avg:
+        after = f["operating_book"] - owed_total
+        f["runway_months"] = round(after / avg, 1)
+        if after < avg:
+            _flag(
+                flags,
+                "runway",
+                "now",
+                f"Operating cash covers about {f['runway_months']} months of spending",
+                f"{money(f['operating_book'])} in operating, less {money(owed_total)} approved "
+                f"and not yet paid, against an average month of {money(avg)}.",
+            )
+        elif after < avg * 1.5:
+            _flag(
+                flags,
+                "runway",
+                "ask",
+                f"Operating cash covers about {f['runway_months']} months of spending",
+                f"{money(f['operating_book'])} in operating, less {money(owed_total)} approved "
+                f"and not yet paid, against an average month of {money(avg)}.",
+            )
+
+    # The budget, mapped by us.
+    rows, unmapped = budget_lines(latest, budget, months, knobs)
+    f["budget_year"] = budget.get("year") if budget else None
+    f["budget_lines"] = rows
+    f["unmapped"] = unmapped
+    for kind in ("income", "expense"):
+        mine = [r for r in rows if r["kind"] == kind]
+        if mine:
+            f[kind] = {
+                "annual": round(sum(r["annual"] for r in mine), 2),
+                "ytd_actual": round(sum(r["ytd_actual"] for r in mine), 2),
+                "expected": round(sum(r["expected"] for r in mine), 2),
+            }
+    for r in rows:
+        if r["status"] == "over":
+            _flag(
+                flags,
+                f"over-{r['name']}",
+                "now",
+                f"{r['name']} is over its budget for the year",
+                f"{money(r['ytd_actual'])} spent against {money(r['annual'])} budgeted.",
+            )
+        elif r["status"] == "ahead":
+            _flag(
+                flags,
+                f"ahead-{r['name']}",
+                "ask",
+                f"{r['name']} is ahead of its budget",
+                f"{money(r['ytd_actual'])} so far against {money(r['expected'])} expected by now "
+                f"({r['used']}% of {money(r['annual'])}).",
+            )
+        elif r["status"] == "behind":
+            _flag(
+                flags,
+                f"behind-{r['name']}",
+                "ask",
+                f"{r['name']} is behind its budget",
+                f"{money(r['ytd_actual'])} so far against {money(r['expected'])} expected by now.",
+            )
+        elif r["status"] == "unbudgeted":
+            _flag(
+                flags,
+                f"unbudgeted-{r['name']}",
+                "ask",
+                f"{money(r['ytd_actual'])} spent on {r['name']}, which has no budget",
+            )
+    big_unmapped = [u for u in unmapped if abs(u["ytd_actual"]) >= knobs.over_floor]
+    if big_unmapped:
+        _flag(
+            flags,
+            "unmapped",
+            "ask",
+            "Spending that fits no line of the adopted budget",
+            "; ".join(f"{u['name']} {money(u['ytd_actual'])}" for u in big_unmapped[:6]),
+        )
+
+    # The manager's own budget against the adopted one.
+    theirs = sum(
+        (ln.get("annual_budget") or 0) for ln in latest.get("lines", []) if ln["kind"] == "expense"
+    )
+    f["manager_expense_budget"] = round(theirs, 2) if theirs else 0.0
+    if (
+        "expense" in f
+        and theirs
+        and abs(theirs - f["expense"]["annual"]) > max(1000, f["expense"]["annual"] * 0.02)
+    ):
+        _flag(
+            flags,
+            "their-budget",
+            "ask",
+            "The manager's expense budget doesn't match the adopted budget",
+            f"Their report budgets {money(theirs)} for the year; "
+            f"the adopted budget has {money(f['expense']['annual'])}.",
+        )
+    elif "expense" in f and not theirs:
+        _flag(
+            flags,
+            "their-budget",
+            "ask",
+            "The manager's report has no expense budget loaded",
+            "So its own comparison checks income only. "
+            "This review maps spending to the adopted budget itself.",
+        )
+
+    # Payments.
+    f["payments_over"] = payments_over(year, latest, approvals, knobs)
+    f["payments_total"] = round(sum(p.get("amount") or 0 for p in latest.get("payments", [])), 2)
+    no_approval = [p for p in f["payments_over"] if not p["approval"]]
+    if no_approval:
+        _flag(
+            flags,
+            "approvals",
+            "ask",
+            f"{len(no_approval)} payment{'s' if len(no_approval) != 1 else ''} of "
+            f"{money(knobs.threshold)} or more with no approval in the board's email",
+            "; ".join(f"{p['payee']} {money(p['amount'])}" for p in no_approval[:6]),
+        )
+    f["duplicates"] = duplicates(year, latest)
+    for d in f["duplicates"]:
+        _flag(
+            flags,
+            f"dup-{d['payee']}-{d['amount']}",
+            "now",
+            f"{d['payee']} may have been paid twice",
+            f"{money(d['amount'])}: {d['why']}.",
+        )
+    f["recurring_missing"] = recurring_missing(year, latest)
+    for r in f["recurring_missing"][:4]:
+        _flag(
+            flags,
+            f"missing-{r['payee']}",
+            "ask",
+            f"No payment to {r['payee']} this month",
+            f"It was paid in {r['months']} earlier months, usually {money(r['typical'])}.",
+        )
+    if owed:
+        f["approved_not_paid_total"] = owed_total
+
+    # Reserves.
+    to_reserve = round(
+        sum(
+            x["amount"]
+            for x in latest.get("transfers", [])
+            if x["to_kind"] == "reserve" and x["from_kind"] != "reserve"
+        ),
+        2,
+    )
+    f["reserve_transfer_month"] = to_reserve
+    monthly = _reserve_monthly(budget)
+    f["reserve_contribution_monthly"] = monthly
+    if monthly and to_reserve + CENT < monthly * 0.98:
+        _flag(
+            flags,
+            "reserve-transfer",
+            "ask",
+            "Less went into reserves this month than the budget plans",
+            f"{money(to_reserve)} moved to reserves "
+            f"against {money(monthly)} a month in the budget.",
+        )
+    out_of_reserve = [
+        x
+        for x in latest.get("transfers", [])
+        if x["from_kind"] == "reserve" and x["to_kind"] != "reserve"
+    ]
+    for x in out_of_reserve:
+        _flag(
+            flags,
+            f"reserve-out-{x['date']}",
+            "now",
+            f"{money(x['amount'])} moved out of reserves",
+            x.get("memo") or "",
+        )
+
+    # Receivables, totals only.
+    r = latest.get("receivables") or {}
+    prev = next(
+        (
+            s.get("receivables")
+            for s in reversed(statements[:-1])
+            if (s.get("receivables") or {}).get("balance") is not None
+        ),
+        None,
+    )
+    f["receivables"] = r
+    f["receivables_before"] = prev
+    if prev and r.get("over_90") is not None and prev.get("over_90") is not None:
+        grew = round(r["over_90"] - prev["over_90"], 2)
+        f["over_90_change"] = grew
+        if grew >= knobs.over_floor:
+            _flag(
+                flags,
+                "arrears",
+                "ask",
+                f"Arrears over 90 days grew by {money(grew)}",
+                f"Now {money(r['over_90'])}, up from {money(prev['over_90'])} in the last report.",
+            )
+
+    # Accounts nobody seems to touch, and months missing.
+    f["stuck"] = stuck_accounts(year)
+    for s in f["stuck"]:
+        _flag(
+            flags,
+            f"stuck-{s['name']}",
+            "ask",
+            f"{s['name']} has shown {money(s['balance'])} for {s['reports']} reports",
+            "A balance that never moves usually means the account isn't being reconciled.",
+        )
+    gone = missing_months(year, start, end)
+    f["missing_months"] = [month_label(m) for m in gone]
+    f["inferred_gaps"] = inferred_gaps(year)
+    if gone:
+        _flag(
+            flags,
+            "missing",
+            "ask",
+            f"No report seen for {', '.join(f['missing_months'])}",
+            "The year-to-date figures still cover it; "
+            "the month's own detail (payments, bank) is missing.",
+        )
+
+    # What couldn't be checked.
+    problems = adds_up(latest)
+    unverified = [ln["name"] for ln in latest.get("lines", []) if not ln.get("found", True)]
+    f["not_adding_up"] = problems
+    f["unverified_lines"] = unverified
+    if problems:
+        _flag(
+            flags,
+            "adds-up",
+            "info",
+            "Some of the report's lines don't add up to its totals",
+            ", ".join(problems) + ". Those totals are taken from the report as printed.",
+        )
+    for n, note in enumerate(latest.get("notes", [])[:6]):
+        _flag(flags, f"note-{n}", "info", note)
+    order = {"now": 0, "ask": 1, "info": 2}
+    flags.sort(key=lambda x: order[x["level"]])
+    return f, flags

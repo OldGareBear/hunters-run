@@ -1,0 +1,33 @@
+{{ v.month }} finances
+
+{% if v.headline %}{{ v.headline }}
+
+{% endif %}{% if v.take %}{{ v.take }}
+
+{% endif %}{% for g in v.groups %}{{ g.label | upper }}
+{% for i in g.entries %}{{ loop.index }}. {{ i.title }}{% if i.detail %}
+   {{ i.detail }}{% endif %}{% if i.why %}
+   {{ i.why }}{% endif %}
+{% endfor %}
+{% endfor %}AT A GLANCE
+{% for label, value in v.glance %}- {{ label }}: {{ value }}
+{% endfor %}
+{% if v.cash %}CASH ACCOUNTS
+{% for c in v.cash %}- {{ c.name }}: books {{ c.book }}, bank {{ c.bank }}{% if c.lowest %}, lowest {{ c.lowest }}{% endif %}, reconciled {{ c.reconciled }}
+{% endfor %}
+{% endif %}{% if v.lines %}AGAINST THE ADOPTED BUDGET ({{ v.budget_title }}; pace for {{ v.months_covered }} months from {{ v.books_start }})
+{% for l in v.lines %}- {{ l.name }}: {{ l.ytd }} of {{ l.annual }}, pace {{ l.expected }}{% if l.status %} ({{ l.status }}){% endif %}
+{% endfor %}
+{% endif %}{% if v.payments %}PAYMENTS OF {{ v.threshold }} OR MORE
+{% for p in v.payments %}- {{ p.date }}: {{ p.payee }}, {{ p.amount }} ({{ p.approval }})
+{% endfor %}
+{% endif %}{% if v.owed %}APPROVED IN THE BOARD'S EMAIL, NOT PAID YET
+{% for o in v.owed %}- {{ o.amount }} (approved {{ o.date }})
+{% endfor %}
+{% endif %}{% for gap in v.gaps %}{{ gap }}
+{% endfor %}{% if v.questions %}
+DRAFT QUESTIONS FOR MANAGEMENT (nothing has been sent)
+{% for q in v.questions %}{{ loop.index }}. {{ q }}
+{% endfor %}{% endif %}
+--
+Hunter's monthly finance review for the {{ hoa_name }} treasurer. Owners' names, units and balances are left out. Figures are worked out by code; check anything you act on against the report.

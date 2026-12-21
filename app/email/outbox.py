@@ -98,12 +98,14 @@ def enqueue(
 # Bodies the portal doesn't keep once the message has gone (or will never go).
 # Invites and resets carry a working sign-in link whose token is stored only as a hash.
 # Messages to management hold a homeowner's question; the inboxes are the record.
+# The monthly finance review quotes management's report; finance_reviews keeps it.
 # Weekly reviews quote board-only or management-only documents; the review page keeps
 # what was sent, for admins.
 # A submitted form is kept as the submission itself, and a head start's email to the
 # board on its item (it may quote board-only documents). The note before a board meeting
 # sums up homeowners' email, which the portal keeps (as documents, for the board).
 UNKEPT_KINDS = (
+    "finance_review",
     "invite",
     "reset",
     "escalation",
