@@ -1,5 +1,6 @@
 """Background worker: for every community, reads the inbox people cc (and indexes its
-threads for Hunter), runs the board's automations on the mail they watch, reads the
+threads for Hunter), runs the board's automations on the mail they watch, reviews
+management's monthly financial reports for the treasurer, reads the
 board's own calendar, runs the weekly review, sends the note before each board meeting,
 delivers the email outbox, syncs the document stores, sorts new documents into the
 taxonomy and prunes expired rows.
@@ -224,6 +225,21 @@ def maybe_check_suggestions(db) -> None:
                  len(found.changed))  # fmt: skip
 
 
+def maybe_review_finances(db) -> None:
+    """The monthly finance review (app/services/finances): keep the management reports
+    that reached the inbox, read them, and email the treasurer the newest month's review."""
+    from app.services.finances import review
+
+    try:
+        result = review.run(db)
+    except Exception:  # a bad report mustn't stop email delivery
+        db.rollback()
+        log.exception("finance review failed")
+        return
+    if result != "off":
+        log.info("community %s, finance review: %s", require_community(), result)
+
+
 def maybe_finish_head_starts(db) -> None:
     """Run head starts whose hand-off to the background was lost (Hunter's head start on
     a duty, app/services/helpers), and fail any stuck partway."""
@@ -334,6 +350,7 @@ def _run_once(*, force_sync: bool) -> int:
         maybe_send_meeting_briefs(db)
         maybe_trial_emails(db)
         maybe_start_head_starts(db)
+        maybe_review_finances(db)
         sent = deliver_pending(db)
         try:
             maybe_sync(db, time.monotonic(), force=force_sync)

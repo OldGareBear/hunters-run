@@ -1,0 +1,54 @@
+{% extends "_layout.html" %}
+{% block body %}
+<p style="font-size:18px;font-weight:600;margin:0 0 8px">{{ v.month }} finances</p>
+{% if v.headline %}<p style="margin:0 0 12px">{{ v.headline }}</p>{% endif %}
+{% if v.take %}<p style="margin:0 0 16px;color:#33394a">{{ v.take }}</p>{% endif %}
+
+{% for g in v.groups %}
+<p style="font-weight:600;margin:18px 0 6px;color:{% if g.level == 'now' %}#b42318{% elif g.level == 'ask' %}#9a6700{% else %}#5b6475{% endif %}">{{ g.label }}</p>
+<ol style="margin:0;padding-left:20px">
+{% for i in g.entries %}<li style="margin-bottom:8px"><strong>{{ i.title }}</strong>{% if i.detail %}<br><span>{{ i.detail }}</span>{% endif %}{% if i.why %}<br><span style="color:#5b6475">{{ i.why }}</span>{% endif %}</li>
+{% endfor %}</ol>
+{% endfor %}
+
+<p style="font-weight:600;margin:20px 0 6px">At a glance</p>
+<table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;font-size:14px">
+{% for label, value in v.glance %}<tr><td style="padding:3px 10px 3px 0;color:#5b6475;vertical-align:top">{{ label }}</td><td style="padding:3px 0">{{ value }}</td></tr>
+{% endfor %}</table>
+
+{% if v.cash %}
+<p style="font-weight:600;margin:20px 0 6px">Cash accounts</p>
+<table role="presentation" cellspacing="0" cellpadding="4" style="width:100%;font-size:13px;border-collapse:collapse">
+<tr style="color:#5b6475;text-align:left"><th>Account</th><th>Books</th><th>Bank</th><th>Lowest day</th><th>Reconciled</th></tr>
+{% for c in v.cash %}<tr style="border-top:1px solid #e6e8ec"><td>{{ c.name }}</td><td>{{ c.book }}</td><td>{{ c.bank }}</td><td>{{ c.lowest }}</td><td>{{ c.reconciled }}</td></tr>
+{% endfor %}</table>
+{% endif %}
+
+{% if v.lines %}
+<p style="font-weight:600;margin:20px 0 6px">Against the adopted budget</p>
+<p style="margin:0 0 6px;font-size:13px;color:#5b6475">From {{ v.budget_title }}. Pace is the share of the year's budget for the {{ v.months_covered }} months the manager's books cover (from {{ v.books_start }}).</p>
+<table role="presentation" cellspacing="0" cellpadding="4" style="width:100%;font-size:13px;border-collapse:collapse">
+<tr style="color:#5b6475;text-align:left"><th>Line</th><th>Year</th><th>So far</th><th>Pace</th><th>Used</th><th></th></tr>
+{% for l in v.lines %}<tr style="border-top:1px solid #e6e8ec"><td>{{ l.name }}</td><td>{{ l.annual }}</td><td>{{ l.ytd }}</td><td>{{ l.expected }}</td><td>{{ l.used }}</td><td style="color:#9a6700">{{ l.status }}</td></tr>
+{% endfor %}</table>
+{% endif %}
+
+{% if v.payments %}
+<p style="font-weight:600;margin:20px 0 6px">Payments of {{ v.threshold }} or more</p>
+<ul style="margin:0;padding-left:20px">{% for p in v.payments %}<li>{{ p.date }}: {{ p.payee }}, {{ p.amount }} ({{ p.approval }})</li>{% endfor %}</ul>
+{% endif %}
+{% if v.owed %}
+<p style="font-weight:600;margin:16px 0 6px">Approved in the board's email, not paid yet</p>
+<ul style="margin:0;padding-left:20px">{% for o in v.owed %}<li>{{ o.amount }} (approved {{ o.date }})</li>{% endfor %}</ul>
+{% endif %}
+{% for gap in v.gaps %}<p style="font-size:13px;color:#5b6475">{{ gap }}</p>{% endfor %}
+
+{% if v.questions %}
+<p style="font-weight:600;margin:20px 0 6px">Draft questions for management</p>
+<p style="margin:0 0 6px;font-size:13px;color:#5b6475">Nothing has been sent. Copy these into an email to management if you want answers.</p>
+<ol style="margin:0;padding-left:20px">{% for q in v.questions %}<li>{{ q }}</li>{% endfor %}</ol>
+{% endif %}
+{% endblock %}
+{% block footer %}
+Hunter's monthly finance review for the {{ hoa_name }} treasurer, from management's report and the adopted budget. Owners' names, units and balances are left out. Figures are worked out by code; check anything you act on against the report.
+{% endblock %}

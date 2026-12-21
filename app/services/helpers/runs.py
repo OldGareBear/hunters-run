@@ -86,16 +86,44 @@ class AnthropicHelper:
             max_retries=2,
         )
 
-    def ask(self, *, model: str, system: str, prompt: str, schema: dict):
+    def ask(
+        self,
+        *,
+        model: str,
+        system: str,
+        prompt: str,
+        schema: dict,
+        pdfs: list[bytes] | None = None,
+        max_tokens: int | None = None,
+    ):
+        """pdfs: PDF files the model reads before the prompt (scanned pages included)."""
+        import base64
+
         from app.rag.llm import _usage_tokens
         from app.services.weekly_review import ModelReply, ReviewFailed
 
         s = self.settings
+        content: str | list = prompt
+        if pdfs:
+            content = [
+                *[
+                    {
+                        "type": "document",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "application/pdf",
+                            "data": base64.b64encode(pdf).decode(),
+                        },
+                    }
+                    for pdf in pdfs
+                ],
+                {"type": "text", "text": prompt},
+            ]
         kwargs: dict = {
             "model": model,
-            "max_tokens": s.helper_max_tokens,
+            "max_tokens": max_tokens or s.helper_max_tokens,
             "system": system,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [{"role": "user", "content": content}],
             "output_config": {
                 "effort": s.anthropic_effort,
                 "format": {"type": "json_schema", "schema": schema},

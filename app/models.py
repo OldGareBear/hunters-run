@@ -1522,3 +1522,68 @@ class AutomationRun(CommunityOwned, Base):
 
     automation: Mapped[Automation] = relationship()
     decided_by: Mapped[User | None] = relationship()
+
+
+class FinanceScan(CommunityOwned, Base):
+    """A message in the inbox that the monthly finance review has looked at once, found a
+    report in or not (app/services/finances/intake.py), so it's never fetched again."""
+
+    __tablename__ = "finance_scans"
+    __table_args__ = (UniqueConstraint("community_id", "message_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_key: Mapped[str] = mapped_column(String(600))
+    outcome: Mapped[str] = mapped_column(String(80), default="")
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+
+
+class FinanceReport(CommunityOwned, Base):
+    """A management company's monthly financial report (a PDF) that came in by email from
+    a board member or management, kept so the monthly finance review can read it
+    (app/services/finances). Board only. `statement` is what was read from it: figures
+    only, never an owner's name or unit."""
+
+    __tablename__ = "finance_reports"
+    __table_args__ = (UniqueConstraint("community_id", "sha256"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[str] = mapped_column(String(500), default="")
+    from_email: Mapped[str] = mapped_column(String(320), default="")
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    filename: Mapped[str] = mapped_column(String(255))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    received_at: Mapped[datetime] = _ts(default=utcnow)
+    # new -> reading -> read, or failed (with `error`), or skipped (not a report after all).
+    status: Mapped[str] = mapped_column(String(20), default="new", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The last day of the month it reports on, once read.
+    period_end: Mapped[date | None] = mapped_column(Date, index=True)
+    statement: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str] = mapped_column(String(500), default="")
+    model: Mapped[str] = mapped_column(String(100), default="")
+    cost_micros: Mapped[int] = mapped_column(Integer, default=0)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FinanceReview(CommunityOwned, Base):
+    """The monthly finance review of one month: what the code worked out, the assistant's
+    take, and who it was emailed to. One per month; only the newest month is emailed."""
+
+    __tablename__ = "finance_reviews"
+    __table_args__ = (UniqueConstraint("community_id", "period_end"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    period_end: Mapped[date] = mapped_column(Date)
+    report_id: Mapped[int | None] = mapped_column(
+        ForeignKey("finance_reports.id", ondelete="SET NULL")
+    )
+    figures: Mapped[dict] = mapped_column(JSON, default=dict)
+    take: Mapped[dict] = mapped_column(JSON, default=dict)
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    sent_to: Mapped[str] = mapped_column(Text, default="")
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cost_micros: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _ts(default=utcnow)
