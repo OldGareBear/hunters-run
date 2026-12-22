@@ -415,16 +415,23 @@ REVIEW_WROTE = (
 
 
 class FakeModel:
-    """The model that reads reports and the budget (app/services/helpers/runs)."""
+    """The model that reads reports and the budget (app/services/helpers/runs). A report's
+    pieces arrive at once; each gets its section's share of that month's statement."""
 
-    def __init__(self, statements: list[dict]):
-        self.statements = list(statements)
+    def __init__(self, statements: list[dict], fail: tuple[str, ...] = ()):
+        self.by_month = {s["period_end"][5:7] + "/" + s["period_end"][:4]: s for s in statements}
+        self.fail = set(fail)
         self.calls: list[dict] = []
 
     def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None):
         self.calls.append({"system": system, "prompt": prompt, "pdfs": pdfs or []})
-        if system == extract.SYSTEM_PROMPT:
-            data = self.statements.pop(0)
+        key = next((k for k in extract.FIELDS if system == extract.system_for(k)), None)
+        if key is not None:
+            if key in self.fail:
+                raise RuntimeError(f"the {key} piece failed")
+            month = next(m for m in self.by_month if m in prompt)
+            st = self.by_month[month]
+            data = {f: st.get(f, [] if f != "period_end" else "") for f in extract.FIELDS[key]}
         else:
             assert system.startswith(assistant.BUDGET_PROMPT[:40])
             data = {
@@ -432,6 +439,9 @@ class FakeModel:
                 "map": [{"report_line": r, "budget_line": b} for r, b in BUDGET["map"].items()],
             }
         return ModelReply(data, model=model, input_tokens=10_000, output_tokens=2_000)
+
+    def report_calls(self) -> list[dict]:
+        return [c for c in self.calls if not c["system"].startswith(assistant.BUDGET_PROMPT[:40])]
 
 
 class Writer:
@@ -582,9 +592,9 @@ def test_the_report_runs_the_review_once_and_only_the_treasurer_gets_it(
     assert len(run.facts) == 2  # the line with an amount no figure holds wasn't sent
     assert {t["title"] for t in run.tables} >= {"Against the adopted budget, year to date", "Cash"}
     # The owner page never reached the model, nor the email.
-    first = model.calls[0]
-    assert OWNER not in first["prompt"]
-    assert OWNER not in "\n".join(pdfs.page_texts(first["pdfs"][0]))
+    for call in model.report_calls():
+        assert OWNER not in call["prompt"]
+        assert all(OWNER not in "\n".join(pdfs.page_texts(p)) for p in call["pdfs"])
     assert all(OWNER not in p for p in writer.prompts)
     from app.email.outbox import deliver_pending
 
@@ -633,7 +643,7 @@ def test_the_calculations_are_worked_out_once_a_month(db, treasurer, monkeypatch
     reports.run(db, model=model, background=False)
     first = calculate.for_latest(db, model=model)
     assert calculate.for_latest(db, model=model).id == first.id
-    assert len([c for c in model.calls if c["system"] != extract.SYSTEM_PROMPT]) <= 1
+    assert len(model.calls) - len(model.report_calls()) <= 1
 
 
 # --- The inbox ----------------------------------------------------------------------------
@@ -788,8 +798,8 @@ def test_the_real_sdk_takes_a_whole_report_request(monkeypatch):
         api_key="test", http_client=httpx.Client(transport=httpx.MockTransport(handle))
     )
     reply = helper.ask(
-        model="claude-sonnet-5-5", system=extract.SYSTEM_PROMPT, prompt="p",
-        schema=extract.schema(), pdfs=[_pdf()], max_tokens=32_000,
+        model="claude-sonnet-5-5", system=extract.system_for("bank"), prompt="p",
+        schema=extract.section_schema("bank"), pdfs=[_pdf()], max_tokens=32_000,
     )  # fmt: skip
     assert reply.data == {"ok": True} and reply.output_tokens == 9
     body = sent[0]
@@ -802,3 +812,120 @@ def test_the_real_sdk_takes_a_whole_report_request(monkeypatch):
             model="claude-sonnet-5-5", max_tokens=32_000,
             messages=[{"role": "user", "content": "p"}],
         )  # fmt: skip
+
+
+# --- Reading in pieces --------------------------------------------------------------------
+
+
+def _sectioned_pdf() -> bytes:
+    pdf = FPDF()
+    pdf.set_font("Helvetica", size=10)
+    pages = [
+        "MANAGEMENT REPORT\nHUNTERS RUN HOMEOWNERS ASSOCIATION\nPERIOD: 10/2026",  # a cover
+        "Cash Balance Summary\n1050 - CASH OPERATING $ 51,342.18",
+        "PTD Actual PTD Budget YTD Actual\nCOMMON CHARGES 40,778.70",
+        "Deposit Summary\nPeriod: 10/2026\n10/11/2026 573.04",
+        "Page 2 of 2\n149-op - OPERATING 10/20/2026 1,314.40",  # continues the deposits
+        "Check Register Report\n150 10/1/2026 PHILADELPHIA INSURANCE 7,015.84",
+        "Unit OwnerCode Status Name Total Unpaid\nCharges\n0 - 30\ndays\nOver 90\ndays\n"
+        f"001-0301 t0021905 Current {OWNER} 10,718.06\nGrand Total $29,882.75 $20,709.33",
+        "Vendor Code - Name Invoice Current 0 - 30 31 - 60 61 - 90 Over 90",
+        "",  # a scanned bank page: no text
+        "Page 10 of 10",  # another, with only its page number
+    ]
+    from PIL import Image
+
+    scan = Image.new("RGB", (40, 40), "white")
+    for text in pages:
+        pdf.add_page()
+        if text:
+            pdf.multi_cell(0, 6, text)
+        if len(text) < 20:  # the two scanned pages
+            pdf.image(scan, x=10, y=30, w=100)
+    return bytes(pdf.output())
+
+
+def test_a_report_is_split_into_its_sections_by_their_headings():
+    prepared = pdfs.prepare(_sectioned_pdf())
+    assert prepared.dropped == [7]
+    got = {s.key: s.pages for s in prepared.sections}
+    assert got == {"summary": [1, 2, 3], "activity": [4, 5, 6], "owed": [8], "bank": [9, 10]}
+    for s in prepared.sections:
+        assert OWNER not in s.text and len(pdfs.page_texts(s.pdf)) == len(s.pages)
+    keys = [p.key for p in extract.pieces(prepared)]
+    assert sorted(keys) == ["activity", "bank", "owed", "summary"]
+    owed = next(p for p in extract.pieces(prepared) if p.key == "owed")
+    prompt = extract.build_prompt(prepared, "r.pdf", owed)
+    assert "$29,882.75" in prompt and OWNER not in prompt
+    # The other pieces don't get the owner totals.
+    summary = next(p for p in extract.pieces(prepared) if p.key == "summary")
+    assert "$29,882.75" not in extract.build_prompt(prepared, "r.pdf", summary)
+
+
+def test_each_piece_fills_only_its_own_fields_and_they_merge_into_one_statement():
+    assert set(extract.section_schema("bank")["properties"]) == {
+        "bank",
+        "reconciliations",
+        "bank_items",
+        "notes",
+    }
+    merged = extract.merge(
+        {
+            "summary": {"period_end": "2026-10-31", "accounts": [{"name": "A"}], "notes": ["s"]},
+            "activity": {"period_end": "2026-09-30", "payments": [], "notes": ["a"]},
+            "bank": {"bank_items": [{"type": "check"}], "notes": ["b"]},
+        }
+    )
+    assert merged["period_end"] == "2026-10-31"  # the summary's month wins
+    assert merged["notes"] == ["s", "a", "b"] and merged["bank_items"] == [{"type": "check"}]
+
+
+def test_a_piece_that_fails_retries_the_report_then_is_kept_without_it(db, treasurer, monkeypatch):
+    monkeypatch.setattr(get_settings(), "inbox_address", "")
+    r = _keep(db, "10/2026")
+    model = FakeModel([_statement(10)], fail=("bank",))
+    for _ in range(reports.MAX_ATTEMPTS - 1):
+        reports.run(db, model=model, background=False)
+        db.refresh(r)
+        assert r.status == "new" and "bank" in r.error
+    reports.run(db, model=model, background=False)  # the last try keeps what was read
+    db.refresh(r)
+    assert r.status == "read"
+    assert any("bank statements" in n for n in r.statement["notes"])
+
+
+# --- The bank against the books -----------------------------------------------------------
+
+
+def _item(kind, typ, amount, day="2026-10-15", number=""):
+    return {"kind": kind, "date": day, "type": typ, "amount": amount, "check_number": number,
+            "description": ""}  # fmt: skip
+
+
+def test_the_bank_statement_is_checked_against_the_register_deposits_and_journal():
+    tree = {"date": "2026-09-28", "payee": "TREE CO", "amount": 812.5, "category": "",
+            "memo": "", "check_number": "140"}  # fmt: skip
+    sept = _statement(9, payments=[tree])
+    octo = _statement(10)
+    octo["deposits"] = [{"date": "2026-10-11", "amount": 20_000.0, "memo": "batch"}]
+    octo["bank"] = [{"kind": "reserve", "account": "x1234"}]
+    octo["bank_items"] = [
+        _item("operating", "check", 11_000.0, number="110"),  # in this month's register
+        _item("operating", "check", 812.5, number="140"),  # written last month
+        _item("operating", "debit", 4_321.0),  # in no register
+        _item("operating", "deposit", 15_000.0),
+        _item("reserve", "deposit", 1_000.0),  # not the 8,333 transfer
+    ]
+    figures, flags = checks.review([sept, octo], BUDGET, [], checks.Knobs())
+    cross = figures["bank_against_books"]
+    assert [i["amount"] for i in cross["unrecorded"]] == [4_321.0]
+    assert cross["deposits"]["difference"] == 5_000.0
+    assert [x["amount"] for x in cross["unseen"]] == [8_333.0]
+    ids = {f["id"] for f in flags}
+    assert {"bank-unrecorded", "deposits-vs-bank", "transfer-unseen-2026-10-31"} <= ids
+
+
+def test_with_no_bank_items_nothing_is_cross_checked():
+    figures, flags = checks.review([_statement(10)], BUDGET, [], checks.Knobs())
+    assert figures["bank_against_books"]["unrecorded"] == []
+    assert not {f["id"] for f in flags} & {"bank-unrecorded", "deposits-vs-bank"}

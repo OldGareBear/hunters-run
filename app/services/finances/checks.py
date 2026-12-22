@@ -337,6 +337,70 @@ def stuck_accounts(year_statements: list[dict]) -> list[dict]:
     return out
 
 
+def bank_against_books(statements: list[dict], latest: dict) -> dict:
+    """What the bank statements show against the books, worked out from the separately
+    read pieces of the report (so nothing rests on one reading seeing both at once):
+
+    - unrecorded: checks and debits that cleared the operating account with no entry in
+      the check register, this month's or the three before (a check clears after it's
+      written), matched by check number, else by amount;
+    - deposits: the deposit list's total against the deposits on the operating statement;
+    - unseen: transfers to reserves in the books with no matching deposit on the reserve
+      statement within ten days, when a reserve statement is in the report.
+    Empty when the report's bank pages listed no items."""
+    items = latest.get("bank_items") or []
+    out: dict = {"unrecorded": [], "deposits": None, "unseen": []}
+    if not items:
+        return out
+    operating = [i for i in items if i.get("kind") in ("operating", "other")]
+    recent = statements[-4:]
+    by_number = {
+        p["check_number"] for s in recent for p in s.get("payments", []) if p.get("check_number")
+    }
+    by_amount: dict[int, int] = defaultdict(int)
+    for s in recent:
+        for p in s.get("payments", []):
+            if p.get("amount") is not None:
+                by_amount[round(abs(p["amount"]) * 100)] += 1
+    for i in operating:
+        if i["type"] not in ("check", "debit"):
+            continue
+        if i.get("check_number") and i["check_number"] in by_number:
+            continue
+        cents = round(i["amount"] * 100)
+        if by_amount[cents] > 0:
+            by_amount[cents] -= 1
+            continue
+        out["unrecorded"].append(i)
+    booked = [d["amount"] for d in latest.get("deposits", []) if d.get("amount") is not None]
+    banked = [i["amount"] for i in operating if i["type"] == "deposit"]
+    if booked and banked:
+        out["deposits"] = {
+            "booked": round(sum(booked), 2),
+            "banked": round(sum(banked), 2),
+            "difference": round(sum(booked) - sum(banked), 2),
+        }
+    reserve_in = [
+        i for i in items if i.get("kind") == "reserve" and i["type"] in ("deposit", "transfer_in")
+    ]
+    has_reserve_statement = any(b.get("kind") == "reserve" for b in latest.get("bank", []))
+    if has_reserve_statement:
+        for x in latest.get("transfers", []):
+            if x.get("to_kind") != "reserve" or x.get("from_kind") == "reserve":
+                continue
+            when = _d(x.get("date"))
+            seen = any(
+                _close(i["amount"], x["amount"], CENT)
+                and (
+                    when is None or _d(i["date"]) is None or abs((_d(i["date"]) - when).days) <= 10
+                )
+                for i in reserve_in
+            )
+            if not seen:
+                out["unseen"].append(x)
+    return out
+
+
 def _reserve_monthly(budget: dict | None) -> float | None:
     if not budget:
         return None
@@ -459,6 +523,44 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
                 "now",
                 f"The bank charged {money(c['overdraft_fees'])} in overdraft fees on {c['name']}",
             )
+
+    # The bank against the books, from the separately read bank pages.
+    cross = bank_against_books(statements, latest)
+    f["bank_against_books"] = cross
+    if cross["unrecorded"]:
+        n = len(cross["unrecorded"])
+        _flag(
+            flags,
+            "bank-unrecorded",
+            "ask",
+            f"{n} payment{'s' if n != 1 else ''} cleared the bank with no entry in the "
+            "check register",
+            "; ".join(
+                f"{i['date']} {money(i['amount'])}"
+                + (f" check {i['check_number']}" if i.get("check_number") else "")
+                for i in cross["unrecorded"][:6]
+            ),
+        )
+    d = cross["deposits"]
+    if d and abs(d["difference"]) > max(100.0, 0.02 * max(d["booked"], d["banked"])):
+        _flag(
+            flags,
+            "deposits-vs-bank",
+            "ask",
+            f"Deposits in the books and at the bank differ by {money(abs(d['difference']))}",
+            f"The deposit list totals {money(d['booked'])}; the operating statement shows "
+            f"{money(d['banked'])} deposited. A deposit made at month end can land the next "
+            "month.",
+        )
+    for x in cross["unseen"]:
+        _flag(
+            flags,
+            f"transfer-unseen-{x['date']}",
+            "ask",
+            f"A {money(x['amount'])} transfer to reserves isn't on the reserve statement",
+            f"The books show it on {x['date'] or 'an unknown date'}; no matching deposit "
+            "appears on the reserve statement within ten days.",
+        )
 
     # Spending pace and runway: the average month's spending over the reports held.
     spends = [
