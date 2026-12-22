@@ -1,4 +1,6 @@
-"""The monthly finance review: management's report in, the treasurer's email out."""
+"""Management's monthly financial report, and the automation parts built on it: run when
+the report arrives, read it with owner pages cut, read the portal's calculations on it,
+and email a board office. The monthly finance review is an automation made of them."""
 
 from __future__ import annotations
 
@@ -11,10 +13,21 @@ from sqlalchemy import select
 
 from app.config import get_settings
 from app.db import utcnow
-from app.models import FinanceReport, FinanceReview, FinanceScan, InboundEmail
+from app.models import (
+    AutomationRun,
+    EmailMessage,
+    FinanceReport,
+    FinanceReview,
+    FinanceScan,
+    InboundEmail,
+)
 from app.permissions import Role
+from app.services import automation_reads as reads
+from app.services import automations as auto
 from app.services import offices
-from app.services.finances import assistant, checks, extract, intake, pdfs, review
+from app.services import scheduled_automations as sched
+from app.services import weekly_review as wr
+from app.services.finances import assistant, calculate, checks, extract, intake, pdfs, reports
 from app.services.weekly_review import ModelReply
 from tests.test_head_starts import _doc
 from tests.test_inbound_email import INBOX, FakeMailbox, _auth
@@ -371,21 +384,6 @@ def test_reserve_transfers_are_held_to_the_budget_and_arrears_trend_is_totals_on
     assert figures["over_90_change"] == 5_700.0
 
 
-def test_a_take_cant_state_an_amount_the_figures_dont_hold():
-    figures, flags = checks.review([_statement(10)], BUDGET, [], checks.Knobs())
-    take = assistant.clean_take(
-        {
-            "headline": "Cash is $50,000.00. Insurance is $99,999.99 over.",
-            "take": "Fine.",
-            "why": [],
-            "questions": [],
-        },
-        figures,
-        flags,
-    )
-    assert take["headline"] == "Cash is $50,000.00."
-
-
 def test_a_budget_figure_not_printed_in_the_budget_is_marked():
     text = "Grounds Contract 134,000.00 138,000.00\nInsurance 75,000.00 115,066.66"
     data = {
@@ -408,10 +406,17 @@ def test_a_budget_figure_not_printed_in_the_budget_is_marked():
     assert b["map"] == {"INSURANCE": "Insurance"}
 
 
-# --- End to end ---------------------------------------------------------------------------
+# --- End to end: the finance review as an automation -------------------------------------
+
+REVIEW_WROTE = (
+    "When management's monthly financial report reaches the board's email, read it with the "
+    "budget comparison, cash, payments and reserves, and email the Treasurer what needs a look."
+)
 
 
 class FakeModel:
+    """The model that reads reports and the budget (app/services/helpers/runs)."""
+
     def __init__(self, statements: list[dict]):
         self.statements = list(statements)
         self.calls: list[dict] = []
@@ -420,19 +425,51 @@ class FakeModel:
         self.calls.append({"system": system, "prompt": prompt, "pdfs": pdfs or []})
         if system == extract.SYSTEM_PROMPT:
             data = self.statements.pop(0)
-        elif system.startswith(assistant.BUDGET_PROMPT[:40]):
+        else:
+            assert system.startswith(assistant.BUDGET_PROMPT[:40])
             data = {
                 "lines": [{k: v for k, v in b.items() if k != "found"} for b in BUDGET["lines"]],
                 "map": [{"report_line": r, "budget_line": b} for r, b in BUDGET["map"].items()],
             }
-        else:
-            data = {
-                "headline": "October is mostly on track, but insurance is over budget.",
-                "take": "Operating cash is $50,000.00.",
-                "why": [{"id": "over-Insurance", "why": "Installments."}],
-                "questions": ["Could you confirm the insurance installments for the year?"],
-            }
         return ModelReply(data, model=model, input_tokens=10_000, output_tokens=2_000)
+
+
+class Writer:
+    """The assistant that turns what was written into a card, and writes each run's email."""
+
+    def __init__(self, card: dict, lines: list[tuple[str, str]]):
+        self.card = card
+        self.lines = lines  # (text, title of the record it cites)
+        self.prompts: list[str] = []
+
+    def review(self, *, system, prompt, schema=None):
+        if "set up automations" in system:
+            return ModelReply(self.card, model="claude-test")
+        self.prompts.append(prompt)
+        out = []
+        for text, title in self.lines:
+            key = next(
+                ln.split('key="')[1].split('"')[0]
+                for ln in prompt.splitlines()
+                if ln.startswith("<record") and title in ln
+            )
+            out.append({"text": text, "sources": [key]})
+        data = {"nothing_to_say": False, "subject": "October finances", "lines": out, "todos": []}
+        return ModelReply(data, model="claude-test")
+
+
+def _review_card(**kw) -> dict:
+    card = {
+        "understood": True, "problem": "", "name": "Monthly finance review",
+        "trigger": "schedule", "senders": [], "test": "", "note_ask": "",
+        "schedule": {"every": "report", "report": "financial", "weekday": 0, "day": 1,
+                     "hour": 7, "days_before": 0},
+        "reads": list(reads.BOARD_ONLY), "does": ["email"], "to": ["office:treasurer"],
+        "ask": "Tell the treasurer what needs a look, then what to ask management.",
+        "approval": {"kind": "first", "count": 2},
+    }  # fmt: skip
+    card.update(kw)
+    return card
 
 
 @pytest.fixture
@@ -454,10 +491,16 @@ def _keep(db, month: str) -> FinanceReport:
     return r
 
 
-def test_reports_are_read_then_the_newest_month_is_emailed_to_the_treasurer_once(
-    db, treasurer, outbox, monkeypatch
-):
-    monkeypatch.setattr(get_settings(), "inbox_address", "")
+def _automation(db, monkeypatch, lines=(), **card):
+    writer = Writer(_review_card(**card), list(lines))
+    monkeypatch.setattr(wr, "get_reviewer", lambda: writer)
+    row = auto.save_draft(db, None, REVIEW_WROTE, auto.compile_card(db, REVIEW_WROTE))
+    auto.set_status(row, auto.ON)
+    db.commit()
+    return row, writer
+
+
+def _budget_and_approval(db):
     _doc(
         db,
         "2026 Budget",
@@ -477,59 +520,120 @@ def test_reports_are_read_then_the_newest_month_is_emailed_to_the_treasurer_once
         )
     )
     db.commit()
+
+
+def _mails(db):
+    return list(db.scalars(select(EmailMessage).where(EmailMessage.kind == "automation_message")))
+
+
+def test_the_finance_review_is_an_automation_card(db, treasurer, monkeypatch):
+    row, _ = _automation(db, monkeypatch)
+    assert row.trigger == "schedule" and row.schedule == {"every": "report", "report": "financial"}
+    assert row.recipients == ["office:treasurer"] and sched.reaches_board(row)
+    words = sched.describe(row)
+    assert words["when"] == "When management's monthly financial report reaches the board's email"
+    assert words["does"].startswith("Emails the Treasurer")
+    assert "tables" in words["does"] and "adopted budget" in words["reads"]
+
+
+def test_what_reads_the_board_s_finances_cant_email_management(db, treasurer, monkeypatch):
+    writer = Writer(_review_card(to=["management"]), [])
+    monkeypatch.setattr(wr, "get_reviewer", lambda: writer)
+    with pytest.raises(auto.CompileError):
+        auto.compile_card(db, REVIEW_WROTE)
+    # And read for management, they hold nothing, whatever the card says.
+    assert reads.read(db, list(reads.BOARD_ONLY), ["management"]).sources == []
+
+
+def test_an_office_nobody_holds_isnt_a_recipient_and_unknown_offices_are_dropped(
+    db, treasurer, monkeypatch
+):
+    writer = Writer(_review_card(to=["office:treasurer", "office:king", "owners"]), [])
+    monkeypatch.setattr(wr, "get_reviewer", lambda: writer)
+    card = auto.compile_card(db, REVIEW_WROTE)
+    assert card.recipients == ("office:treasurer",)
+
+
+def test_the_report_runs_the_review_once_and_only_the_treasurer_gets_it(
+    db, treasurer, outbox, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "inbox_address", "")
+    _budget_and_approval(db)
+    row, writer = _automation(
+        db,
+        monkeypatch,
+        lines=[
+            ("Insurance is over its budget for the year.", "Against the adopted budget"),
+            ("Operating cash covers the bills approved and not yet paid.", "Cash, reconciliations"),
+            ("Reserves are short by $99,999.99.", "Reserves and arrears"),  # not a real figure
+        ],
+    )
+    assert sched.needs_reports(db)
     for m in ("08/2026", "10/2026"):
         _keep(db, m)
     model = FakeModel([_statement(8), _statement(10)])
-    review.run(db, model=model, background=False)  # reads August; October still waits
-    assert db.scalar(select(FinanceReview)) is None
-    review.run(db, model=model, background=False)  # reads October, then reviews
-    rv = db.scalar(select(FinanceReview))
-    assert rv.period_end == date(2026, 10, 31) and rv.sent_to == "treasurer@example.com"
-    assert "October 2026 finances" in rv.subject and "need" in rv.subject
-    # The owner page never reached the model.
+    reports.run(db, model=model, background=False)  # reads August; October still waits
+    assert sched.run_due(db).checked == 0  # it waits until every report is read
+    reports.run(db, model=model, background=False)  # reads October
+    monkeypatch.setattr(reports, "_model", lambda: model)
+    assert sched.run_due(db).checked == 1
+    run = db.scalar(select(AutomationRun))
+    assert run.message_key == "report:financial:2026-10-31" and run.status == auto.SENT
+    assert len(run.facts) == 2  # the line with an amount no figure holds wasn't sent
+    assert {t["title"] for t in run.tables} >= {"Against the adopted budget, year to date", "Cash"}
+    # The owner page never reached the model, nor the email.
     first = model.calls[0]
-    assert OWNER not in first["prompt"] and OWNER not in "\n".join(
-        pdfs.page_texts(first["pdfs"][0])
-    )
+    assert OWNER not in first["prompt"]
+    assert OWNER not in "\n".join(pdfs.page_texts(first["pdfs"][0]))
+    assert all(OWNER not in p for p in writer.prompts)
     from app.email.outbox import deliver_pending
 
     deliver_pending(db)
-    mail = [m for m in outbox if "finances" in m.subject]
+    mail = [m for m in outbox if m.subject.endswith("October finances")]
     assert [m.to for m in mail] == ["treasurer@example.com"]
-    assert "Insurance is over its budget" in mail[0].text and "Could you confirm" in mail[0].text
+    assert "Insurance is over its budget" in mail[0].text and "Grounds Contract" in mail[0].html
     assert OWNER not in mail[0].text and OWNER not in mail[0].html
-    review.run(db, model=model, background=False)
-    deliver_pending(db)
-    assert len([m for m in outbox if "finances" in m.subject]) == 1
+    assert sched.run_due(db).checked == 0  # once per month's report
+    assert db.scalar(select(FinanceReview)).period_end == date(2026, 10, 31)
 
 
-def test_with_nobody_in_the_office_it_waits_for_a_treasurer(db, make_user, outbox, monkeypatch):
+def test_with_nobody_in_the_office_nobody_is_emailed(db, make_user, monkeypatch):
     monkeypatch.setattr(get_settings(), "inbox_address", "")
     make_user(Role.ADMIN, "admin@example.com")
-    board = make_user(Role.BOARD, "board@example.com")
+    make_user(Role.BOARD, "board@example.com")
+    _automation(db, monkeypatch, lines=[("Cash is fine.", "Cash, reconciliations")])
     _keep(db, "10/2026")
     model = FakeModel([_statement(10)])
-    review.run(db, model=model, background=False)
-    assert db.scalar(select(FinanceReview)).sent_to in (None, "")
-    board.offices = ["treasurer"]
-    db.commit()
-    review.run(db, model=model, background=False)
-    assert db.scalar(select(FinanceReview)).sent_to == "board@example.com"
+    reports.run(db, model=model, background=False)
+    monkeypatch.setattr(reports, "_model", lambda: model)
+    sched.run_due(db)
+    run = db.scalar(select(AutomationRun))
+    assert run.status == auto.FAILED and "office" in run.reason
+    assert _mails(db) == []
 
 
-def test_an_old_report_is_reviewed_but_not_emailed(db, treasurer, monkeypatch):
+def test_an_old_report_starts_nothing(db, treasurer, monkeypatch):
     monkeypatch.setattr(get_settings(), "inbox_address", "")
+    _automation(db, monkeypatch, lines=[("Cash is fine.", "Cash, reconciliations")])
     r = _keep(db, "10/2026")
     r.received_at = utcnow() - timedelta(days=60)
     db.commit()
-    review.run(db, model=FakeModel([_statement(10)]), background=False)
-    assert db.scalar(select(FinanceReview)).sent_at is None
+    reports.run(db, model=FakeModel([_statement(10)]), background=False)
+    assert sched.run_due(db).checked == 0
 
 
-def test_turned_off_it_does_nothing(db, treasurer, monkeypatch):
-    monkeypatch.setattr(get_settings(), "finance_review_enabled", False)
+def test_with_no_automation_that_needs_them_reports_arent_read(db, treasurer):
+    assert not sched.needs_reports(db)
+
+
+def test_the_calculations_are_worked_out_once_a_month(db, treasurer, monkeypatch):
+    monkeypatch.setattr(get_settings(), "inbox_address", "")
     _keep(db, "10/2026")
-    assert review.run(db, model=FakeModel([]), background=False) == "off"
+    model = FakeModel([_statement(10)])
+    reports.run(db, model=model, background=False)
+    first = calculate.for_latest(db, model=model)
+    assert calculate.for_latest(db, model=model).id == first.id
+    assert len([c for c in model.calls if c["system"] != extract.SYSTEM_PROMPT]) <= 1
 
 
 # --- The inbox ----------------------------------------------------------------------------

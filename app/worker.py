@@ -225,19 +225,22 @@ def maybe_check_suggestions(db) -> None:
                  len(found.changed))  # fmt: skip
 
 
-def maybe_review_finances(db) -> None:
-    """The monthly finance review (app/services/finances): keep the management reports
-    that reached the inbox, read them, and email the treasurer the newest month's review."""
-    from app.services.finances import review
+def maybe_read_reports(db) -> None:
+    """Management's monthly reports (app/services/finances/reports.py): when an automation
+    that's on waits for one or reads one, keep the reports that reached the inbox and read
+    them, so the automation finds them when it runs."""
+    from app.services import scheduled_automations
+    from app.services.finances import reports
 
+    if not scheduled_automations.needs_reports(db):
+        return
     try:
-        result = review.run(db)
+        result = reports.run(db)
     except Exception:  # a bad report mustn't stop email delivery
         db.rollback()
-        log.exception("finance review failed")
+        log.exception("reading reports failed")
         return
-    if result != "off":
-        log.info("community %s, finance review: %s", require_community(), result)
+    log.info("community %s, reports: %s", require_community(), result)
 
 
 def maybe_finish_head_starts(db) -> None:
@@ -350,7 +353,7 @@ def _run_once(*, force_sync: bool) -> int:
         maybe_send_meeting_briefs(db)
         maybe_trial_emails(db)
         maybe_start_head_starts(db)
-        maybe_review_finances(db)
+        maybe_read_reports(db)
         sent = deliver_pending(db)
         try:
             maybe_sync(db, time.monotonic(), force=force_sync)

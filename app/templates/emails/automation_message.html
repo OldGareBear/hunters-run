@@ -1,6 +1,11 @@
 {% extends "_layout.html" %}
 {% block body %}
 {% if lines %}<ul>{% for l in lines %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+{% for t in tables or [] %}<p style="margin:18px 0 6px;font-weight:600">{{ t.title }}</p>
+<table role="presentation" cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;font-size:13px">
+{% if t.headers and t.headers|select|list %}<tr>{% for h in t.headers %}<th align="left" style="padding:4px 6px;border-bottom:1px solid #d5d9e0;color:#5b6475;font-weight:600">{{ h }}</th>{% endfor %}</tr>{% endif %}
+{% for row in t.rows %}<tr>{% for c in row %}<td style="padding:4px 6px;border-bottom:1px solid #eef0f3">{{ c }}</td>{% endfor %}</tr>{% endfor %}
+</table>{% endfor %}
 {% if todos %}<p style="margin-bottom:4px">Suggested todos added for the board to accept or reject:</p>
 <ul>{% for t in todos %}<li>{{ t }}</li>{% endfor %}</ul>
 <p><a href="{{ duties_url }}">See them on the Duties page</a></p>{% endif %}
