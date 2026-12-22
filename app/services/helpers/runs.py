@@ -132,7 +132,10 @@ class AnthropicHelper:
         info = MODELS.get(model)
         if not s.anthropic_thinking and info and info.thinking_off:
             kwargs["thinking"] = {"type": info.thinking_off}
-        msg = self.client.messages.create(**kwargs)
+        # Streamed, so a long answer (a whole report's figures) isn't refused by the SDK,
+        # which won't wait on one request that may take over 10 minutes.
+        with self.client.messages.stream(**kwargs) as stream:
+            msg = stream.get_final_message()
         tokens = _usage_tokens(getattr(msg, "usage", None))
         if msg.stop_reason in ("refusal", "max_tokens"):
             raise ReviewFailed(f"the assistant stopped early ({msg.stop_reason})", **tokens)
