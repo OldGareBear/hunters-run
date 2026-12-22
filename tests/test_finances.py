@@ -737,3 +737,68 @@ def test_a_long_answer_is_streamed_so_the_sdk_doesnt_refuse_it(monkeypatch):
         pdfs=[b"%PDF-1.4"], max_tokens=32_000,
     )  # fmt: skip
     assert reply.data == {"ok": True} and seen["max_tokens"] == 32_000
+
+
+def _sse(text: str) -> bytes:
+    """A streamed Messages API answer whose text is `text`, as the API sends it."""
+    import json as _json
+
+    events = [
+        ("message_start", {"type": "message_start", "message": {
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-test",
+            "content": [], "stop_reason": None, "stop_sequence": None,
+            "usage": {"input_tokens": 11, "output_tokens": 1}}}),
+        ("content_block_start", {"type": "content_block_start", "index": 0,
+                                 "content_block": {"type": "text", "text": ""}}),
+        ("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                 "delta": {"type": "text_delta", "text": text}}),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        ("message_delta", {"type": "message_delta",
+                           "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                           "usage": {"output_tokens": 9}}),
+        ("message_stop", {"type": "message_stop"}),
+    ]  # fmt: skip
+    return "".join(f"event: {e}\ndata: {_json.dumps(d)}\n\n" for e, d in events).encode()
+
+
+def test_the_real_sdk_takes_a_whole_report_request(monkeypatch):
+    """The real Anthropic SDK, with only the network replaced: it builds and sends a
+    report-sized request (32,000 tokens, a PDF attached, the JSON format) and reads the
+    streamed answer. The SDK refused exactly this before the helper streamed."""
+    import json as _json
+
+    import anthropic
+    import httpx2 as httpx
+
+    from app.services.helpers import runs
+
+    sent: list[dict] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = _json.loads(request.content)
+        sent.append(body)
+        assert body["stream"] is True
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=_sse('{"ok": true}')
+        )
+
+    helper = runs.AnthropicHelper.__new__(runs.AnthropicHelper)
+    helper.settings = get_settings()
+    helper.client = anthropic.Anthropic(
+        api_key="test", http_client=httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    reply = helper.ask(
+        model="claude-sonnet-5-5", system=extract.SYSTEM_PROMPT, prompt="p",
+        schema=extract.schema(), pdfs=[_pdf()], max_tokens=32_000,
+    )  # fmt: skip
+    assert reply.data == {"ok": True} and reply.output_tokens == 9
+    body = sent[0]
+    assert body["max_tokens"] == 32_000
+    assert body["messages"][0]["content"][0]["type"] == "document"
+    assert body["output_config"]["format"]["type"] == "json_schema"
+    # And the same request without streaming is what the SDK refused on the first night.
+    with pytest.raises(ValueError, match="Streaming is required"):
+        helper.client.messages.create(
+            model="claude-sonnet-5-5", max_tokens=32_000,
+            messages=[{"role": "user", "content": "p"}],
+        )  # fmt: skip
