@@ -416,14 +416,16 @@ def bank_against_books(statements: list[dict], latest: dict) -> dict:
 
 
 def reserve_moves(year_statements: list[dict]) -> dict:
-    """Money moved into reserves from the association's other accounts: this month's, and
-    the year's across the reports held (a missing month's moves aren't counted)."""
+    """Money moved into reserves from operating, which is how a contribution is paid: this
+    month's, and the year's across the reports held (a missing month's moves aren't
+    counted). Opening balances brought over from a prior manager, interest and other
+    entries into reserves aren't contributions."""
 
     def moved(s: dict) -> float:
         return sum(
             x.get("amount") or 0
             for x in s.get("transfers", [])
-            if x.get("to_kind") == "reserve" and x.get("from_kind") != "reserve"
+            if x.get("to_kind") == "reserve" and x.get("from_kind") == "operating"
         )
 
     return {

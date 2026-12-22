@@ -1061,3 +1061,79 @@ def test_an_approval_with_no_payment_seen_is_not_called_unpaid():
     assert "with no payment in the reports through October 2026" in read.text
     assert "not yet paid" not in read.text
     assert "(approved; not paid by October 2026)" in [r[1] for r in read.table["rows"]]
+
+
+ARCHIVE = """==============================================================================
+## [1113] Approval for payment - $ 26,500.00 - Paving
+
+Date: 2026-10-28 15:39 UTC
+From: Manager <pm@manager.example>
+
+By replying to this email, please approve for payment invoice #7335 in the amount of
+$26,500.00 for the roadway paving.
+
+==============================================================================
+## [1114] Re: Approval for payment - $ 26,500.00 - Paving
+
+Date: 2026-10-28 11:41 UTC-04:00
+From: Board <board@example.com>
+
+Approved, thanks
+
+On Wed, Oct 28, 2026 at 11:39 AM Manager <
+pm@manager.example> wrote:
+> please approve for payment invoice #7335 in the amount of $26,500.00
+
+==============================================================================
+## [1115] FW: E-Invoice
+
+Date: 2026-10-29 14:16 UTC
+From: Manager <pm@manager.example>
+
+Please approve invoice #16196 in the amount of $8,111.87 for the tree work.
+"""
+
+
+def test_a_mail_archive_is_read_message_by_message_with_each_message_s_own_date():
+    found = []
+    for d, words in calculate.messages_in(ARCHIVE, None):
+        found += calculate.approvals_in(words, d, 2_500)
+    assert calculate.one_per_bill(found) == [
+        {"date": "2026-10-28", "amount": 26_500.0},
+        {"date": "2026-10-29", "amount": 8_111.87},
+    ]
+    # A forward keeps the message it passes on; a reply's quoted message is cut.
+    fwd = "FYI\n\n---------- Forwarded message ---------\nFrom: PM\nDate: Oct 30, 2026\n" + (
+        "Please approve the invoice for $5,000.00."
+    )
+    msgs = calculate.messages_in(fwd, date(2026, 11, 2))
+    assert [d for d, _ in msgs] == [date(2026, 11, 2), date(2026, 10, 30)]
+    assert any("$5,000.00" in w for _, w in msgs)
+
+
+def test_the_archive_attached_to_board_email_holds_approvals(db, treasurer):
+    from app.models import Document, DocumentChunk
+
+    doc = _doc(db, "emails_through_11-25.txt", ARCHIVE, "finance.budgets")
+    doc.source = "email"
+    db.commit()
+    assert db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == doc.id)).first()
+    found = calculate.find_approvals(db, 2_500)
+    assert {(a["date"], a["amount"]) for a in found} >= {
+        ("2026-10-28", 26_500.0),
+        ("2026-10-29", 8_111.87),
+    }
+    assert isinstance(doc, Document)
+
+
+def test_only_money_from_operating_counts_as_a_reserve_contribution():
+    moves = [
+        {"date": "2026-04-30", "amount": 330_400.0, "from_kind": "other", "to_kind": "reserve",
+         "memo": "funds from prior manager"},
+        {"date": "2026-04-30", "amount": 990.83, "from_kind": "other", "to_kind": "reserve",
+         "memo": "interest"},
+        {"date": "2026-04-01", "amount": 8_333.0, "from_kind": "operating", "to_kind": "reserve",
+         "memo": "fund reserve"},
+    ]  # fmt: skip
+    figures, _ = checks.review([_statement(4, transfers=moves)], BUDGET, [], checks.Knobs())
+    assert figures["reserve_transfer_ytd"] == 8_333.0

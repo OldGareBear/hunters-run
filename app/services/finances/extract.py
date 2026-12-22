@@ -49,7 +49,10 @@ GUIDE: dict[str, str] = {
     "the bank would show (a batch total, not each owner's payment inside it): date, amount "
     "and its description, never an owner's name.",
     "transfers": "money moved between the association's own accounts (to or from reserves, "
-    "petty cash), from the journal entries, each once.",
+    "petty cash), from the journal entries, each once. from_kind and to_kind name the two "
+    "cash accounts; an entry whose other side isn't one of the association's cash accounts "
+    "(funds brought over from a prior manager, interest, an opening balance) has from_kind "
+    "other.",
     "payables": "every unpaid bill in the payables aging: the vendor, the amount, its age "
     "(current, 0-30, 31-60, 61-90 or over 90) and the invoice number or note.",
     "receivables": "the totals of the receivables aging: total unpaid, each age bucket, "
