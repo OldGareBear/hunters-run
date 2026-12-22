@@ -11,7 +11,7 @@ and says which report line belongs to which (assistant.py), and code checks that
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -19,13 +19,20 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import utcnow
-from app.models import FinanceReview, InboundEmail, as_utc
+from app.models import (
+    Document,
+    DocumentAccess,
+    DocumentChunk,
+    FinanceReview,
+    InboundEmail,
+    as_utc,
+)
 from app.services.finances import assistant, checks, reports
 
 APPROVAL_DAYS = 200
 # Raise when the calculations change, so a month already worked out is worked out again
 # (its next run reads the new figures; a run already sent isn't sent again by this).
-CALC_VERSION = 2
+CALC_VERSION = 3
 
 
 def knobs() -> checks.Knobs:
@@ -130,21 +137,78 @@ def one_per_bill(found: list[dict]) -> list[dict]:
     return sorted(out, key=lambda x: x["date"])
 
 
-def find_approvals(db: Session, threshold: int) -> list[dict]:
-    """Approvals the board's email shows: each kept email's own words (quoted earlier
-    messages cut), never documents, whose tables (a budget's "approved" column) aren't
-    approvals. Only dates and amounts come out of it: never who wrote or what else it said."""
-    from app.services.email_index import without_quote
+_REPLY_TAIL = re.compile(
+    r"^(?:On [^\n]{5,300}(?:\n[^\n]{0,200})?wrote:\s*$|-{2,}\s*Original Message\s*-{2,})",
+    re.MULTILINE | re.IGNORECASE,
+)
+_MSG_DATE = re.compile(
+    r"^(?:Date|Sent):\s*(?:\w+,\s*)?(\d{4}-\d{2}-\d{2}|\w+ \d{1,2},? \d{4})", re.MULTILINE
+)
 
+
+def own_words(text: str) -> str:
+    """A message's own words: quoted lines and the replied-to message under "On ... wrote:"
+    cut. A forwarded message stays: it's what's being passed on, often the approval ask."""
+    text = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(">"))
+    found = _REPLY_TAIL.search(text)
+    return text[: found.start()] if found else text
+
+
+def _parse_date(text: str) -> date | None:
+    for fmt in ("%Y-%m-%d", "%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%b %d %Y"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def messages_in(text: str, first: date | None) -> list[tuple[date | None, str]]:
+    """The messages in an email's text or an exported mail archive, each with its own
+    date from its "Date:" header. What comes before the first header is dated `first`
+    (the email's own date), or left out when that's unknown."""
+    heads = list(_MSG_DATE.finditer(text))
+    out = [(first, text[: heads[0].start()] if heads else text)]
+    for i, h in enumerate(heads):
+        stop = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        out.append((_parse_date(h.group(1)), text[h.start() : stop]))
+    return [(d, own_words(t)) for d, t in out if d is not None and t.strip()]
+
+
+def find_approvals(db: Session, threshold: int) -> list[dict]:
+    """Approvals the board's email shows: kept emails, and the board's email documents
+    (threads, and mail archives sent in as attachments), read message by message with
+    quoted replies cut. Never other documents, whose tables (a budget's "approved" column)
+    aren't approvals. Only dates and amounts come out of it: never who wrote or what else
+    it said."""
     since = utcnow() - timedelta(days=APPROVAL_DAYS)
+    floor = since.date()
     found: list[dict] = []
+
+    def add(text: str, when: date | None) -> None:
+        for d, words in messages_in(text, when):
+            if d >= floor:
+                found.extend(approvals_in(words, d, threshold))
+
     for e in db.scalars(
         select(InboundEmail).where(
             InboundEmail.received_at >= since, InboundEmail.body.ilike("%approv%")
         )
     ):
-        when = as_utc(e.sent_at or e.received_at).date()
-        found += approvals_in(f"{e.subject}\n{without_quote(e.body)}", when, threshold)
+        add(f"{e.subject}\n{e.body}", as_utc(e.sent_at or e.received_at).date())
+    board = select(DocumentAccess.document_id).where(DocumentAccess.role == "board")
+    for (text,) in db.execute(
+        select(DocumentChunk.text)
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            Document.deleted_at.is_(None),
+            Document.source == "email",
+            Document.id.in_(board),
+            DocumentChunk.text.ilike("%approv%"),
+        )
+        .limit(2000)
+    ):
+        add(text, None)
     return one_per_bill(found)
 
 
