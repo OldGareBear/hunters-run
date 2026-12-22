@@ -695,3 +695,45 @@ def test_a_stranger_a_forged_sender_and_a_letter_are_not_kept(db, treasurer, inb
     )
     assert intake.scan(db, mailbox=box) == 0
     assert db.scalar(select(FinanceReport)) is None
+
+
+def test_a_long_answer_is_streamed_so_the_sdk_doesnt_refuse_it(monkeypatch):
+    """Reading a whole report asks for up to 32,000 tokens, which the SDK refuses to wait
+    for without streaming."""
+    from types import SimpleNamespace
+
+    from app.services.helpers import runs
+
+    seen = {}
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get_final_message(self):
+            return SimpleNamespace(
+                stop_reason="end_turn",
+                model="claude-test",
+                usage=SimpleNamespace(input_tokens=5, output_tokens=7),
+                content=[SimpleNamespace(type="text", text='{"ok": true}')],
+            )
+
+    class Messages:
+        def stream(self, **kwargs):
+            seen.update(kwargs)
+            return Stream()
+
+        def create(self, **kwargs):
+            raise AssertionError("not streamed")
+
+    helper = runs.AnthropicHelper.__new__(runs.AnthropicHelper)
+    helper.settings = get_settings()
+    helper.client = SimpleNamespace(messages=Messages())
+    reply = helper.ask(
+        model="claude-test", system="s", prompt="p", schema={"type": "object"},
+        pdfs=[b"%PDF-1.4"], max_tokens=32_000,
+    )  # fmt: skip
+    assert reply.data == {"ok": True} and seen["max_tokens"] == 32_000
