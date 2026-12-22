@@ -1052,3 +1052,12 @@ def test_older_calculations_are_worked_out_again_in_place(db, treasurer, monkeyp
     again = calculate.for_latest(db, model=model)
     assert again.id == first.id
     assert again.figures["version"] == calculate.CALC_VERSION and "stale" not in again.figures
+
+
+def test_an_approval_with_no_payment_seen_is_not_called_unpaid():
+    approvals = [{"date": "2026-10-28", "amount": 26_500.0}]
+    figures, flags = checks.review([_statement(10)], BUDGET, approvals, checks.Knobs())
+    read = sources._payments(figures, [])
+    assert "with no payment in the reports through October 2026" in read.text
+    assert "not yet paid" not in read.text
+    assert "(approved; not paid by October 2026)" in [r[1] for r in read.table["rows"]]
