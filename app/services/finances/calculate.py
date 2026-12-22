@@ -11,7 +11,7 @@ and says which report line belongs to which (assistant.py), and code checks that
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -19,10 +19,13 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import utcnow
-from app.models import Document, DocumentAccess, DocumentChunk, FinanceReview, InboundEmail, as_utc
+from app.models import FinanceReview, InboundEmail, as_utc
 from app.services.finances import assistant, checks, reports
 
 APPROVAL_DAYS = 200
+# Raise when the calculations change, so a month already worked out is worked out again
+# (its next run reads the new figures; a run already sent isn't sent again by this).
+CALC_VERSION = 2
 
 
 def knobs() -> checks.Knobs:
@@ -69,39 +72,70 @@ def map_budget(db: Session, latest: dict, year: int, model) -> tuple[dict | None
     return budget, cost
 
 
-_APPROVE = re.compile(r"approv", re.I)
-_AMOUNT = re.compile(r"\$\s?(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})")
-_DATE = re.compile(r"(?:Date|Sent):\s*(?:\w+,\s*)?(\d{4}-\d{2}-\d{2}|\w+ \d{1,2}, \d{4})")
+# An approval is a message that asks the board to approve a bill or says it's approved:
+# the word "approve" (never "approved budget") with a bill-like word in the same message.
+_APPROVE = re.compile(r"\bapprov(?:e|ed|al|es|ing)\b(?!\s+(?:\d{4}\s+)?budget)", re.I)
+_BILL = re.compile(
+    r"\b(?:invoice|payment|pay|paid|bill|check|cheque|proposal|quote|estimate|contract|"
+    r"work order|vendor)s?\b",
+    re.I,
+)
+_AMOUNT = re.compile(r"\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{2})?(?![\d,])")
+_NEAR = 400  # how far from the approval words an amount may sit
+SAME_BILL_DAYS = 30  # the same amount again this soon is the same bill (a request, then a yes)
 
 
-def _parse_date(text: str) -> date | None:
-    for fmt in ("%Y-%m-%d", "%B %d, %Y", "%b %d, %Y"):
-        try:
-            return datetime.strptime(text, fmt).date()
-        except ValueError:
-            continue
-    return None
-
-
-def approvals_in(text: str, default: date | None, threshold: int) -> list[dict]:
-    """Amounts at or over the threshold asked to be, or said to be, approved in an email's
-    text, each with the date of the message it sits in."""
-    out = []
+def approvals_in(text: str, when: date | None, threshold: int) -> list[dict]:
+    """Amounts at or over the threshold that one message asks the board to approve, or
+    says it approves: amounts near the approval words, in a message that also speaks of a
+    bill, never on a line about a budget. Only the message's own words count, so the
+    caller passes it with quoted earlier messages cut (email_index.without_quote)."""
+    if when is None or not _BILL.search(text):
+        return []
+    out, seen = [], set()
     for m in _APPROVE.finditer(text):
-        window = text[max(0, m.start() - 500) : m.end() + 500]
-        before = text[: m.start()]
-        dates = list(_DATE.finditer(before))
-        when = _parse_date(dates[-1].group(1)) if dates else None
-        for a in _AMOUNT.finditer(window):
-            amount = float(a.group(1).replace(",", ""))
-            if amount >= threshold:
-                out.append({"date": (when or default or date.min).isoformat(), "amount": amount})
+        lo, hi = max(0, m.start() - _NEAR), m.end() + _NEAR
+        for a in _AMOUNT.finditer(text, lo, hi):
+            line_start = text.rfind("\n", 0, a.start()) + 1
+            line_end = text.find("\n", a.end())
+            line = text[line_start : line_end if line_end >= 0 else len(text)]
+            if re.search(r"budget", line, re.I):
+                continue
+            amount = round(float(a.group(1).replace(",", "") + (a.group(2) or "")), 2)
+            if amount >= threshold and amount not in seen:
+                seen.add(amount)
+                out.append({"date": when.isoformat(), "amount": amount})
     return out
 
 
+def one_per_bill(found: list[dict]) -> list[dict]:
+    """The same amount within SAME_BILL_DAYS is one bill (the ask and the yes, or the
+    same email kept twice): kept once, at its latest date."""
+    out: list[dict] = []
+    for a in sorted(found, key=lambda x: x["date"]):
+        prev = next(
+            (
+                o
+                for o in out
+                if abs(o["amount"] - a["amount"]) < 0.01
+                and (date.fromisoformat(a["date"]) - date.fromisoformat(o["date"])).days
+                <= SAME_BILL_DAYS
+            ),
+            None,
+        )
+        if prev is not None:
+            prev["date"] = a["date"]
+        else:
+            out.append(dict(a))
+    return sorted(out, key=lambda x: x["date"])
+
+
 def find_approvals(db: Session, threshold: int) -> list[dict]:
-    """Approvals the board's email shows, from kept email and the board's email documents.
-    Only dates and amounts come out of it: never who wrote or what else it said."""
+    """Approvals the board's email shows: each kept email's own words (quoted earlier
+    messages cut), never documents, whose tables (a budget's "approved" column) aren't
+    approvals. Only dates and amounts come out of it: never who wrote or what else it said."""
+    from app.services.email_index import without_quote
+
     since = utcnow() - timedelta(days=APPROVAL_DAYS)
     found: list[dict] = []
     for e in db.scalars(
@@ -110,22 +144,8 @@ def find_approvals(db: Session, threshold: int) -> list[dict]:
         )
     ):
         when = as_utc(e.sent_at or e.received_at).date()
-        found += approvals_in(f"{e.subject}\n{e.body}", when, threshold)
-    board = select(DocumentAccess.document_id).where(DocumentAccess.role == "board")
-    rows = db.execute(
-        select(DocumentChunk.text, Document.doc_date)
-        .join(Document, Document.id == DocumentChunk.document_id)
-        .where(
-            Document.deleted_at.is_(None),
-            Document.id.in_(board),
-            DocumentChunk.text.ilike("%approv%"),
-        )
-        .limit(600)
-    ).all()
-    for text, doc_date in rows:
-        found += approvals_in(text, doc_date, threshold)
-    unique = {(a["date"], round(a["amount"], 2)): a for a in found}
-    return sorted(unique.values(), key=lambda a: a["date"])
+        found += approvals_in(f"{e.subject}\n{without_quote(e.body)}", when, threshold)
+    return one_per_bill(found)
 
 
 def for_latest(db: Session, *, model=None) -> FinanceReview | None:
@@ -135,7 +155,7 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
     if report is None:
         return None
     done = db.scalar(select(FinanceReview).where(FinanceReview.period_end == report.period_end))
-    if done is not None:
+    if done is not None and (done.figures or {}).get("version") == CALC_VERSION:
         return done
     model = model or reports._model()
     if model is None:
@@ -152,6 +172,12 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
     figures["budget_title"] = (budget or {}).get("title", "")
     figures["threshold"] = k.threshold
     figures["flags"] = flags
+    figures["version"] = CALC_VERSION
+    if done is not None:  # worked out by older calculations: replaced in place
+        done.report_id, done.figures = report.id, figures
+        done.cost_micros = (done.cost_micros or 0) + cost
+        db.commit()
+        return done
     row = FinanceReview(period_end=end, report_id=report.id, figures=figures, cost_micros=cost)
     db.add(row)
     try:
