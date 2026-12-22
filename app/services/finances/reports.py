@@ -3,10 +3,11 @@
 When an automation needs them (one that runs when a report arrives, or reads one), the
 worker's pass keeps the report PDFs that reached the inbox from a board member or
 management (intake), and each is read once, in the background where there is one:
-owner pages are cut out (pdfs), and the model copies the figures into a fixed form that
-code checks against the PDF's own text (extract). What's kept is the read statement;
-the calculations on it are in calculate.py, and what an automation reads of both is in
-sources.py.
+owner pages are cut out (pdfs), the report is split into its sections, and the model
+copies each section's figures into a short form of its own, all at once (extract.pieces),
+which code merges and checks against the PDF's own text (extract). What's kept is the
+read statement; the calculations on it are in calculate.py, and what an automation reads
+of both is in sources.py.
 """
 
 from __future__ import annotations
@@ -100,17 +101,22 @@ def read(db: Session, report_id: int, *, model=None) -> FinanceReport | None:
         return report
     try:
         prepared = pdfs.prepare(report.data)
-        reply = model.ask(
-            model=_model_name(),
-            system=extract.SYSTEM_PROMPT,
-            prompt=extract.build_prompt(prepared, report.filename),
-            schema=extract.schema(),
-            pdfs=[prepared.pdf],
-            max_tokens=32_000,
+        parts, failed = read_pieces(prepared, report.filename, model)
+        for reply in parts.values():
+            report.cost_micros += _record(db, reply, _model_name())
+            report.model = getattr(reply, "model", "") or _model_name()
+        if failed and (report.attempts < MAX_ATTEMPTS or "summary" in failed):
+            # Try the whole report again rather than keep a month with a piece missing;
+            # on the last try, keep what was read and say what wasn't.
+            raise ReadError("couldn't read " + "; ".join(f"{k}: {e}" for k, e in failed.items()))
+        data = extract.merge(
+            {k: r.data if isinstance(r.data, dict) else {} for k, r in parts.items()}
         )
-        report.cost_micros += _record(db, reply, _model_name())
-        report.model = getattr(reply, "model", "") or _model_name()
-        statement = extract.clean(reply.data if isinstance(reply.data, dict) else {}, prepared)
+        data["notes"] = [
+            *(f"The report's {pdfs.SECTIONS[k]} couldn't be read." for k in failed),
+            *(data.get("notes") or []),
+        ]
+        statement = extract.clean(data, prepared)
         end = checks._d(statement.get("period_end"))
         if end is None:
             raise ReadError("The report's month couldn't be read.")
@@ -128,6 +134,35 @@ def read(db: Session, report_id: int, *, model=None) -> FinanceReport | None:
         report.error = f"{type(exc).__name__}: {exc}"[:500]
     db.commit()
     return report
+
+
+def read_pieces(prepared: pdfs.Prepared, filename: str, model) -> tuple[dict, dict]:
+    """Ask the model for each piece of the report at once, each with its own form and
+    answer limit (streamed by the helper). Returns the replies by section, and why each
+    piece that failed did."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def ask(section: pdfs.Section):
+        return model.ask(
+            model=_model_name(),
+            system=extract.system_for(section.key),
+            prompt=extract.build_prompt(prepared, filename, section),
+            schema=extract.section_schema(section.key),
+            pdfs=[section.pdf] if section.pdf else None,
+            max_tokens=extract.MAX_TOKENS[section.key],
+        )
+
+    pieces = extract.pieces(prepared)
+    parts, failed = {}, {}
+    with ThreadPoolExecutor(max_workers=max(1, len(pieces))) as pool:
+        futures = {s.key: pool.submit(ask, s) for s in pieces}
+        for key, future in futures.items():
+            try:
+                parts[key] = future.result()
+            except Exception as exc:  # one piece's failure is reported with the rest
+                log.warning("finance reports: reading the %s of %s failed: %s", key, filename, exc)
+                failed[key] = f"{type(exc).__name__}: {exc}"[:200]
+    return parts, failed
 
 
 def statements(db: Session) -> list[tuple[FinanceReport, dict]]:

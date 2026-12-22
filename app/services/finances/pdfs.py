@@ -42,15 +42,90 @@ class NotAPdf(ValueError):
     pass
 
 
+# The pieces a report is read in, each by its own request: what each holds, in words.
+SECTIONS: dict[str, str] = {
+    "summary": "cash balances and income and spending against budget",
+    "activity": "money in and out: deposits, checks and payments, journal entries",
+    "owed": "what's owed: unpaid bills and the receivables totals",
+    "bank": "bank statements and bank reconciliations",
+}
+# Which section a page starts, by the words at its top; tried in this order. A page with
+# none continues the section before it (a table can run over several pages).
+_STARTS = (
+    (
+        "bank",
+        re.compile(
+            r"bank\s+reconciliation|reconciliation\s+(report|summary)|reconciled\s+bank"
+            r"|statement\s+(period|date|ending)|daily\s+(ending\s+)?balance",
+            re.I,
+        ),
+    ),
+    (
+        "owed",
+        re.compile(
+            r"payables?\s+(aging|report|detail)|accounts\s+payable|vendor\s+code"
+            r"|unpaid\s+(bills|invoices)|open\s+invoices",
+            re.I,
+        ),
+    ),
+    (
+        "activity",
+        re.compile(
+            r"check\s+register|disbursements?|general\s+ledger|journal\s+(register|entries)"
+            r"|deposit\s+(summary|register|detail)|cash\s+receipts|transaction\s+(register|detail)",
+            re.I,
+        ),
+    ),
+    (
+        "summary",
+        re.compile(
+            r"budget|income\s+statement|balance\s+sheet|cash\s+balance|cash\s+summary"
+            r"|operating\s+statement|profit\s+and\s+loss|\bPTD\b|\bYTD\b",
+            re.I,
+        ),
+    ),
+)
+SCANNED_CHARS = 40  # a page with less text than this is a scanned image
+
+
+@dataclass
+class Section:
+    key: str  # one of SECTIONS
+    pages: list[int]  # 1-based page numbers in the original report
+    pdf: bytes
+    text: str
+
+
 @dataclass
 class Prepared:
-    """What the model reads: the report without its owner pages, and their totals."""
+    """What the model reads: the report without its owner pages, and their totals, as
+    one file and in section-sized pieces."""
 
     pdf: bytes
     pages: int
     dropped: list[int] = field(default_factory=list)  # 1-based page numbers cut out
     totals: list[str] = field(default_factory=list)
     text: str = ""  # the text of the pages kept, for checking figures
+    sections: list[Section] = field(default_factory=list)
+
+
+def _scanned(text: str, has_image: bool) -> bool:
+    """A picture of a page: an image and next to no text of its own."""
+    bare = re.sub(r"page\s+\d+\s+of\s+\d+", "", text, flags=re.I).strip()
+    return has_image and len(bare) < SCANNED_CHARS
+
+
+def section_of(text: str, before: str | None, has_image: bool = False) -> str:
+    """The section a page belongs to: a scanned page is a bank page (statements, check
+    images and reconciliations are what managers scan), a page whose top names a section
+    starts it, and any other page continues the one before it."""
+    if _scanned(text, has_image):
+        return "bank"
+    head = text[:400]
+    for key, sign in _STARTS:
+        if sign.search(head):
+            return key
+    return before or "summary"
 
 
 def page_texts(data: bytes) -> list[str]:
@@ -154,7 +229,7 @@ def owner_totals(texts: list[str], dropped: list[int]) -> list[str]:
 
 
 def prepare(data: bytes) -> Prepared:
-    from pypdf import PdfReader, PdfWriter
+    from pypdf import PdfReader
 
     texts = page_texts(data)
     dropped = [i + 1 for i, t in enumerate(texts) if is_owner_page(t)]
@@ -171,20 +246,45 @@ def prepare(data: bytes) -> Prepared:
             dropped.append(n)
     dropped.sort()
     reader = PdfReader(io.BytesIO(data))
-    writer = PdfWriter()
-    for i, page in enumerate(reader.pages):
-        if i + 1 not in dropped:
-            writer.add_page(page)
-    buf = io.BytesIO()
-    writer.write(buf)
-    kept_text = "\n".join(t for i, t in enumerate(texts) if i + 1 not in dropped)
+    kept = [i for i in range(len(texts)) if i + 1 not in dropped]
+    groups: dict[str, list[int]] = {}
+    before: str | None = None
+    for i in kept:
+        before = section_of(texts[i], before, _has_image(reader.pages[i]))
+        groups.setdefault(before, []).append(i)
+    sections = [
+        Section(
+            key, [i + 1 for i in idx], _pages_pdf(reader, idx), "\n".join(texts[i] for i in idx)
+        )
+        for key in SECTIONS
+        if (idx := groups.get(key))
+    ]
     return Prepared(
-        pdf=buf.getvalue(),
+        pdf=_pages_pdf(reader, kept),
         pages=len(texts),
         dropped=dropped,
         totals=owner_totals(texts, dropped),
-        text=kept_text,
+        text="\n".join(texts[i] for i in kept),
+        sections=sections,
     )
+
+
+def _has_image(page) -> bool:
+    try:
+        return bool(page.images)
+    except Exception:  # an odd image pypdf can't decode is still an image
+        return True
+
+
+def _pages_pdf(reader, indexes: list[int]) -> bytes:
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for i in indexes:
+        writer.add_page(reader.pages[i])
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
 
 
 def cents_in(text: str) -> set[int]:
