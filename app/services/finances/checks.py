@@ -653,7 +653,8 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
                 "now",
                 f"Operating cash covers about {f['runway_months']} months of spending",
                 f"{money(f['operating_book'])} in operating, less {money(owed_total)} approved "
-                f"and not yet paid, against an average month of {money(avg)}.",
+                f"with no payment in the reports through {f['month']}, against an average "
+                f"month of {money(avg)}.",
             )
         elif after < avg * 1.5:
             _flag(
@@ -662,7 +663,8 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
                 "ask",
                 f"Operating cash covers about {f['runway_months']} months of spending",
                 f"{money(f['operating_book'])} in operating, less {money(owed_total)} approved "
-                f"and not yet paid, against an average month of {money(avg)}.",
+                f"with no payment in the reports through {f['month']}, against an average "
+                f"month of {money(avg)}.",
             )
 
     # The budget, mapped by us.

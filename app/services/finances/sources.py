@@ -32,7 +32,7 @@ READS: dict[str, str] = {
     CASH: "cash in each account, the bank reconciliations and how many months of spending "
     "operating cash covers after approved bills (worked out by the portal)",
     PAYMENTS: "payments over the approval threshold matched to approvals in the board's "
-    "email, and approved bills not yet paid (worked out by the portal)",
+    "email, and approved bills with no payment in the reports yet (worked out by the portal)",
     RESERVES: "money moved to and from reserves against the budget, and arrears as totals "
     "by age (worked out by the portal)",
 }
@@ -201,7 +201,8 @@ def _cash(figures: dict, flags: list[dict]) -> Read:
     if figures.get("runway_months") is not None:
         lines.append(
             f"Operating cash on the books {money(figures.get('operating_book'))}, less "
-            f"{money(figures.get('approved_not_paid_total') or 0)} approved and not yet paid, "
+            f"{money(figures.get('approved_not_paid_total') or 0)} approved with no payment in "
+            f"the reports through {figures.get('month')} (paid since, or still to pay), "
             f"covers about {figures['runway_months']} months at the average month's spending of "
             f"{money(figures.get('average_month_spending'))}."
         )
@@ -240,10 +241,20 @@ def _payments(figures: dict, flags: list[dict]) -> Read:
         lines.append("- none.")
     owed = figures.get("approved_not_paid", [])
     if owed:
-        lines.append("Approved in the board's email but not yet paid:")
+        lines.append(
+            "Approved in the board's email, with no payment in the reports through "
+            f"{figures.get('month')} (paid since, or still to pay; the next report shows which):"
+        )
         for a in owed:
             lines.append(f"- {money(a['amount'])}, approved {a['date']}.")
-            rows.append([a["date"], "(approved, not yet paid)", money(a["amount"]), ""])
+            rows.append(
+                [
+                    a["date"],
+                    f"(approved; not paid by {figures.get('month')})",
+                    money(a["amount"]),
+                    "",
+                ]
+            )
     lines.append(_findings_text(flags))
     table = {
         "title": f"Payments of {threshold} or more",
