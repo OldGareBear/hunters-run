@@ -399,11 +399,8 @@ class Settings(BaseSettings):
     meeting_brief_minutes_before: int = Field(default=60, ge=15, le=24 * 60)
     meeting_brief_lookback_days: int = Field(default=35, ge=1, le=120)
     meeting_brief_max_chars: int = Field(default=60_000, ge=5_000, le=400_000)
-    # The monthly finance review (app/services/finances): when a management company's
-    # monthly financial report (a PDF) reaches the inbox from a board member or management,
-    # Hunter reads it, maps the spending to the adopted budget, checks the bank, the
-    # reconciliations and the payments, and emails the treasurer what needs a look.
-    finance_review_enabled: bool = True
+    # Management's monthly financial reports (app/services/finances), read when an
+    # automation waits for one or reads one, and the calculations it can read on them.
     # A payment at or over this many dollars is listed with the approval found for it.
     finance_review_threshold: int = Field(default=2500, ge=0, le=1_000_000)
     # A budget line this many percent and FINANCE_REVIEW_OVER_FLOOR dollars ahead of its
@@ -767,7 +764,6 @@ COMMUNITY_FIELDS = frozenset(
         "meeting_brief_enabled",
         "meeting_brief_minutes_before",
         "meeting_brief_lookback_days",
-        "finance_review_enabled",
         "finance_review_threshold",
         "finance_review_over_percent",
         "finance_review_over_floor",

@@ -1,0 +1,292 @@
+"""What an automation reads of the monthly financial report: the report itself, as read,
+and the calculations on it (calculate.py), each as text the assistant cites and, for a
+calculation, a table the email shows as worked out.
+
+Board only: these read the board's approvals and the board's view of the money, so an
+automation that reaches management reads none of them (automation_reads.read).
+No owner's name, unit or balance is in any of them: owner pages were cut before the
+report was read, and arrears are totals by age.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from sqlalchemy.orm import Session
+
+from app.services.finances import calculate, reports
+from app.services.finances.checks import money
+
+REPORT = "financial_report"
+BUDGET = "budget_check"
+CASH = "cash_check"
+PAYMENTS = "payments_check"
+RESERVES = "reserves_check"
+
+# key: what it reads, in plain words for the card
+READS: dict[str, str] = {
+    REPORT: "the newest monthly financial report management sent the board (owners' names "
+    "and units cut out)",
+    BUDGET: "that report's income and spending against the adopted budget, line by line, "
+    "year to date (worked out by the portal)",
+    CASH: "cash in each account, the bank reconciliations and how many months of spending "
+    "operating cash covers after approved bills (worked out by the portal)",
+    PAYMENTS: "payments over the approval threshold matched to approvals in the board's "
+    "email, and approved bills not yet paid (worked out by the portal)",
+    RESERVES: "money moved to and from reserves against the budget, and arrears as totals "
+    "by age (worked out by the portal)",
+}
+CALCULATED = (BUDGET, CASH, PAYMENTS, RESERVES)
+
+LEVELS = {"now": "needs the treasurer now", "ask": "a question for management", "info": "FYI"}
+KIND_NAMES = {"operating": "Operating", "reserve": "Reserve", "petty_cash": "Petty cash"}
+
+# Which read each finding belongs to, by the start of its id (checks.review).
+_FLAG_READS = (
+    (CASH, ("rec-", "norec-", "neg-", "fees-", "runway")),
+    (BUDGET, ("over-", "ahead-", "behind-", "unbudgeted-", "unmapped", "their-budget")),
+    (PAYMENTS, ("approvals", "dup-", "missing-")),
+    (RESERVES, ("reserve-", "arrears", "stuck-")),
+    (REPORT, ("missing", "adds-up", "note-")),
+)
+
+
+@dataclass
+class Read:
+    key: str  # one of READS
+    title: str
+    text: str
+    table: dict | None = None  # {"title", "headers", "rows"}, for the email
+    calculated: bool = False
+    findings: list[dict] = field(default_factory=list)
+
+
+def _flags_for(key: str, flags: list[dict]) -> list[dict]:
+    out = []
+    for f in flags:
+        owner = next(
+            (k for k, starts in _FLAG_READS if any(f["id"].startswith(s) for s in starts)), REPORT
+        )
+        if owner == key:
+            out.append(f)
+    return out
+
+
+def _findings_text(flags: list[dict]) -> str:
+    if not flags:
+        return "Findings: none."
+    lines = [f"- ({LEVELS[f['level']]}) {f['title']}. {f.get('detail', '')}".strip() for f in flags]
+    return "Findings:\n" + "\n".join(lines)
+
+
+def _report(statement: dict, figures: dict, flags: list[dict]) -> Read:
+    lines = [
+        f"Management's report for {figures.get('month', '')}, "
+        f"from {statement.get('manager') or 'the manager'}."
+    ]
+    lines.append(
+        f"The manager's books start {figures.get('books_start', '')}; this year's reports: "
+        f"{len(figures.get('reports_this_year', []))}; missing months: "
+        f"{', '.join(figures.get('missing_months', [])) or 'none'}."
+    )
+    t = statement.get("totals") or {}
+    lines.append(
+        f"Income {money(t.get('income_month'))} this month, {money(t.get('income_ytd'))} year to "
+        f"date; spending {money(t.get('expense_month'))} this month, "
+        f"{money(t.get('expense_ytd'))} year to date (as the report prints them)."
+    )
+    lines.append("Report lines (month actual / year to date / the report's own annual budget):")
+    for ln in statement.get("lines", []):
+        lines.append(
+            f"- {ln['kind']}: {ln['name']}: {money(ln.get('month_actual'))} / "
+            f"{money(ln.get('ytd_actual'))} / {money(ln.get('annual_budget'))}"
+        )
+    pays = statement.get("payments", [])
+    lines.append(
+        f"Payments this month: {len(pays)}, {money(figures.get('payments_total'))} in all."
+    )
+    for p in pays[:60]:
+        lines.append(
+            f"- {p.get('date', '')} {p.get('payee', '')} {money(p.get('amount'))} "
+            f"{p.get('memo', '')}".rstrip()
+        )
+    for n in statement.get("notes", [])[:10]:
+        lines.append(f"Note: {n}")
+    lines.append(_findings_text(flags))
+    return Read(
+        REPORT,
+        f"Monthly financial report, {figures.get('month', '')}",
+        "\n".join(lines),
+        findings=flags,
+    )
+
+
+def _budget(figures: dict, flags: list[dict]) -> Read:
+    title = figures.get("budget_title") or ""
+    if not figures.get("budget_lines"):
+        text = "No adopted budget was found among the board's documents, so nothing was compared."
+        return Read(
+            BUDGET,
+            "Against the adopted budget",
+            text + "\n" + _findings_text(flags),
+            calculated=True,
+            findings=flags,
+        )
+    head = [
+        f"Against the adopted budget ({title}), for the {figures.get('months_covered')} months "
+        f"the manager's books cover this year."
+    ]
+    for kind, label in (("income", "Income"), ("expense", "Spending")):
+        k = figures.get(kind)
+        if k:
+            head.append(
+                f"{label}: {money(k['ytd_actual'])} so far against {money(k['expected'])} "
+                f"expected by now, {money(k['annual'])} for the year."
+            )
+    rows = []
+    status = {
+        "over": "over budget",
+        "ahead": "ahead of pace",
+        "behind": "behind pace",
+        "unbudgeted": "no budget",
+        "ok": "",
+    }
+    for r in figures["budget_lines"]:
+        if r["status"] == "ok" and not r["ytd_actual"]:
+            continue
+        rows.append(
+            [
+                r["name"],
+                money(r["annual"]),
+                money(r["ytd_actual"]),
+                money(r["expected"]),
+                f"{r['used']}%" if r.get("used") is not None else "",
+                status[r["status"]],
+            ]
+        )
+        head.append(
+            f"- {r['kind']}: {r['name']}: {money(r['ytd_actual'])} of {money(r['annual'])}, "
+            f"{money(r['expected'])} expected by now; {status[r['status']] or 'on pace'}."
+        )
+    order = {"over budget": 0, "ahead of pace": 1, "behind pace": 2, "no budget": 3, "": 4}
+    rows.sort(key=lambda x: order[x[5]])
+    for u in figures.get("unmapped", [])[:10]:
+        head.append(f"- Not in the adopted budget: {u['name']} {money(u['ytd_actual'])} so far.")
+    head.append(_findings_text(flags))
+    table = {
+        "title": "Against the adopted budget, year to date",
+        "headers": ["Line", "Budget for the year", "So far", "Expected by now", "Used", ""],
+        "rows": rows,
+    }
+    return Read(BUDGET, "Against the adopted budget", "\n".join(head), table, True, flags)
+
+
+def _cash(figures: dict, flags: list[dict]) -> Read:
+    lines, rows = [], []
+    for c in figures.get("cash", []):
+        bank = money(c["bank"]) if c.get("bank") is not None else "no bank statement"
+        low = (
+            money(c["lowest"]) + (f" on {c['lowest_date']}" if c.get("lowest_date") else "")
+            if c.get("lowest") is not None
+            else ""
+        )
+        rec = "reconciled" if c["reconciled"] else "not reconciled"
+        kind = KIND_NAMES.get(c["kind"], "Other")
+        lines.append(
+            f"- {c['name']} ({kind}): books {money(c['book'])}, bank {bank}, {rec}"
+            + (f", lowest {low}" if low else "")
+            + "."
+        )
+        rows.append([c["name"], money(c["book"]), bank, low, "yes" if c["reconciled"] else "no"])
+    if figures.get("runway_months") is not None:
+        lines.append(
+            f"Operating cash on the books {money(figures.get('operating_book'))}, less "
+            f"{money(figures.get('approved_not_paid_total') or 0)} approved and not yet paid, "
+            f"covers about {figures['runway_months']} months at the average month's spending of "
+            f"{money(figures.get('average_month_spending'))}."
+        )
+    lines.append(_findings_text(flags))
+    table = {
+        "title": "Cash",
+        "headers": ["Account", "Books", "Bank", "Lowest", "Reconciled"],
+        "rows": rows,
+    }
+    return Read(CASH, "Cash, reconciliations and runway", "\n".join(lines), table, True, flags)
+
+
+def _payments(figures: dict, flags: list[dict]) -> Read:
+    threshold = money(figures.get("threshold"))
+    lines, rows = [f"Payments of {threshold} or more this month, and the approvals found:"], []
+    for p in figures.get("payments_over", []):
+        appr = f"approved {p['approval']}" if p["approval"] else "no approval found"
+        lines.append(f"- {p.get('date', '')} {p['payee']} {money(p['amount'])}: {appr}.")
+        rows.append([p.get("date", ""), p["payee"], money(p["amount"]), appr])
+    if not figures.get("payments_over"):
+        lines.append("- none.")
+    owed = figures.get("approved_not_paid", [])
+    if owed:
+        lines.append("Approved in the board's email but not yet paid:")
+        for a in owed:
+            lines.append(f"- {money(a['amount'])}, approved {a['date']}.")
+            rows.append([a["date"], "(approved, not yet paid)", money(a["amount"]), ""])
+    lines.append(_findings_text(flags))
+    table = {
+        "title": f"Payments of {threshold} or more",
+        "headers": ["Date", "Payee", "Amount", "Approval"],
+        "rows": rows,
+    }
+    return Read(PAYMENTS, "Payments and approvals", "\n".join(lines), table, True, flags)
+
+
+def _reserves(figures: dict, flags: list[dict]) -> Read:
+    lines, rows = [], []
+    planned = figures.get("reserve_contribution_monthly")
+    moved = figures.get("reserve_transfer_month")
+    lines.append(
+        f"Reserves on the books {money(figures.get('reserve_book'))}. Moved to reserves "
+        f"this month {money(moved)}"
+        + (f"; the budget plans {money(planned)} a month." if planned else ".")
+    )
+    rows.append(["Reserves (books)", money(figures.get("reserve_book"))])
+    rows.append(["Moved to reserves this month", money(moved)])
+    if planned:
+        rows.append(["Budget plans each month", money(planned)])
+    r = figures.get("receivables") or {}
+    if r.get("balance") is not None:
+        lines.append(
+            f"Arrears, totals only: {money(r.get('balance'))} owed in all; "
+            f"{money(r.get('days_0_30'))} "
+            f"under 30 days, {money(r.get('days_31_60'))} 31 to 60, {money(r.get('days_61_90'))} "
+            f"61 to 90, {money(r.get('over_90'))} over 90 days."
+        )
+        rows.append(["Arrears owed in all", money(r.get("balance"))])
+        rows.append(["Arrears over 90 days", money(r.get("over_90"))])
+        before = (figures.get("receivables_before") or {}).get("over_90")
+        if before is not None:
+            lines.append(f"Over 90 days in the report before: {money(before)}.")
+    lines.append(_findings_text(flags))
+    table = {"title": "Reserves and arrears (totals only)", "headers": ["", ""], "rows": rows}
+    return Read(RESERVES, "Reserves and arrears", "\n".join(lines), table, True, flags)
+
+
+def reads(db: Session, keys: list[str], *, model=None) -> list[Read]:
+    """What the automation reads of the newest report, for the keys it names. Nothing
+    while a report is still being read, or none has been."""
+    wanted = [k for k in READS if k in keys]
+    if not wanted:
+        return []
+    review = calculate.for_latest(db, model=model)
+    if review is None:
+        return []
+    report = reports.latest(db)
+    statement = report.statement if report is not None else {}
+    figures = review.figures
+    flags = figures.get("flags", [])
+    build = {
+        REPORT: lambda f: _report(statement, figures, f),
+        BUDGET: lambda f: _budget(figures, f),
+        CASH: lambda f: _cash(figures, f),
+        PAYMENTS: lambda f: _payments(figures, f),
+        RESERVES: lambda f: _reserves(figures, f),
+    }
+    return [build[k](_flags_for(k, flags)) for k in wanted]

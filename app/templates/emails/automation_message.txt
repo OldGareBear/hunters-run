@@ -1,5 +1,8 @@
 {% for l in lines %}- {{ l }}
-{% endfor %}{% if todos %}
+{% endfor %}{% for t in tables or [] %}
+{{ t.title }}
+{% for row in t.rows %}- {{ row|select|join(" | ") }}
+{% endfor %}{% endfor %}{% if todos %}
 Suggested todos added for the board to accept or reject:
 {% for t in todos %}- {{ t }}
 {% endfor %}See them on the Duties page: {{ duties_url }}

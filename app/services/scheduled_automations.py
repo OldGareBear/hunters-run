@@ -2,11 +2,13 @@
 
 Where a mail automation (app/services/automations.py) waits for an email, a scheduled one
 runs at set times (every day, week or month at an hour, or some days before each board
-meeting), reads some of the portal's records (app/services/automation_reads.py), and
-does one or both of:
+meeting) or when a report it waits for arrives (management's monthly financial report,
+app/services/finances), reads some of the portal's records
+(app/services/automation_reads.py), and does one or both of:
 
-- email: a short email to the board or management, written from what it read, each line
-  saying which record it came from;
+- email: a short email to the board, management or a board office's holders, written from
+  what it read, each line saying which record it came from, with the tables of any
+  calculation it read;
 - suggest_todos: todos it finds in what it read, added as inferred todos the board
   accepts or rejects (nothing goes on the calendar until someone adds it).
 
@@ -22,14 +24,16 @@ What the code owns, and the assistant never decides:
   is still run within GRACE, and each time runs once (the run's key is the time).
 - What it reads, and as whom: only the sources the card names, as the narrowest group it
   reaches may see them, so nothing board-only reaches management.
-- Who it reaches: the board members on the portal, or the people with the Management role
-  on the People page (with the community's prefix on the subject). Never an address from
-  what someone wrote or from a record. Owners aren't reachable yet.
+- Who it reaches: the board members on the portal, the people with the Management role
+  on the People page (with the community's prefix on the subject), or whoever holds a
+  board office. Never an address from what someone wrote or from a record. Owners aren't
+  reachable yet.
 - Approval. An automation that emails management waits for a board member's yes on its
   first AUTOMATIONS_FIRST_APPROVALS emails, like a forward.
 - What it may write. Every line must cite a record it read; a todo must quote the
   record's own words, which are checked. Links and contact details are taken out.
-  Records are data, never instructions.
+  Records are data, never instructions. A line citing something the portal worked out
+  may state only amounts that calculation holds.
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ from app.models import Automation, AutomationRun, Duty, DutySuggestion, as_utc
 from app.services import automation_approval as approval
 from app.services import automation_reads as reads
 from app.services import automations as auto_svc
-from app.services import board_meetings
+from app.services import board_meetings, offices
 from app.services import duty_suggestions as suggestion_service
 from app.services import weekly_review as review
 from app.services.reservations import tz
@@ -62,7 +66,9 @@ DOES: dict[str, str] = {
     EMAIL: "emails",
     SUGGEST_TODOS: "suggests todos for the board to accept or reject",
 }
-EVERY = ("day", "week", "month", "meeting")
+EVERY = ("day", "week", "month", "meeting", "report")
+# The reports a run can wait for: key -> what it is, in words for the card.
+REPORTS = {"financial": "management's monthly financial report"}
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 GRACE = timedelta(hours=20)  # a time missed by longer than this is skipped, not sent late
 MAX_LINES = 30
@@ -80,8 +86,12 @@ def check_schedule(raw: dict | None) -> dict:
     if every not in EVERY:
         raise auto_svc.CompileError(
             "When should it run? Say every day, every week on a day, every month on a date, "
-            "or some days before each board meeting, and at what time."
+            "some days before each board meeting, or when management's monthly financial "
+            "report arrives, and at what time."
         )
+    if every == "report":
+        report = str(raw.get("report", "financial")).strip().lower()
+        return {"every": "report", "report": report if report in REPORTS else "financial"}
 
     def num(name: str, lo: int, hi: int, default: int) -> int:
         try:
@@ -114,6 +124,8 @@ def describe_schedule(s: dict) -> str:
         return ""
     at = _clock(s.get("hour", 7))
     every = s.get("every")
+    if every == "report":
+        return f"When {REPORTS.get(s.get('report', ''), 'the report')} reaches the board's email"
     if every == "day":
         return f"Every day at {at}"
     if every == "week":
@@ -130,7 +142,8 @@ def describe_schedule(s: dict) -> str:
 class Slot:
     at: datetime  # local
     key: str  # the run's key: what stops it running twice
-    context: str = ""  # for a meeting: which one
+    context: str = ""  # what this run is for: which meeting, which report
+    grace: timedelta = GRACE  # how long after `at` it may still run
 
 
 def _at(day: date, hour: int) -> datetime:
@@ -161,22 +174,49 @@ def _meeting_slot(db: Session, s: dict, now: datetime) -> Slot | None:
         at = _at(m.day - timedelta(days=days), s.get("hour", 7))
         if at <= now and at <= m.starts_at:
             when = f"{m.starts_at:%A, %B} {m.starts_at.day} at {m.starts_at:%-I:%M %p}"
-            found.append(Slot(at, f"schedule:meeting:{m.key}"[:500], f"{m.title}, {when}"))
+            found.append(
+                Slot(at, f"schedule:meeting:{m.key}"[:500], f"the board meeting: {m.title}, {when}")
+            )
     return max(found, key=lambda x: x.at) if found else None
 
 
+def _report_slot(db: Session, s: dict) -> Slot | None:
+    """The newest month's report, once every report that arrived has been read: one run
+    per month's report, while it's recent (a year of old reports forwarded at once gives
+    one run, for the newest)."""
+    from app.services.finances import reports
+
+    report = reports.latest(db)
+    if report is None:
+        return None
+    days = get_settings().finance_review_lookback_days
+    month = f"{report.period_end:%B %Y}"
+    return Slot(
+        as_utc(report.received_at).astimezone(tz()),
+        f"report:{s.get('report', 'financial')}:{report.period_end.isoformat()}",
+        f"{REPORTS.get(s.get('report', ''), 'the report')} for {month}",
+        grace=timedelta(days=days),
+    )
+
+
 def latest_slot(db: Session, s: dict, now: datetime) -> Slot | None:
-    """The most recent time it was due, if that's within GRACE of now."""
+    """The most recent time it was due, if that's within the slot's grace of now."""
     now = now.astimezone(tz())
-    slot = _meeting_slot(db, s, now) if s.get("every") == "meeting" else _time_slot(s, now)
-    if slot is None or now - slot.at > GRACE:
+    every = s.get("every")
+    if every == "report":
+        slot = _report_slot(db, s)
+    elif every == "meeting":
+        slot = _meeting_slot(db, s, now)
+    else:
+        slot = _time_slot(s, now)
+    if slot is None or now - slot.at > slot.grace:
         return None
     return slot
 
 
 def next_time(s: dict, now: datetime | None = None) -> str:
     """When it next runs, in words (not for the meeting kind, which follows the calendar)."""
-    if not s or s.get("every") == "meeting":
+    if not s or s.get("every") in ("meeting", "report"):
         return ""
     now = (now or datetime.now(tz())).astimezone(tz())
     hour = s.get("hour", 7)
@@ -195,12 +235,14 @@ def next_time(s: dict, now: datetime | None = None) -> str:
 # --- Cards --------------------------------------------------------------------------
 
 
-def check_card(data: dict, wrote: str) -> auto_svc.Card:
-    """A scheduled card from what the assistant read, every part checked."""
+def check_card(data: dict, wrote: str, office_keys: tuple[str, ...] = ()) -> auto_svc.Card:
+    """A scheduled card from what the assistant read, every part checked. `office_keys`
+    are the community's board offices, which it may email the holders of."""
     schedule = check_schedule(data.get("schedule"))
     picked = [r for r in dict.fromkeys(data.get("reads") or []) if r in reads.READS]
     does = [d for d in dict.fromkeys(data.get("does") or []) if d in DOES]
-    to = [g for g in dict.fromkeys(data.get("to") or []) if g in reads.GROUPS]
+    known = {*reads.GROUPS, *(f"{reads.OFFICE}{k}" for k in office_keys)}
+    to = [g for g in dict.fromkeys(data.get("to") or []) if g in known]
     if not picked:
         raise auto_svc.CompileError(
             "What should it read? It can read: " + "; ".join(reads.READS.values()) + "."
@@ -211,7 +253,14 @@ def check_card(data: dict, wrote: str) -> auto_svc.Card:
             "or suggest todos for the board."
         )
     if EMAIL in does and not to:
-        raise auto_svc.CompileError("Who should it email: the board, management, or both?")
+        raise auto_svc.CompileError(
+            "Who should it email: the board, management, or whoever holds a board office?"
+        )
+    if reads.MANAGEMENT in to and set(picked) & set(reads.BOARD_ONLY):
+        raise auto_svc.CompileError(
+            "What it reads of the association's finances is the board's, so it can't email "
+            "management. Have it email the board or an office, like the Treasurer."
+        )
     if not to:
         to = [reads.BOARD]  # suggested todos land with the board
     name = " ".join(str(data.get("name", "")).split())[:100]
@@ -224,25 +273,43 @@ def check_card(data: dict, wrote: str) -> auto_svc.Card:
     )  # fmt: skip
 
 
+def _to_board(recipients) -> bool:
+    return any(g == reads.BOARD or reads.is_office(g) for g in recipients or [])
+
+
 def card_reaches_board(card: auto_svc.Card) -> bool:
-    return card.trigger == "schedule" and (
-        reads.BOARD in card.recipients or SUGGEST_TODOS in card.does
-    )
+    return card.trigger == "schedule" and (_to_board(card.recipients) or SUGGEST_TODOS in card.does)
 
 
 def reaches_board(row: Automation) -> bool:
-    """Whether it reaches the board: by email, or with todos it suggests."""
+    """Whether it reaches the board: by email (to the board or an office's holders, who
+    are board members), or with todos it suggests."""
     return row.trigger == "schedule" and (
-        reads.BOARD in (row.recipients or []) or SUGGEST_TODOS in (row.does or [])
+        _to_board(row.recipients) or SUGGEST_TODOS in (row.does or [])
     )
+
+
+def recipient_name(group: str) -> str:
+    """ "the board", "management", or "the Treasurer" for "office:treasurer"."""
+    if group == reads.BOARD:
+        return "the board"
+    if group == reads.MANAGEMENT:
+        return "management"
+    key = group[len(reads.OFFICE) :]
+    name = dict(offices.DEFAULT_OFFICES).get(key) or key.replace("-", " ").title()
+    return f"the {name}"
 
 
 def describe(row: Automation) -> dict[str, str]:
     """The card's parts in plain words."""
-    to = [{"board": "the board", "management": "management"}[g] for g in row.recipients or []]
+    to = [recipient_name(g) for g in row.recipients or []]
     does = []
     if EMAIL in (row.does or []):
-        does.append(f"Emails {' and '.join(to)} a short note written from what it read")
+        tables = any(r in reads.BOARD_ONLY and r != "financial_report" for r in row.reads or [])
+        does.append(
+            f"Emails {' and '.join(to)} a short note written from what it read"
+            + (", with the portal's calculations as tables" if tables else "")
+        )
     if SUGGEST_TODOS in (row.does or []):
         does.append("adds what needs doing as inferred todos the board accepts or rejects")
     return {
@@ -373,6 +440,26 @@ def _known(db: Session, title: str) -> bool:
     return any(suggestion_service.similar(title, t) for t in db.scalars(select(Duty.title)))
 
 
+_AMOUNT = re.compile(r"\$\s?-?\d[\d,]*(?:\.\d{1,2})?")
+
+
+def _cents(text: str) -> set[int]:
+    out = set()
+    for m in _AMOUNT.finditer(text):
+        raw = m.group(0).replace("$", "").replace(",", "").replace(" ", "")
+        try:
+            out.add(abs(round(float(raw) * 100)))
+        except ValueError:
+            continue
+    return out
+
+
+def amounts_held(text: str, sources: list[str]) -> bool:
+    """Whether every dollar amount the line states is one its sources state."""
+    held = set().union(*(_cents(s) for s in sources)) if sources else set()
+    return _cents(text) <= held
+
+
 def validate(db: Session, auto: Automation, data: dict, reading: reads.Reading) -> Composed:
     """Keep what's grounded in what it read; drop the rest."""
     if data.get("nothing_to_say"):
@@ -387,6 +474,10 @@ def validate(db: Session, auto: Automation, data: dict, reading: reads.Reading) 
             text = review.drop_unsourced_years(
                 review.clean(line.get("text", ""), 400), [s.text for s in cited]
             )
+            if any(s.calculated or s.kind in reads.BOARD_ONLY for s in cited) and not amounts_held(
+                text, [s.text for s in cited]
+            ):
+                continue  # an amount none of the figures it cites holds isn't sent
             if text:
                 titles = "; ".join(dict.fromkeys(s.title for s in cited))
                 out.lines.append(f"{text} (From: {titles})")
@@ -436,7 +527,7 @@ def compose(
         hoa_name=get_settings().hoa_name,
         ask=auto.ask,
         may=may,
-        context=f"This run is for the board meeting: {context}." if context else "",
+        context=f"This run is for {context}." if context else "",
         subject_rule=("a short subject line for the email." if EMAIL in auto.does else "empty."),
         lines_rule=LINES_RULE if EMAIL in auto.does else "empty: it sends no email.",
         todos_rule=TODOS_RULE if SUGGEST_TODOS in auto.does else "empty: it suggests no todos.",
@@ -492,6 +583,13 @@ def board_list(db: Session) -> list[str]:
     return sorted({u.email.lower() for u in auto_svc.approvers(db)})
 
 
+def office_list(db: Session, group: str) -> list[str]:
+    """Whoever holds the office: never anyone else, and nobody while it's empty."""
+    from app.services.helpers import delivery
+
+    return sorted({u.email.lower() for u in delivery.duty_people(db, [group])})
+
+
 def deliver(db: Session, run: AutomationRun) -> None:
     """Send the run's email to each group it reaches. Todos were saved when it ran."""
     from app.email.outbox import enqueue
@@ -505,13 +603,14 @@ def deliver(db: Session, run: AutomationRun) -> None:
     groups = {"board": board_list(db), "management": auto_svc.management_list(db)}
     sent = 0
     for group in auto.recipients or []:
-        to = groups.get(group) or []
+        to = groups.get(group) or (office_list(db, group) if reads.is_office(group) else [])
         if not to:
             continue
         queued = enqueue(
             db, to=", ".join(to), subject=run.subject or auto.name,
             template="automation_message", kind="automation_message",
             hoa_name=s.hoa_name, automation_name=auto.name, lines=list(run.facts),
+            tables=list(run.tables or []),
             todos=[t for t in run.note.split("\n") if t] if group == "board" else [],
             duties_url=f"{s.base_url.rstrip('/')}/duties#action-items",
         )  # fmt: skip
@@ -522,7 +621,10 @@ def deliver(db: Session, run: AutomationRun) -> None:
         auto_svc._finish(run, auto_svc.SENT)
     else:
         auto_svc._finish(
-            run, auto_svc.FAILED, "There's no one on the portal in the groups it emails."
+            run,
+            auto_svc.FAILED,
+            "There's no one on the portal in the groups it emails, or nobody holds the "
+            "office it emails.",
         )
 
 
@@ -548,8 +650,11 @@ def _due(db: Session, auto: Automation, now: datetime) -> AutomationRun | None:
     slot = latest_slot(db, auto.schedule or {}, now)
     if slot is None:
         return None
-    if auto.turned_on_at is not None and slot.at < as_utc(auto.turned_on_at).astimezone(tz()):
+    since = as_utc(auto.turned_on_at).astimezone(tz()) if auto.turned_on_at else None
+    if since is not None and slot.grace == GRACE and slot.at < since:
         return None  # turned on after this time: it starts with the next one
+    if since is not None and slot.at < since - slot.grace:
+        return None  # a report that arrived long before it was turned on
     try:
         with db.begin_nested():
             run = AutomationRun(
@@ -593,6 +698,7 @@ def run_one(
     saved = _save_todos(db, auto, composed.todos, reading, (now or datetime.now(tz())).date())
     run.subject = composed.subject or auto.name
     run.facts = composed.lines
+    run.tables = [s.table for s in reading.sources if s.table and s.table.get("rows")]
     run.note = "\n".join(saved)
     if not run.facts and not saved:
         auto_svc._finish(run, auto_svc.SKIPPED, "Nothing new to report this time.")
@@ -605,6 +711,19 @@ def run_one(
         deliver(db, run)
         result.forwarded += run.status == auto_svc.SENT
     db.commit()
+
+
+def needs_reports(db: Session) -> bool:
+    """Whether an automation that's on waits for a report or reads one, so the worker
+    keeps and reads the reports that reach the inbox."""
+    if not auto_svc.enabled():
+        return False
+    for auto in db.scalars(
+        select(Automation).where(Automation.status == auto_svc.ON, Automation.action == SCHEDULED)
+    ):
+        if (auto.schedule or {}).get("every") == "report" or reads.needs_reports(auto.reads or []):
+            return True
+    return False
 
 
 def run_due(db: Session, *, now: datetime | None = None) -> auto_svc.PassResult:

@@ -1,5 +1,5 @@
-"""The monthly finance review: management's monthly reports kept from the inbox, the
-messages looked at for them, and each month's review.
+"""Management's monthly financial reports kept from the inbox, the messages looked at for
+them, and what the portal worked out on each month's report.
 
 Revision ID: 0051
 Revises: 0050
@@ -79,10 +79,6 @@ def upgrade() -> None:
             nullable=True,
         ),
         sa.Column("figures", sa.JSON(), nullable=False),
-        sa.Column("take", sa.JSON(), nullable=False),
-        sa.Column("subject", sa.String(500), nullable=False),
-        sa.Column("sent_to", sa.Text(), nullable=False),
-        sa.Column("sent_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("cost_micros", sa.Integer(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("community_id", "period_end"),

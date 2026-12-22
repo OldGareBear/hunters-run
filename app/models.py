@@ -1511,6 +1511,8 @@ class AutomationRun(CommunityOwned, Base):
     reason: Mapped[str] = mapped_column(Text, default="")  # why skipped or failed
     quote: Mapped[str] = mapped_column(Text, default="")  # the email's words that fit the test
     facts: Mapped[list[str]] = mapped_column(JSON, default=list)  # its dates and details
+    # The tables of any calculation it read ({"title", "headers", "rows"}), sent as is.
+    tables: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     note: Mapped[str] = mapped_column(Text, default="")  # the note to management
     raw: Mapped[bytes | None] = mapped_column(LargeBinary)
     email_id: Mapped[int | None] = mapped_column(Integer)  # the forward in the outbox
@@ -1569,8 +1571,9 @@ class FinanceReport(CommunityOwned, Base):
 
 
 class FinanceReview(CommunityOwned, Base):
-    """The monthly finance review of one month: what the code worked out, the assistant's
-    take, and who it was emailed to. One per month; only the newest month is emailed."""
+    """What the portal worked out on one month's report (app/services/finances/calculate.py):
+    the figures and findings every automation that reads the calculations sees. One per
+    month, kept so each run reads the same."""
 
     __tablename__ = "finance_reviews"
     __table_args__ = (UniqueConstraint("community_id", "period_end"),)
@@ -1581,9 +1584,5 @@ class FinanceReview(CommunityOwned, Base):
         ForeignKey("finance_reports.id", ondelete="SET NULL")
     )
     figures: Mapped[dict] = mapped_column(JSON, default=dict)
-    take: Mapped[dict] = mapped_column(JSON, default=dict)
-    subject: Mapped[str] = mapped_column(String(500), default="")
-    sent_to: Mapped[str] = mapped_column(Text, default="")
-    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cost_micros: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = _ts(default=utcnow)

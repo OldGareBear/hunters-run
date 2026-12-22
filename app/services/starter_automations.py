@@ -109,18 +109,6 @@ def _brief(s: Settings) -> str:
     )
 
 
-def _finances(s: Settings) -> str:
-    return (
-        "When management's monthly financial report reaches the board's email, sent or "
-        "forwarded by a board member or management, read it, map the spending to the "
-        "adopted budget, check the bank balances, reconciliations and payments of "
-        f"${s.finance_review_threshold:,} or more against the board's approvals, and email "
-        "the treasurer what needs a look, with draft questions for management. Raise a "
-        f"budget line {s.finance_review_over_percent}% and ${s.finance_review_over_floor:,} "
-        "ahead of its pace for the year."
-    )
-
-
 @dataclass(frozen=True)
 class Starter:
     key: str
@@ -209,38 +197,6 @@ STARTERS = (
         _brief,
         "It goes only to board members, once per meeting. The weekly email already carries "
         "what homeowners raised, so this is off unless your meetings fall long after it.",
-    ),
-    Starter(
-        "finance_review",
-        "Monthly finance review",
-        "finance_review_enabled",
-        (
-            Knob(
-                "finance_review_threshold",
-                "int",
-                "the dollar amount at or over which a payment is checked for an approval",
-                0,
-                1_000_000,
-            ),  # fmt: skip
-            Knob(
-                "finance_review_over_percent",
-                "int",
-                "how many percent ahead of its pace a budget line is before it's raised",
-                1,
-                100,
-            ),  # fmt: skip
-            Knob(
-                "finance_review_over_floor",
-                "int",
-                "how many dollars ahead of its pace a budget line is before it's raised",
-                0,
-                1_000_000,
-            ),  # fmt: skip
-        ),
-        _finances,
-        "It emails only whoever holds the Treasurer office, once a month, and never "
-        "management, owners, admins or the rest of the board; with the office empty it waits. "
-        "Owners' names, units and balances are left out.",
     ),
 )
 BY_KEY = {st.key: st for st in STARTERS}

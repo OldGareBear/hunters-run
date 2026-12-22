@@ -10,6 +10,14 @@ Who may see what is decided here, in code, by the role the automation reads as
 (`role_for`): the board's reads see what the board sees; anything that also reaches
 management reads only what management may see, so nothing board-only reaches management
 through an automation. Owners aren't a group an automation reaches yet.
+
+Who it reaches: the board, management, or whoever holds a board office ("office:treasurer",
+app/services/offices.py), who are board members and read as the board.
+
+Some reads are worked out by the portal rather than read off a record (the finance
+calculations, app/services/finances/sources.py). Each such source is `calculated`: every
+amount a line of the email states must be one the source holds, and the source's table
+goes in the email as worked out.
 """
 
 from __future__ import annotations
@@ -26,10 +34,12 @@ from app.permissions import Role
 from app.services import board_meetings, inbound_email, management
 from app.services import weekly_review as review
 from app.services.duties import marked, open_dates, overdue_dates
+from app.services.finances import sources as finance
 from app.services.reservations import tz
 
 BOARD, MANAGEMENT = "board", "management"
 GROUPS = (BOARD, MANAGEMENT)
+OFFICE = "office:"  # a recipient "office:<key>": whoever holds that board office
 
 CALENDAR_TODOS = "calendar_todos"
 INFERRED_TODOS = "inferred_todos"
@@ -46,7 +56,9 @@ READS: dict[str, str] = {
     INBOX: "recent email in the board's inbox",
     MEETINGS: "upcoming meetings and events",
     POLLS: "polls and their results",
+    **finance.READS,
 }
+BOARD_ONLY = tuple(finance.READS)  # never read for an automation that reaches management
 
 LOOKAHEAD_DAYS = 14
 MAX_SOURCE_CHARS = 6_000
@@ -63,6 +75,8 @@ class Source:
     doc_id: int | None = None
     email_id: int | None = None
     suggestion_id: int | None = None
+    calculated: bool = False  # worked out by the portal: amounts in the email are checked
+    table: dict | None = None  # {"title", "headers", "rows"}: shown in the email as is
 
 
 @dataclass
@@ -75,8 +89,17 @@ class Reading:
 
 
 def role_for(recipients: list[str]) -> Role:
-    """The narrowest role the automation reaches: management's, when it reaches management."""
+    """The narrowest role the automation reaches: management's, when it reaches management.
+    An office's holders are board members, so an automation for an office reads as the board."""
     return Role.MANAGEMENT if MANAGEMENT in recipients else Role.BOARD
+
+
+def is_office(recipient: str) -> bool:
+    return recipient.startswith(OFFICE) and len(recipient) > len(OFFICE)
+
+
+def needs_reports(reads: list[str]) -> bool:
+    return bool(set(reads) & set(finance.READS))
 
 
 def _management_owned(duty: Duty, mgmt: set[str]) -> bool:
@@ -184,6 +207,11 @@ def read(
         sources += _meetings(db, role, now)
     if POLLS in reads:
         sources += _polls(db, role, now)
+    if role == Role.BOARD and needs_reports(reads):
+        for r in finance.reads(db, reads):
+            sources.append(
+                Source("", r.key, r.title, r.text, calculated=r.calculated, table=r.table)
+            )
     for i, s in enumerate(sources, start=1):
         s.key = f"r{i}"
     return Reading(role, sources)

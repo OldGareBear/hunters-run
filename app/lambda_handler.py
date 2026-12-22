@@ -166,11 +166,11 @@ def _head_start(head_start_id: int) -> str:
 
 def _finance_report(report_id: int) -> str:
     from app.db import session_factory
-    from app.services.finances import review
+    from app.services.finances import reports
 
     db = session_factory()()
     try:
-        return review.run_task(db, report_id)
+        return reports.run_task(db, report_id)
     finally:
         db.close()
 
