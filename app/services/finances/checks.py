@@ -349,11 +349,21 @@ def bank_against_books(statements: list[dict], latest: dict) -> dict:
       statement within ten days, when a reserve statement is in the report.
     Empty when the report's bank pages listed no items."""
     items = latest.get("bank_items") or []
-    out: dict = {"unrecorded": [], "deposits": None, "unseen": []}
+    end = _d(latest["period_end"])
+    first = date(end.year, end.month, 1)
+    before = first - timedelta(days=1)
+    held = {(_d(s["period_end"]).year, _d(s["period_end"]).month) for s in statements}
+    out: dict = {
+        "unrecorded": [],
+        "deposits": None,
+        "unseen": [],
+        "month_before_held": (before.year, before.month) in held,
+        "month_before": month_label(before),
+    }
     if not items:
         return out
     operating = [i for i in items if i.get("kind") in ("operating", "other")]
-    recent = statements[-4:]
+    recent = [s for s in statements if 0 <= (end - _d(s["period_end"])).days <= 125]
     by_number = {
         p["check_number"] for s in recent for p in s.get("payments", []) if p.get("check_number")
     }
@@ -362,6 +372,10 @@ def bank_against_books(statements: list[dict], latest: dict) -> dict:
         for p in s.get("payments", []):
             if p.get("amount") is not None:
                 by_amount[round(abs(p["amount"]) * 100)] += 1
+    for s in recent:  # money moved between the association's own accounts
+        for x in s.get("transfers", []):
+            if x.get("from_kind") in ("operating", "other") and x.get("amount") is not None:
+                by_amount[round(abs(x["amount"]) * 100)] += 1
     for i in operating:
         if i["type"] not in ("check", "debit"):
             continue
@@ -399,6 +413,50 @@ def bank_against_books(statements: list[dict], latest: dict) -> dict:
             if not seen:
                 out["unseen"].append(x)
     return out
+
+
+def reserve_moves(year_statements: list[dict]) -> dict:
+    """Money moved into reserves from the association's other accounts: this month's, and
+    the year's across the reports held (a missing month's moves aren't counted)."""
+
+    def moved(s: dict) -> float:
+        return sum(
+            x.get("amount") or 0
+            for x in s.get("transfers", [])
+            if x.get("to_kind") == "reserve" and x.get("from_kind") != "reserve"
+        )
+
+    return {
+        "month": round(moved(year_statements[-1]), 2) if year_statements else 0.0,
+        "ytd": round(sum(moved(s) for s in year_statements), 2),
+        "months": len(year_statements),
+    }
+
+
+def reserve_rows(rows: list[dict], year_statements: list[dict], knobs: Knobs) -> None:
+    """A reserve contribution in the budget is paid by moving money to reserves, which a
+    manager's report often books as a transfer, not an expense line. Where no report line
+    maps to it, its actual is the year's transfers to reserves, against the plan for the
+    months whose reports are held."""
+    moves = reserve_moves(year_statements)
+    for r in rows:
+        if r["kind"] != "reserve" or r["from"]:
+            continue
+        annual = r["annual"] or 0
+        expected = round(annual * moves["months"] / 12, 2)
+        diff = round(moves["ytd"] - expected, 2)
+        r.update(
+            ytd_actual=moves["ytd"],
+            expected=expected,
+            variance=diff,
+            used=round(moves["ytd"] / annual * 100) if annual else None,
+            status="behind"
+            if expected
+            and -diff >= knobs.over_floor
+            and -diff >= expected * knobs.over_percent / 100
+            else "ok",
+            **{"from": ["transfers to reserves"]},
+        )
 
 
 def _reserve_monthly(budget: dict | None) -> float | None:
@@ -529,18 +587,30 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
     f["bank_against_books"] = cross
     if cross["unrecorded"]:
         n = len(cross["unrecorded"])
-        _flag(
-            flags,
-            "bank-unrecorded",
-            "ask",
-            f"{n} payment{'s' if n != 1 else ''} cleared the bank with no entry in the "
-            "check register",
-            "; ".join(
-                f"{i['date']} {money(i['amount'])}"
-                + (f" check {i['check_number']}" if i.get("check_number") else "")
-                for i in cross["unrecorded"][:6]
-            ),
+        listed = "; ".join(
+            f"{i['date']} {money(i['amount'])}"
+            + (f" check {i['check_number']}" if i.get("check_number") else "")
+            for i in cross["unrecorded"][:10]
         )
+        if cross["month_before_held"]:
+            _flag(
+                flags,
+                "bank-unrecorded",
+                "ask",
+                f"{n} payment{'s' if n != 1 else ''} cleared the bank with no entry in the "
+                "check register",
+                listed + ".",
+            )
+        else:  # a check written last month clears this month: it can't be told apart
+            _flag(
+                flags,
+                "bank-unrecorded",
+                "info",
+                f"{n} payment{'s' if n != 1 else ''} cleared the bank with no entry in the "
+                f"registers held, but the {cross['month_before']} report is missing",
+                "Checks written that month would clear now, so these can't be checked until "
+                f"it arrives: {listed}.",
+            )
     d = cross["deposits"]
     if d and abs(d["difference"]) > max(100.0, 0.02 * max(d["booked"], d["banked"])):
         _flag(
@@ -597,6 +667,7 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
 
     # The budget, mapped by us.
     rows, unmapped = budget_lines(latest, budget, months, knobs)
+    reserve_rows(rows, year, knobs)
     f["budget_year"] = budget.get("year") if budget else None
     f["budget_lines"] = rows
     f["unmapped"] = unmapped
@@ -626,7 +697,7 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
                 f"{money(r['ytd_actual'])} so far against {money(r['expected'])} expected by now "
                 f"({r['used']}% of {money(r['annual'])}).",
             )
-        elif r["status"] == "behind":
+        elif r["status"] == "behind" and r["kind"] != "reserve":  # reserves: flagged below
             _flag(
                 flags,
                 f"behind-{r['name']}",
@@ -713,27 +784,27 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
     if owed:
         f["approved_not_paid_total"] = owed_total
 
-    # Reserves.
-    to_reserve = round(
-        sum(
-            x["amount"]
-            for x in latest.get("transfers", [])
-            if x["to_kind"] == "reserve" and x["from_kind"] != "reserve"
-        ),
-        2,
-    )
-    f["reserve_transfer_month"] = to_reserve
+    # Reserves: what moved to reserves this year in the reports held, against the plan for
+    # those months.
+    moved = reserve_moves(year)
+    f["reserve_transfer_month"] = moved["month"]
+    f["reserve_transfer_ytd"] = moved["ytd"]
+    f["reserve_months_held"] = moved["months"]
     monthly = _reserve_monthly(budget)
     f["reserve_contribution_monthly"] = monthly
-    if monthly and to_reserve + CENT < monthly * 0.98:
-        _flag(
-            flags,
-            "reserve-transfer",
-            "ask",
-            "Less went into reserves this month than the budget plans",
-            f"{money(to_reserve)} moved to reserves "
-            f"against {money(monthly)} a month in the budget.",
-        )
+    if monthly:
+        planned = round(monthly * moved["months"], 2)
+        f["reserve_planned_held"] = planned
+        if moved["ytd"] + CENT < planned * 0.98:
+            _flag(
+                flags,
+                "reserve-transfer",
+                "ask",
+                "Less has gone into reserves this year than the budget plans",
+                f"{money(moved['ytd'])} moved to reserves in the {moved['months']} months of "
+                f"reports held, against {money(planned)} planned for those months "
+                f"({money(monthly)} a month).",
+            )
     out_of_reserve = [
         x
         for x in latest.get("transfers", [])

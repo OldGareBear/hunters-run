@@ -27,7 +27,16 @@ from app.services import automations as auto
 from app.services import offices
 from app.services import scheduled_automations as sched
 from app.services import weekly_review as wr
-from app.services.finances import assistant, calculate, checks, extract, intake, pdfs, reports
+from app.services.finances import (
+    assistant,
+    calculate,
+    checks,
+    extract,
+    intake,
+    pdfs,
+    reports,
+    sources,
+)
 from app.services.weekly_review import ModelReply
 from tests.test_head_starts import _doc
 from tests.test_inbound_email import INBOX, FakeMailbox, _auth
@@ -605,6 +614,9 @@ def test_the_report_runs_the_review_once_and_only_the_treasurer_gets_it(
     assert OWNER not in mail[0].text and OWNER not in mail[0].html
     assert sched.run_due(db).checked == 0  # once per month's report
     assert db.scalar(select(FinanceReview)).period_end == date(2026, 10, 31)
+    from app.usecases.automations import _status_words
+
+    assert _status_words(run) == "Emailed to the Treasurer"
 
 
 def test_with_nobody_in_the_office_nobody_is_emailed(db, make_user, monkeypatch):
@@ -929,3 +941,114 @@ def test_with_no_bank_items_nothing_is_cross_checked():
     figures, flags = checks.review([_statement(10)], BUDGET, [], checks.Knobs())
     assert figures["bank_against_books"]["unrecorded"] == []
     assert not {f["id"] for f in flags} & {"bank-unrecorded", "deposits-vs-bank"}
+
+
+# --- The fixes after the first live review -----------------------------------------------
+
+
+def test_a_budget_s_approved_column_isnt_an_approval_and_an_ask_and_its_yes_count_once():
+    budget_table = (
+        "Line                Approved Budget 2026   Proposed 2027\n"
+        "Common Charges      $503,581.74            $514,581.74\n"
+        "Grounds Contract    $134,000.00            $134,000.00\n"
+    )
+    assert calculate.approvals_in(budget_table, date(2026, 12, 1), 2_500) == []
+    # Approval words with no bill in the message aren't an approval either.
+    assert (
+        calculate.approvals_in("We approved the minutes. $9,000.00", date(2026, 10, 1), 2_500) == []
+    )
+    ask = calculate.approvals_in(
+        "Please approve the attached invoice from the tree company for $8,111.87.",
+        date(2026, 10, 28),
+        2_500,
+    )
+    yes = calculate.approvals_in(
+        "Approved, please pay the invoice. $8,111.87", date(2026, 10, 29), 2_500
+    )
+    paving = calculate.approvals_in(
+        "Approve payment of $26,500 to the paver?", date(2026, 10, 28), 2_500
+    )
+    assert paving == [{"date": "2026-10-28", "amount": 26_500.0}]
+    assert calculate.one_per_bill(ask + yes + paving) == [
+        {"date": "2026-10-28", "amount": 26_500.0},
+        {"date": "2026-10-29", "amount": 8_111.87},
+    ]
+    # The same amount months apart is two bills.
+    later = calculate.approvals_in("Please approve invoice $8,111.87", date(2027, 3, 1), 2_500)
+    assert len(calculate.one_per_bill(ask + later)) == 2
+
+
+def test_approvals_come_from_email_s_own_words_never_quoted_text_or_documents(db, treasurer):
+    _budget_and_approval(db)
+    db.add(
+        InboundEmail(
+            message_id="<b@x>",
+            from_email="board@example.com",
+            subject="Re: Approval",
+            body="Thanks, looks fine.\n\nOn Mon, Oct 27, 2026 at 9:00 AM PM wrote:\n"
+            "> Please approve invoice in the amount of $7,777.00 for paving.",
+            sent_at=utcnow(),
+            audience="board",
+        )
+    )
+    db.commit()
+    found = {a["amount"] for a in calculate.find_approvals(db, 2_500)}
+    assert 11_000.0 in found  # the treasurer fixture's own ask
+    assert 7_777.0 not in found  # only quoted in a reply
+    assert 100_000.0 not in found  # the budget document's reserve line
+
+
+def test_with_the_month_before_missing_unmatched_bank_payments_are_listed_not_raised():
+    octo = _statement(10)
+    octo["bank_items"] = [
+        _item("operating", "check", 812.5, number="140"),  # likely written in September
+        _item("operating", "debit", 8_333.0),  # the transfer to reserves: in the journal
+    ]
+    figures, flags = checks.review([_statement(8), octo], BUDGET, [], checks.Knobs())
+    cross = figures["bank_against_books"]
+    assert [i["amount"] for i in cross["unrecorded"]] == [812.5]
+    assert cross["month_before_held"] is False and cross["month_before"] == "September 2026"
+    flag = next(f for f in flags if f["id"] == "bank-unrecorded")
+    assert flag["level"] == "info" and "September 2026 report is missing" in flag["title"]
+    cash = sources._cash(figures, [flag])
+    assert "$812.50, check 140" in cash.text and "September 2026 report is missing" in cash.text
+
+
+def test_reserve_contribution_is_measured_by_transfers_for_the_months_held():
+    year = [_statement(m) for m in (8, 10)]  # 8,333 moved in each; September missing
+    figures, flags = checks.review(year, BUDGET, [], checks.Knobs())
+    row = next(r for r in figures["budget_lines"] if r["kind"] == "reserve")
+    assert row["ytd_actual"] == 16_666.0 and row["from"] == ["transfers to reserves"]
+    assert figures["reserve_transfer_ytd"] == 16_666.0 and figures["reserve_months_held"] == 2
+    assert figures["reserve_planned_held"] == round(round(100_000 / 12, 2) * 2, 2)
+    assert "reserve-transfer" not in {f["id"] for f in flags}  # 8,333 a month is on plan
+    short = [_statement(m, transfers=[]) for m in (8, 10)]
+    figures, flags = checks.review(short, BUDGET, [], checks.Knobs())
+    assert next(r for r in figures["budget_lines"] if r["kind"] == "reserve")["status"] == "behind"
+    ids = [f["id"] for f in flags]
+    assert "reserve-transfer" in ids and not any(i.startswith("behind-Reserve") for i in ids)
+    text = sources._reserves(figures, []).text
+    assert "in the 2 months of reports held, $0.00" in text
+
+
+def test_arrears_show_total_unpaid_with_its_age_buckets_not_the_net_after_prepayments():
+    figures, _ = checks.review([_statement(10)], BUDGET, [], checks.Knobs())
+    read = sources._reserves(figures, [])
+    assert "$25,000.00 unpaid in all" in read.text
+    assert "paid $8,000.00 ahead" in read.text
+    labels = [r[0] for r in read.table["rows"]]
+    assert "Arrears unpaid in all" in labels and "Arrears over 90 days" in labels
+    assert "Arrears owed in all" not in labels
+
+
+def test_older_calculations_are_worked_out_again_in_place(db, treasurer, monkeypatch):
+    monkeypatch.setattr(get_settings(), "inbox_address", "")
+    _keep(db, "10/2026")
+    model = FakeModel([_statement(10)])
+    reports.run(db, model=model, background=False)
+    first = calculate.for_latest(db, model=model)
+    first.figures = {**first.figures, "version": 1, "stale": True}
+    db.commit()
+    again = calculate.for_latest(db, model=model)
+    assert again.id == first.id
+    assert again.figures["version"] == calculate.CALC_VERSION and "stale" not in again.figures

@@ -156,6 +156,16 @@ def _when(at: datetime) -> str:
     return f"{local:%B} {local.day} at {local:%-I:%M %p}"
 
 
+def _status_words(run: AutomationRun) -> str:
+    """What became of a run. A forward goes to management; a scheduled run's email goes to
+    whoever its automation names."""
+    auto = run.automation
+    if run.status == svc.SENT and auto.trigger == "schedule" and auto.recipients:
+        names = [scheduled.recipient_name(g) for g in auto.recipients]
+        return "Emailed to " + " and ".join(names)
+    return RUN_WORDS.get(run.status, run.status)
+
+
 def _run_view(run: AutomationRun, actor: Actor) -> RunView:
     return RunView(
         id=run.id,
@@ -165,7 +175,7 @@ def _run_view(run: AutomationRun, actor: Actor) -> RunView:
         from_email=run.from_email,
         when=_when(run.created_at),
         status=run.status,
-        status_words=RUN_WORDS.get(run.status, run.status),
+        status_words=_status_words(run),
         reason=run.reason,
         quote=run.quote,
         facts=tuple(run.facts or []),

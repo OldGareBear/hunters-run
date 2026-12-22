@@ -205,6 +205,21 @@ def _cash(figures: dict, flags: list[dict]) -> Read:
             f"covers about {figures['runway_months']} months at the average month's spending of "
             f"{money(figures.get('average_month_spending'))}."
         )
+    cross = figures.get("bank_against_books") or {}
+    if cross.get("unrecorded"):
+        why = (
+            ""
+            if cross.get("month_before_held", True)
+            else f" (the {cross.get('month_before')} report is missing, so checks written "
+            "then can't be matched)"
+        )
+        lines.append(f"Cleared the operating account with no register entry{why}:")
+        for i in cross["unrecorded"][:10]:
+            lines.append(
+                f"- {i.get('date', '')} {money(i['amount'])}"
+                + (f", check {i['check_number']}" if i.get("check_number") else "")
+                + "."
+            )
     lines.append(_findings_text(flags))
     table = {
         "title": "Cash",
@@ -240,27 +255,56 @@ def _payments(figures: dict, flags: list[dict]) -> Read:
 
 def _reserves(figures: dict, flags: list[dict]) -> Read:
     lines, rows = [], []
-    planned = figures.get("reserve_contribution_monthly")
-    moved = figures.get("reserve_transfer_month")
-    lines.append(
+    monthly = figures.get("reserve_contribution_monthly")
+    ytd = figures.get("reserve_transfer_ytd")
+    held = figures.get("reserve_months_held")
+    planned = figures.get("reserve_planned_held")
+    text = (
         f"Reserves on the books {money(figures.get('reserve_book'))}. Moved to reserves "
-        f"this month {money(moved)}"
-        + (f"; the budget plans {money(planned)} a month." if planned else ".")
+        f"this month {money(figures.get('reserve_transfer_month'))}"
     )
-    rows.append(["Reserves (books)", money(figures.get("reserve_book"))])
-    rows.append(["Moved to reserves this month", money(moved)])
-    if planned:
-        rows.append(["Budget plans each month", money(planned)])
-    r = figures.get("receivables") or {}
-    if r.get("balance") is not None:
-        lines.append(
-            f"Arrears, totals only: {money(r.get('balance'))} owed in all; "
-            f"{money(r.get('days_0_30'))} "
-            f"under 30 days, {money(r.get('days_31_60'))} 31 to 60, {money(r.get('days_61_90'))} "
-            f"61 to 90, {money(r.get('over_90'))} over 90 days."
+    if ytd is not None:
+        text += f"; this year, in the {held} months of reports held, {money(ytd)}"
+    if monthly:
+        text += (
+            f", against {money(planned)} the budget plans for those months "
+            f"({money(monthly)} a month)"
         )
-        rows.append(["Arrears owed in all", money(r.get("balance"))])
-        rows.append(["Arrears over 90 days", money(r.get("over_90"))])
+    lines.append(text + ".")
+    rows.append(["Reserves (books)", money(figures.get("reserve_book"))])
+    rows.append(["Moved to reserves this month", money(figures.get("reserve_transfer_month"))])
+    if ytd is not None:
+        rows.append([f"Moved to reserves this year ({held} months held)", money(ytd)])
+    if planned:
+        rows.append(["Budget plans for those months", money(planned)])
+    r = figures.get("receivables") or {}
+    unpaid = r.get("total_unpaid")
+    if unpaid is None and r.get("balance") is not None:
+        unpaid = round(r["balance"] + abs(r.get("prepayments") or 0), 2)
+    if unpaid is not None:
+        text = (
+            f"Arrears, totals only: {money(unpaid)} unpaid in all; "
+            f"{money(r.get('days_0_30'))} under 30 days, {money(r.get('days_31_60'))} 31 to 60, "
+            f"{money(r.get('days_61_90'))} 61 to 90, {money(r.get('over_90'))} over 90 days."
+        )
+        if r.get("prepayments"):
+            text += (
+                f" Owners have also paid {money(abs(r['prepayments']))} ahead, which the report "
+                f"nets off to {money(r.get('balance'))}; the unpaid figures above are before "
+                "that."
+            )
+        lines.append(text)
+        rows.append(["Arrears unpaid in all", money(unpaid)])
+        for key, label in (
+            ("days_0_30", "Under 30 days"),
+            ("days_31_60", "31 to 60 days"),
+            ("days_61_90", "61 to 90 days"),
+            ("over_90", "Over 90 days"),
+        ):
+            if r.get(key) is not None:
+                rows.append([f"Arrears {label.lower()}", money(r[key])])
+        if r.get("prepayments"):
+            rows.append(["Paid ahead (not netted above)", money(abs(r["prepayments"]))])
         before = (figures.get("receivables_before") or {}).get("over_90")
         if before is not None:
             lines.append(f"Over 90 days in the report before: {money(before)}.")
