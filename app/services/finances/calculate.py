@@ -10,6 +10,7 @@ and says which report line belongs to which (assistant.py), and code checks that
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import date, datetime, timedelta
 
@@ -28,6 +29,8 @@ from app.models import (
     as_utc,
 )
 from app.services.finances import assistant, checks, reports
+
+log = logging.getLogger(__name__)
 
 APPROVAL_DAYS = 200
 # Raise when the calculations change, so a month already worked out is worked out again
@@ -251,3 +254,80 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
         return db.scalar(select(FinanceReview).where(FinanceReview.period_end == end))
     db.commit()
     return row
+
+
+# --- Explanations -----------------------------------------------------------------------
+
+ARREARS_TERMS = ["payment plan", "arrears", "delinquent", "collections", "past due", "lien"]
+
+
+def _payees_for(statements: list[dict], names: list[str]) -> list[str]:
+    """The payees most paid, this year, under a report category that matches one of the
+    lines named: who the money on that line went to."""
+    want = [n.lower() for n in names if n]
+    totals: dict[str, float] = {}
+    for s in statements:
+        for p in s.get("payments", []):
+            cat = (p.get("category") or "").lower()
+            if cat and any(w in cat or cat in w for w in want):
+                totals[p["payee"]] = totals.get(p["payee"], 0) + (p.get("amount") or 0)
+    return [k for k, _ in sorted(totals.items(), key=lambda x: -x[1])[:3]]
+
+
+def finding_terms(flag: dict, figures: dict, statements: list[dict]) -> list[str]:
+    """What to search for to explain one finding: its line, the payees behind it, and the
+    amounts it names; for arrears, the words collections are spoken of in."""
+    fid = flag["id"]
+    amounts = re.findall(r"\$[\d,]+(?:\.\d{2})?", f"{flag['title']} {flag.get('detail', '')}")
+    if fid == "arrears":
+        return ARREARS_TERMS
+    for prefix in ("over-", "ahead-", "behind-", "unbudgeted-"):
+        if fid.startswith(prefix):
+            name = fid[len(prefix) :]
+            row = next((r for r in figures.get("budget_lines", []) if r["name"] == name), {})
+            lines = [name, *row.get("from", [])]
+            return [*lines, *_payees_for(statements, lines), *amounts[:2]]
+    if fid == "approvals":
+        payees = [p["payee"] for p in figures.get("payments_over", []) if not p["approval"]]
+        return [*payees[:4], "approve", *amounts[:2]]
+    for prefix in ("dup-", "missing-"):
+        if fid.startswith(prefix):
+            return [fid[len(prefix) :].rsplit("-", 1)[0], *amounts[:2]]
+    if fid.startswith("reserve-"):
+        return ["reserve contribution", "reserve transfer", "reserves", *amounts[:2]]
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z&'-]{3,}", flag["title"])]
+    return [*words[:6], *amounts[:2]]
+
+
+def explanations(db: Session, review: FinanceReview, *, model=None) -> dict[str, dict]:
+    """The month's findings that need the treasurer or are questions for management,
+    each searched for an explanation in what the board may read (explanations.py). Worked
+    out the first time an automation that reads them asks, then kept with the figures."""
+    from app.permissions import Role
+    from app.services import explanations as explain
+
+    figures = review.figures or {}
+    kept = figures.get("explanations")
+    if isinstance(kept, dict) and kept.get("version") == CALC_VERSION:
+        return kept.get("found", {})
+    model = model or reports._model()
+    if model is None:
+        return {}
+    held = [s for _, s in reports.statements(db)]
+    flags = [f for f in figures.get("flags", []) if f["level"] in ("now", "ask")]
+    findings = [
+        explain.Finding(f["id"], f["title"], f.get("detail", ""), finding_terms(f, figures, held))
+        for f in flags
+    ]
+    try:
+        found, reply = explain.explain(
+            db, Role.BOARD, findings, model, reports._model_name(), now=utcnow()
+        )
+    except Exception:  # noqa: BLE001 - no explanations this time; tried again next run
+        log.exception("finding explanations failed")
+        return {}
+    cost = reports._record(db, reply, reports._model_name()) if reply is not None else 0
+    review.figures = {**figures, "explanations": {"version": CALC_VERSION, "found": found}}
+    review.cost_micros = (review.cost_micros or 0) + cost
+    db.commit()
+    return found

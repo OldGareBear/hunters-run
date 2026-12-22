@@ -22,6 +22,7 @@ BUDGET = "budget_check"
 CASH = "cash_check"
 PAYMENTS = "payments_check"
 RESERVES = "reserves_check"
+EXPLAIN = "finding_explanations"
 
 # key: what it reads, in plain words for the card
 READS: dict[str, str] = {
@@ -35,6 +36,8 @@ READS: dict[str, str] = {
     "email, and approved bills with no payment in the reports yet (worked out by the portal)",
     RESERVES: "money moved to and from reserves against the budget, and arrears as totals "
     "by age (worked out by the portal)",
+    EXPLAIN: "an explanation for each finding, looked for in the board's email, minutes and "
+    "documents from the last four months (owners' names and units cut out)",
 }
 CALCULATED = (BUDGET, CASH, PAYMENTS, RESERVES)
 
@@ -72,10 +75,39 @@ def _flags_for(key: str, flags: list[dict]) -> list[dict]:
     return out
 
 
+def with_explanations(flags: list[dict], found: dict[str, dict]) -> list[dict]:
+    """The findings as they read once explained: an explained one is FYI, with what
+    explains it and where that's said; a partly explained one keeps its level."""
+    out = []
+    for f in flags:
+        e = found.get(f["id"])
+        if e is None:
+            out.append(f)
+            continue
+        g = {**f, "explanation": e}
+        if e["status"] == "explained":
+            g["level"] = "info"
+        out.append(g)
+    order = {"now": 0, "ask": 1, "info": 2}
+    return sorted(out, key=lambda x: order[x["level"]])
+
+
 def _findings_text(flags: list[dict]) -> str:
     if not flags:
         return "Findings: none."
-    lines = [f"- ({LEVELS[f['level']]}) {f['title']}. {f.get('detail', '')}".strip() for f in flags]
+    lines = []
+    for f in flags:
+        e = f.get("explanation")
+        if e and e["status"] == "explained":
+            lines.append(
+                f"- ({LEVELS['info']}) {f['title']}. Explained: {e['reason']} ({e['source']}). "
+                "Nothing to raise unless asked."
+            )
+        else:
+            line = f"- ({LEVELS[f['level']]}) {f['title']}. {f.get('detail', '')}".strip()
+            if e:
+                line += f" Partly explained: {e['reason']} ({e['source']})."
+            lines.append(line)
     return "Findings:\n" + "\n".join(lines)
 
 
@@ -293,18 +325,17 @@ def _reserves(figures: dict, flags: list[dict]) -> Read:
     if unpaid is None and r.get("balance") is not None:
         unpaid = round(r["balance"] + abs(r.get("prepayments") or 0), 2)
     if unpaid is not None:
-        text = (
-            f"Arrears, totals only: {money(unpaid)} unpaid in all; "
-            f"{money(r.get('days_0_30'))} under 30 days, {money(r.get('days_31_60'))} 31 to 60, "
-            f"{money(r.get('days_61_90'))} 61 to 90, {money(r.get('over_90'))} over 90 days."
-        )
-        if r.get("prepayments"):
-            text += (
-                f" Owners have also paid {money(abs(r['prepayments']))} ahead, which the report "
-                f"nets off to {money(r.get('balance'))}; the unpaid figures above are before "
-                "that."
+        before = (figures.get("receivables_before") or {}).get("over_90")
+        lines.append(
+            f"Arrears, totals only: {money(unpaid)} unpaid, {money(r.get('over_90'))} of it over "
+            "90 days"
+            + (
+                f" ({money(before)} over 90 days in the report before)."
+                if before is not None
+                else "."
             )
-        lines.append(text)
+            + " The age buckets are in the table."
+        )
         rows.append(["Arrears unpaid in all", money(unpaid)])
         for key, label in (
             ("days_0_30", "Under 30 days"),
@@ -316,9 +347,6 @@ def _reserves(figures: dict, flags: list[dict]) -> Read:
                 rows.append([f"Arrears {label.lower()}", money(r[key])])
         if r.get("prepayments"):
             rows.append(["Paid ahead (not netted above)", money(abs(r["prepayments"]))])
-        before = (figures.get("receivables_before") or {}).get("over_90")
-        if before is not None:
-            lines.append(f"Over 90 days in the report before: {money(before)}.")
     lines.append(_findings_text(flags))
     table = {"title": "Reserves and arrears (totals only)", "headers": ["", ""], "rows": rows}
     return Read(RESERVES, "Reserves and arrears", "\n".join(lines), table, True, flags)
@@ -327,7 +355,7 @@ def _reserves(figures: dict, flags: list[dict]) -> Read:
 def reads(db: Session, keys: list[str], *, model=None) -> list[Read]:
     """What the automation reads of the newest report, for the keys it names. Nothing
     while a report is still being read, or none has been."""
-    wanted = [k for k in READS if k in keys]
+    wanted = [k for k in READS if k in keys and k != EXPLAIN]
     if not wanted:
         return []
     review = calculate.for_latest(db, model=model)
@@ -337,6 +365,9 @@ def reads(db: Session, keys: list[str], *, model=None) -> list[Read]:
     statement = report.statement if report is not None else {}
     figures = review.figures
     flags = figures.get("flags", [])
+    if EXPLAIN in keys:
+        flags = with_explanations(flags, calculate.explanations(db, review, model=model))
+        figures = review.figures
     build = {
         REPORT: lambda f: _report(statement, figures, f),
         BUDGET: lambda f: _budget(figures, f),

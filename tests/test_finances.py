@@ -24,7 +24,7 @@ from app.models import (
 from app.permissions import Role
 from app.services import automation_reads as reads
 from app.services import automations as auto
-from app.services import offices
+from app.services import explanations, offices
 from app.services import scheduled_automations as sched
 from app.services import weekly_review as wr
 from app.services.finances import (
@@ -1034,11 +1034,12 @@ def test_reserve_contribution_is_measured_by_transfers_for_the_months_held():
 def test_arrears_show_total_unpaid_with_its_age_buckets_not_the_net_after_prepayments():
     figures, _ = checks.review([_statement(10)], BUDGET, [], checks.Knobs())
     read = sources._reserves(figures, [])
-    assert "$25,000.00 unpaid in all" in read.text
-    assert "paid $8,000.00 ahead" in read.text
+    assert "$25,000.00 unpaid, $15,000.00 of it over 90 days" in read.text
+    assert "31 to 60" not in read.text  # the buckets are in the table only
     labels = [r[0] for r in read.table["rows"]]
     assert "Arrears unpaid in all" in labels and "Arrears over 90 days" in labels
     assert "Arrears owed in all" not in labels
+    assert ["Paid ahead (not netted above)", "$8,000.00"] in read.table["rows"]
 
 
 def test_older_calculations_are_worked_out_again_in_place(db, treasurer, monkeypatch):
@@ -1137,3 +1138,175 @@ def test_only_money_from_operating_counts_as_a_reserve_contribution():
     ]  # fmt: skip
     figures, _ = checks.review([_statement(4, transfers=moves)], BUDGET, [], checks.Knobs())
     assert figures["reserve_transfer_ytd"] == 8_333.0
+
+
+# --- Findings that look for their own explanation ---------------------------------------
+
+
+class Explainer:
+    """Answers the explanation step's one question with what it's given."""
+
+    def __init__(self, results):
+        self.results = results
+        self.prompts: list[str] = []
+
+    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None):
+        assert system == explanations.SYSTEM
+        self.prompts.append(prompt)
+        results = self.results(prompt) if callable(self.results) else self.results
+        return ModelReply({"results": results}, model=model, input_tokens=500, output_tokens=100)
+
+
+def _passage_key(prompt: str, words: str) -> str:
+    import re as _re
+
+    for m in _re.finditer(r'<passage key="(p\d+)"[^>]*>\n(.*?)\n</passage>', prompt, _re.S):
+        if words in m.group(2):
+            return m.group(1)
+    raise AssertionError(f"no passage holds {words!r}")
+
+
+def test_a_finding_is_explained_only_by_a_quote_really_in_its_passage(db, make_user):
+    make_user(Role.HOMEOWNER, "owner@example.com", "Pat Smithers")
+    _doc(
+        db,
+        "Email: Pool pump",
+        "Date: 2026-08-12\nFrom: pm@manager.example\nThe pool pump failed and was replaced on "
+        "Aug 10 for $9,800.00, a one-off repair the board approved.",
+        "finance.budgets",
+        roles=(Role.BOARD,),
+    )
+    _doc(
+        db,
+        "Email: Collections",
+        "Pat Smithers at 149-1402 (owner@example.com) agreed to a payment plan. The three "
+        "largest balances are now on payment plans, per management.",
+        "finance.budgets",
+        roles=(Role.BOARD,),
+    )
+    pool = explanations.Finding(
+        "over-Pool Expense",
+        "Pool Expense is over its budget",
+        "$17,543.32 spent against $5,000.00 budgeted.",
+        ["pool", "pump"],
+    )
+    arrears = explanations.Finding("arrears", "Arrears over 90 days grew by $4,957.08", "",
+                                   ["payment plan", "arrears"])  # fmt: skip
+
+    def answer(prompt):
+        return [
+            {"finding": "over-Pool Expense", "status": "explained",
+             "passage": _passage_key(prompt, "pool pump"),
+             "quote": "a one-off repair the board approved", "reason": "a $9,800.00 pump repair"},
+            {"finding": "arrears", "status": "partly",
+             "passage": _passage_key(prompt, "payment plans"),
+             "quote": "The three largest balances are now on payment plans",
+             "reason": "the three largest balances are on payment plans"},
+        ]  # fmt: skip
+
+    model = Explainer(answer)
+    found, _ = explanations.explain(
+        db, Role.BOARD, [pool, arrears], model, "claude-test", now=utcnow()
+    )
+    assert found["over-Pool Expense"]["status"] == "explained"
+    assert found["over-Pool Expense"]["source"].startswith("Email: Pool pump")
+    assert found["arrears"]["reason"] == "the three largest balances are on payment plans"
+    # The owner's name, unit and address never reached the model.
+    for words in ("Smithers", "149-1402", "owner@example.com"):
+        assert words not in model.prompts[0]
+
+    # A quote that isn't in the passage, an amount the passage doesn't print, or a reason
+    # naming someone the finding doesn't, explain nothing.
+    bad = Explainer(
+        lambda prompt: [
+            {
+                "finding": "over-Pool Expense",
+                "status": "explained",
+                "passage": _passage_key(prompt, "pool pump"),
+                "quote": "the board loves the pool",
+                "reason": "a repair",
+            },
+            {
+                "finding": "arrears",
+                "status": "explained",
+                "passage": _passage_key(prompt, "payment plans"),
+                "quote": "The three largest balances are now on payment plans",
+                "reason": "Smithers and Jones are on payment plans",
+            },
+        ]  # fmt: skip
+    )
+    found, _ = explanations.explain(db, Role.BOARD, [pool, arrears], bad, "m", now=utcnow())
+    assert found == {}
+    wrong_amount = Explainer(
+        lambda prompt: [
+            {
+                "finding": "over-Pool Expense",
+                "status": "explained",
+                "passage": _passage_key(prompt, "pool pump"),
+                "quote": "a one-off repair the board approved",
+                "reason": "a $12,000.00 repair",
+            }
+        ]  # fmt: skip
+    )
+    assert explanations.explain(db, Role.BOARD, [pool], wrong_amount, "m", now=utcnow())[0] == {}
+
+
+def test_management_s_search_never_reaches_board_only_documents(db, make_user):
+    _doc(db, "Board only", "The pool pump repair was a one-off.", "finance.budgets",
+         roles=(Role.BOARD,))  # fmt: skip
+    f = explanations.Finding("over-Pool Expense", "Pool Expense is over", "", ["pool", "pump"])
+    assert explanations.passages_for(db, Role.MANAGEMENT, f, utcnow() - timedelta(days=120)) == []
+    assert explanations.passages_for(db, Role.BOARD, f, utcnow() - timedelta(days=120))
+
+
+def test_an_explained_finding_reads_as_fyi_with_its_source():
+    flags = [
+        {"id": "over-Pool Expense", "level": "now", "title": "Pool Expense is over its budget",
+         "detail": "$17,543.32 spent."},
+        {"id": "arrears", "level": "ask", "title": "Arrears over 90 days grew", "detail": ""},
+    ]  # fmt: skip
+    found = {
+        "over-Pool Expense": {"status": "explained", "reason": "a pump repair",
+                              "source": "Email: Pool pump, Aug 12"},
+        "arrears": {"status": "partly", "reason": "some are on payment plans",
+                    "source": "Email: Collections, Nov 5"},
+    }  # fmt: skip
+    shown = sources.with_explanations(flags, found)
+    assert [f["id"] for f in shown] == ["arrears", "over-Pool Expense"]
+    text = sources._findings_text(shown)
+    assert (
+        "(FYI) Pool Expense is over its budget. Explained: a pump repair (Email: Pool pump" in text
+    )
+    assert "Partly explained: some are on payment plans (Email: Collections, Nov 5)" in text
+
+
+def test_the_finance_review_asks_for_explanations_once_and_keeps_them(db, treasurer, monkeypatch):
+    monkeypatch.setattr(get_settings(), "inbox_address", "")
+    _keep(db, "10/2026")
+    model = FakeModel([_statement(10)])
+    reports.run(db, model=model, background=False)
+    review = calculate.for_latest(db, model=model)
+    review.figures = {**review.figures, "flags": [
+        {"id": "over-Insurance", "level": "now", "title": "Insurance is over its budget",
+         "detail": ""}]}  # fmt: skip
+    db.commit()
+    _doc(db, "Email: Insurance", "The insurance renewal came in high this year.",
+         "finance.budgets", roles=(Role.BOARD,))  # fmt: skip
+    asker = Explainer(
+        lambda prompt: [
+            {
+                "finding": "over-Insurance",
+                "status": "explained",
+                "passage": _passage_key(prompt, "renewal"),
+                "quote": "The insurance renewal came in high this year",
+                "reason": "a high renewal",
+            }
+        ]  # fmt: skip
+    )
+    found = calculate.explanations(db, review, model=asker)
+    assert found["over-Insurance"]["reason"] == "a high renewal"
+    assert calculate.explanations(db, review, model=asker) == found
+    assert len(asker.prompts) == 1
+    reads = {r.key: r for r in sources.reads(db, [sources.BUDGET, sources.EXPLAIN], model=asker)}
+    assert sources.EXPLAIN not in reads
+    assert "Explained: a high renewal" in reads[sources.BUDGET].text
