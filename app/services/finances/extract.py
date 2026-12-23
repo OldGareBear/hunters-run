@@ -53,6 +53,10 @@ GUIDE: dict[str, str] = {
     "cash accounts; an entry whose other side isn't one of the association's cash accounts "
     "(funds brought over from a prior manager, interest, an opening balance) has from_kind "
     "other.",
+    "journal_debits": "journal entries that pay for something straight out of a cash "
+    "account, with no check (a management fee, a utility or other autopay, a bank fee, "
+    "copy charges): date, amount, the account or category charged, the memo, and the cash "
+    "account's kind. Leave out transfers between the association's own accounts.",
     "payables": "every unpaid bill in the payables aging: the vendor, the amount, its age "
     "(current, 0-30, 31-60, 61-90 or over 90) and the invoice number or note.",
     "receivables": "the totals of the receivables aging: total unpaid, each age bucket, "
@@ -76,7 +80,7 @@ GUIDE: dict[str, str] = {
 # What each piece fills in.
 FIELDS: dict[str, tuple[str, ...]] = {
     "summary": ("period_end", "manager", "basis", "accounts", "lines", "totals", "notes"),
-    "activity": ("period_end", "payments", "deposits", "transfers", "notes"),
+    "activity": ("period_end", "payments", "deposits", "transfers", "journal_debits", "notes"),
     "owed": ("payables", "receivables", "notes"),
     "bank": ("bank", "reconciliations", "bank_items", "notes"),
 }
@@ -183,6 +187,12 @@ def schema() -> dict:
                         "to_kind": kind,
                         "memo": STR,
                     }
+                ),
+            },
+            "journal_debits": {
+                "type": "array",
+                "items": obj(
+                    {"date": STR, "amount": NUM, "category": STR, "memo": STR, "kind": kind}
                 ),
             },
             "receivables": obj(
@@ -417,6 +427,17 @@ def clean(data: dict, prepared: Prepared) -> dict:
         for x in data.get("transfers") or []
         if _num(x.get("amount")) is not None
     ][:60]
+    out["journal_debits"] = [
+        {
+            "date": _date(j.get("date")),
+            "amount": _num(j.get("amount")),
+            "category": str(j.get("category") or "")[:120],
+            "memo": str(j.get("memo") or "")[:160],
+            "kind": j.get("kind") or "operating",
+        }
+        for j in data.get("journal_debits") or []
+        if _num(j.get("amount")) is not None
+    ][:120]
     out["deposits"] = [
         {
             "date": _date(d.get("date")),

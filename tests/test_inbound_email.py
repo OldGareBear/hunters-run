@@ -543,3 +543,60 @@ def test_skips_are_forgotten_once_out_of_the_look_back(db, staff):
     ie.prune(db)
     db.commit()
     assert db.scalar(select(func.count(InboxSkip.id))) == 0
+
+
+# --- mail a board member's Gmail auto-forwards --------------------------------------------
+
+
+def _forwarded(
+    *,
+    top_arc="pass",
+    sealers=("google.com", "google.com", "microsoft.com"),
+    first="mx.microsoft.com 1; spf=none; dmarc=pass action=none header.from=mgmt.example; "
+    "dkim=pass header.d=mgmt.example; arc=none",
+    serv=GOOGLE,
+) -> bytes:
+    """As Gmail delivers a manager's email that a board member's Gmail auto-forwarded:
+    forwarding broke SPF, the manager's provider signed with its own domain, and only the
+    ARC chain still says the manager's domain checked out where it was sent."""
+    auth = (
+        f"{serv}; dkim=pass header.i=@mgmt.onmicrosoft.example header.s=s2 header.b=x; "
+        f"arc={top_arc} (i=2 spf=pass dkim=pass dkdomain=mgmt.onmicrosoft.example); "
+        "spf=pass (google.com: domain of pat+caf_=inbox@gmail.example designates 192.0.2.9 "
+        "as permitted sender) smtp.mailfrom=pat+caf_=inbox@gmail.example; "
+        "dmarc=fail (p=NONE) header.from=mgmt.example"
+    )
+    extra = []
+    for i, d in zip((3, 2, 1), sealers, strict=False):
+        extra.append(("ARC-Seal", f"i={i}; a=rsa-sha256; t=1; cv=pass; d={d}; s=arc; b=x"))
+        aar = first if i == 1 else f"{GOOGLE}; arc=pass (i={i - 1}); dmarc=fail header.from=x"
+        extra.append(("ARC-Authentication-Results", f"i={i}; {aar}"))
+    extra.append(("X-Forwarded-For", "pat@board.example inbox@gmail.example"))
+    return _raw("mgr@mgmt.example", to="Pat <pat@board.example>", auth=auth, extra=extra)
+
+
+def test_auto_forwarded_mail_is_verified_by_its_arc_chain(db, staff):
+    people = ie._staff(db)
+    raw = _forwarded()
+    msg = ie.BytesParser(policy=ie.policy.default).parsebytes(raw)
+    assert not ie.authenticated(msg, "mgr@mgmt.example")  # what kept it out before
+    assert ie.arc_vouched(msg, "mgr@mgmt.example")
+    assert ie.check(raw, people).keep
+
+
+def test_an_arc_chain_proves_nothing_unless_the_inbox_validated_it_and_trusts_each_sealer(
+    db, staff
+):
+    people = ie._staff(db)
+    for raw in [
+        _forwarded(top_arc="fail"),  # the inbox's server found the chain broken
+        _forwarded(serv="mx.attacker.example"),  # a verdict the inbox didn't write
+        _forwarded(sealers=("google.com", "google.com", "sealer.attacker.example")),
+        _forwarded(
+            first="mx.microsoft.com 1; dmarc=fail header.from=mgmt.example; "
+            "dkim=pass header.d=attacker.example"
+        ),  # fmt: skip
+        _forwarded(first="mx.microsoft.com 1; dmarc=pass header.from=attacker.example"),
+    ]:
+        checked = ie.check(raw, people)
+        assert not checked.keep and checked.reason == "the sender couldn't be verified"

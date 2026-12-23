@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 APPROVAL_DAYS = 200
 # Raise when the calculations change, so a month already worked out is worked out again
 # (its next run reads the new figures; a run already sent isn't sent again by this).
-CALC_VERSION = 3
+CALC_VERSION = 4
 
 
 def knobs() -> checks.Knobs:
@@ -223,12 +223,17 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
     if report is None:
         return None
     done = db.scalar(select(FinanceReview).where(FinanceReview.period_end == report.period_end))
-    if done is not None and (done.figures or {}).get("version") == CALC_VERSION:
-        return done
+    held = reports.statements(db)
+    reports_held = [f"{r.period_end.isoformat()}:{r.id}" for r, _ in held]
+    if (
+        done is not None
+        and (done.figures or {}).get("version") == CALC_VERSION
+        and (done.figures or {}).get("reports_held") == reports_held
+    ):
+        return done  # worked out on the same reports with the same calculations
     model = model or reports._model()
     if model is None:
-        return None
-    held = reports.statements(db)
+        return done
     latest = held[-1][1]
     k = knobs()
     end = report.period_end
@@ -241,6 +246,7 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
     figures["threshold"] = k.threshold
     figures["flags"] = flags
     figures["version"] = CALC_VERSION
+    figures["reports_held"] = reports_held  # a month that arrives late is worked in
     if done is not None:  # worked out by older calculations: replaced in place
         done.report_id, done.figures = report.id, figures
         done.cost_micros = (done.cost_micros or 0) + cost

@@ -342,8 +342,9 @@ def bank_against_books(statements: list[dict], latest: dict) -> dict:
     read pieces of the report (so nothing rests on one reading seeing both at once):
 
     - unrecorded: checks and debits that cleared the operating account with no entry in
-      the check register, this month's or the three before (a check clears after it's
-      written), matched by check number, else by amount;
+      the check register or the journal (a fee or autopay booked as a journal entry), this
+      month's or the three before (a check clears after it's written), matched by check
+      number, else by amount;
     - deposits: the deposit list's total against the deposits on the operating statement;
     - unseen: transfers to reserves in the books with no matching deposit on the reserve
       statement within ten days, when a reserve statement is in the report.
@@ -376,6 +377,9 @@ def bank_against_books(statements: list[dict], latest: dict) -> dict:
         for x in s.get("transfers", []):
             if x.get("from_kind") in ("operating", "other") and x.get("amount") is not None:
                 by_amount[round(abs(x["amount"]) * 100)] += 1
+        for j in s.get("journal_debits", []):  # paid by journal entry, with no check
+            if j.get("kind", "operating") in ("operating", "other") and j.get("amount"):
+                by_amount[round(abs(j["amount"]) * 100)] += 1
     for i in operating:
         if i["type"] not in ("check", "debit"):
             continue
@@ -413,6 +417,18 @@ def bank_against_books(statements: list[dict], latest: dict) -> dict:
             if not seen:
                 out["unseen"].append(x)
     return out
+
+
+def _is_prepayment(line: dict, prepaid: float) -> bool:
+    """Owners paying ahead, which a report can list beside its income and spending but
+    which no budget line is for: named as a prepayment, or the receivables' own
+    prepayment total."""
+    name = line["name"].lower()
+    return (
+        "prepaid" in name
+        or "prepay" in name
+        or (prepaid > 0 and abs(abs(line["ytd_actual"]) - prepaid) < 0.01)
+    )
 
 
 def reserve_moves(year_statements: list[dict]) -> dict:
@@ -634,39 +650,68 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             "appears on the reserve statement within ten days.",
         )
 
-    # Spending pace and runway: the average month's spending over the reports held.
+    # Spending pace and runway: the average month's spending and income over the reports
+    # held. Runway counts what comes in each month too: cash only runs out when spending
+    # outruns income.
     spends = [
         s["totals"].get("expense_month")
         for s in year
         if (s["totals"].get("expense_month") or 0) > 0
     ]
+    incomes = [
+        s["totals"].get("income_month") for s in year if (s["totals"].get("income_month") or 0) > 0
+    ]
     avg = round(sum(spends) / len(spends), 2) if spends else None
+    avg_in = round(sum(incomes) / len(incomes), 2) if incomes else None
     f["average_month_spending"] = avg
+    f["average_month_income"] = avg_in
     owed = unpaid_approvals(year, approvals, end)
     f["approved_not_paid"] = owed
     owed_total = round(sum(a["amount"] for a in owed), 2)
     if f["operating_book"] is not None and avg:
-        after = f["operating_book"] - owed_total
-        f["runway_months"] = round(after / avg, 1)
-        if after < avg:
+        after = round(f["operating_book"] - owed_total, 2)
+        f["operating_after_approved"] = after
+        net = round(avg - (avg_in or 0), 2)  # what the average month takes out, net
+        f["average_month_net_spending"] = net
+        f["cushion_months"] = round(after / avg, 1)
+        f["runway_months"] = round(after / net, 1) if net > 0 else None
+        detail = (
+            f"{money(f['operating_book'])} in operating, less {money(owed_total)} approved "
+            f"with no payment in the reports through {f['month']}, leaves {money(after)}. "
+            f"An average month spends {money(avg)}"
+            + (f" and brings in {money(avg_in)}." if avg_in else ".")
+        )
+        if after < 0:
             _flag(
                 flags,
                 "runway",
                 "now",
-                f"Operating cash covers about {f['runway_months']} months of spending",
-                f"{money(f['operating_book'])} in operating, less {money(owed_total)} approved "
-                f"with no payment in the reports through {f['month']}, against an average "
-                f"month of {money(avg)}.",
+                "Approved bills are more than the operating cash on the books",
+                detail,
             )
-        elif after < avg * 1.5:
+        elif net > 0 and f["runway_months"] < 1:
+            _flag(
+                flags,
+                "runway",
+                "now",
+                f"Operating cash lasts about {f['runway_months']} months at this pace",
+                detail,
+            )
+        elif net > 0 and f["runway_months"] < 3:
             _flag(
                 flags,
                 "runway",
                 "ask",
-                f"Operating cash covers about {f['runway_months']} months of spending",
-                f"{money(f['operating_book'])} in operating, less {money(owed_total)} approved "
-                f"with no payment in the reports through {f['month']}, against an average "
-                f"month of {money(avg)}.",
+                f"Operating cash lasts about {f['runway_months']} months at this pace",
+                detail,
+            )
+        elif after < avg * 0.5:  # income covers spending, but bills can come before it
+            _flag(
+                flags,
+                "runway",
+                "info",
+                "Cash after approved bills is under half a month's spending",
+                detail + " Income covers spending on average, so this is about timing.",
             )
 
     # The budget, mapped by us.
@@ -716,6 +761,10 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
                 "ask",
                 f"{money(r['ytd_actual'])} spent on {r['name']}, which has no budget",
             )
+    prepaid = abs((latest.get("receivables") or {}).get("prepayments") or 0)
+    f["unmapped_prepayments"] = [u for u in unmapped if _is_prepayment(u, prepaid)]
+    unmapped = [u for u in unmapped if not _is_prepayment(u, prepaid)]
+    f["unmapped"] = unmapped
     big_unmapped = [u for u in unmapped if abs(u["ytd_actual"]) >= knobs.over_floor]
     if big_unmapped:
         _flag(
