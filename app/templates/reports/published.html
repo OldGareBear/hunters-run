@@ -8,10 +8,10 @@
   <div class="pre">{{ v.text }}</div>
   {% for t in v.tables %}
   <h3>{{ t.title }}</h3>
-  <table>
+  <div class="table-scroll"><table>
     {% if t.headers %}<tr>{% for h in t.headers %}<th>{{ h }}</th>{% endfor %}</tr>{% endif %}
     {% for row in t.rows %}<tr>{% for c in row %}<td>{{ c }}</td>{% endfor %}</tr>{% endfor %}
-  </table>
+  </table></div>
   {% endfor %}
 </section>
 {% endblock %}
