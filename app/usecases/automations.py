@@ -570,6 +570,61 @@ def run_now(db: Session, actor: Actor, automation_id: int, *, start=None) -> Don
     )
 
 
+@dataclass(frozen=True)
+class HeldMail:
+    id: int
+    from_email: str
+    from_name: str
+    subject: str
+    held_at: datetime
+    accepted: bool
+
+    @property
+    def when(self) -> str:
+        from app.services.reservations import fmt_time, local
+
+        at = local(self.held_at)
+        return f"{at.strftime('%b %-d')}, {fmt_time(at)}"
+
+
+def held_mail(db: Session, actor: Actor) -> tuple[HeldMail, ...]:
+    """Mail from someone on the People page that the portal couldn't verify, so it wasn't
+    read: the board sees it here and can accept what's real. Board only."""
+    if not has_perm(actor.user, Perm.AUTOMATIONS_APPROVE):
+        return ()
+    from app.services import inbound_email
+
+    names = {u.email.lower(): u.full_name for u in inbound_email._staff(db).values()}
+    return tuple(
+        HeldMail(
+            r.id,
+            r.from_email,
+            names.get(r.from_email, ""),
+            r.subject,
+            as_utc(r.skipped_at),
+            r.accepted_at is not None,
+        )  # fmt: skip
+        for r in inbound_email.held(db)
+    )
+
+
+def accept_mail(db: Session, actor: Actor, held_id: int, *, start=None) -> Done:
+    """A board member says held mail is real: the portal reads it now as verified."""
+    from app.models import InboxSkip
+    from app.services import inbound_email
+
+    actor.require(Perm.AUTOMATIONS_APPROVE)
+    row = db.get(InboxSkip, held_id)
+    if row is None or not row.from_email:
+        raise UseCaseError("That email isn't waiting any more.")
+    inbound_email.accept(db, row, actor.user)
+    audit(db, "inbox.accept_held", actor=actor.user, ip=actor.ip,
+          details={"from": row.from_email})  # fmt: skip
+    db.commit()
+    (start or bg.start)("catch-up", _catch_up)
+    return Done(f"Accepted. The portal is reading the email from {row.from_email} now.", row.id)
+
+
 def _reaches(row: Automation) -> str:
     names = [scheduled.recipient_name(g) for g in row.recipients or []]
     return " and ".join(names) or "the people it reaches"

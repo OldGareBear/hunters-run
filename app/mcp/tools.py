@@ -179,7 +179,11 @@ def _automations(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, A
     out = []
     for a in automations.everything(db, actor):
         out.append(plain(automations.one(db, actor, a.id, runs=10)))
-    return {"automations": out, "waiting_for_approval": plain(automations.waiting(db, actor))}
+    return {
+        "automations": out,
+        "waiting_for_approval": plain(automations.waiting(db, actor)),
+        "mail_not_verified": plain(automations.held_mail(db, actor)),
+    }
 
 
 def _ask_hunter(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
@@ -234,6 +238,11 @@ def _check_mail_now(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str
 def _run_automation_now(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     done = automations.run_now(db, actor, _int(args, "automation_id"))
     return {"message": done.message, "automation_id": done.id}
+
+
+def _accept_held_mail(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    done = automations.accept_mail(db, actor, _int(args, "held_id"))
+    return {"message": done.message, "held_id": done.id}
 
 
 def _close_action_item(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
@@ -860,6 +869,23 @@ TOOLS: tuple[Tool, ...] = (
         ),
         run=_automations,
         allowed=_can(Perm.AUTOMATIONS_MANAGE),
+    ),
+    Tool(
+        name="accept_held_mail",
+        title="Accept mail the portal couldn't verify",
+        description=(
+            "Accept one email listed under mail_not_verified in list_automations (by its "
+            "id): mail from someone on the People page that didn't prove it came from them, "
+            "so the portal didn't read it. The portal then reads it as real. Board only. "
+            "Tell the person who it's from and its subject, and get their yes, first."
+        ),
+        run=_accept_held_mail,
+        properties={"held_id": {"type": "integer"}},
+        required=("held_id",),
+        allowed=_can(Perm.AUTOMATIONS_APPROVE),
+        scope=WRITE,
+        consent="accept an email the portal couldn't verify, so the portal reads it",
+        hints={"openWorldHint": False},
     ),
     Tool(
         name="check_mail_now",

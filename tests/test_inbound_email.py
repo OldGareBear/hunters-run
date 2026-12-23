@@ -639,3 +639,42 @@ def test_nothing_at_or_below_an_untrusted_hop_is_believed(db, staff):
     ]:  # fmt: skip
         checked = ie.check(_forwarded(hops=hops), people)
         assert not checked.keep and checked.reason == "the sender couldn't be verified"
+
+
+# --- mail held for the board ------------------------------------------------------------
+
+
+def _unverifiable(subject="August report"):
+    """Mail that says it's from the manager on the People page but doesn't prove it."""
+    return _raw("mgr@mgmt.example", to="Pat <pat@board.example>", subject=subject,
+                auth=_auth("mgmt.example", dkim="fail", spf="fail"))  # fmt: skip
+
+
+def test_unverified_mail_from_people_page_is_held_and_a_board_member_can_accept_it(
+    db, staff, client_for, monkeypatch
+):
+    from app import background
+    from app.models import InboxSkip
+
+    monkeypatch.setattr(background, "start", lambda task, local, **kw: True)
+    stranger = _raw("stranger@else.example", to="Pat <pat@board.example>",
+                    auth=_auth("else.example", dkim="fail", spf="fail"))  # fmt: skip
+    box = FakeMailbox([_unverifiable(), stranger])
+    result = ie.fetch(db, mailbox=box)
+    assert result.skipped == {ie.UNVERIFIED: 2} and not result.kept
+    (held,) = ie.held(db)  # only the one from someone on the People page
+    assert held.from_email == "mgr@mgmt.example" and held.subject == "August report"
+
+    board = client_for(Role.BOARD, "b2@example.com")
+    page = board.get("/automations").text
+    assert "Mail the portal couldn't verify" in page and "August report" in page
+    management = client_for(Role.MANAGEMENT, "m2@example.com")
+    assert "August report" not in management.get("/automations").text
+    assert management.post_form(f"/automations/held/{held.id}/accept").status_code in (403, 404)
+    assert board.post_form(f"/automations/held/{held.id}/accept").status_code == 303
+
+    again = ie.fetch(db, mailbox=FakeMailbox(box.messages))
+    assert again.kept == 1
+    kept = db.scalar(select(InboundEmail))
+    assert kept.from_email == "mgr@mgmt.example" and kept.subject == "August report"
+    assert not db.scalar(select(InboxSkip).where(InboxSkip.from_email != ""))

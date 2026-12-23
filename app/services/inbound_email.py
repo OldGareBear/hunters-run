@@ -417,6 +417,9 @@ def _catch(db: Session, checked: Checked, raw: bytes, watched: frozenset[str]) -
         )  # fmt: skip
 
 
+UNVERIFIED = "the sender couldn't be verified"
+
+
 def _skip_key(uid: str, message_id: str) -> str:
     return (message_id.strip() or f"uid:{uid}")[:500]
 
@@ -545,7 +548,8 @@ def check(
     ):
         log.info("inbox: couldn't verify a message from %s; sealed by %s",
                  _domain(address), _sealers(msg) or "nobody")  # fmt: skip
-        return Checked(False, "the sender couldn't be verified", message_id)
+        return Checked(False, UNVERIFIED, message_id, from_email=address, from_name=name,
+                       sender=sender, subject=str(msg.get("Subject") or "")[:300])  # fmt: skip
     management = {e for e, u in staff.items() if u.role == Role.MANAGEMENT.value}
     try:
         sent_at = as_utc(parsedate_to_datetime(str(msg.get("Date", ""))))
@@ -671,13 +675,23 @@ def _release(db: Session, result: FetchResult) -> None:
     db.commit()
 
 
-def _remember_skip(db: Session, passed: dict, key: str, reason: str, staff: str) -> None:
-    """Note a skipped message so the next read passes over it (committed with the read)."""
+def _remember_skip(
+    db: Session, passed: dict, key: str, reason: str, staff: str, checked: Checked | None = None
+) -> None:
+    """Note a skipped message so the next read passes over it (committed with the read).
+    Unverified mail from someone on the People page is held for the board: who it's
+    from and its subject are kept with it."""
+    held = checked is not None and checked.reason == UNVERIFIED and checked.sender is not None
+    from_email = checked.from_email if held else ""
+    subject = checked.subject if held else ""
     row = db.scalar(select(InboxSkip).where(InboxSkip.message_key == key))
     if row is None:
-        db.add(InboxSkip(message_key=key, reason=reason[:100], staff=staff))
+        db.add(InboxSkip(message_key=key, reason=reason[:100], staff=staff,
+                         from_email=from_email, subject=subject))  # fmt: skip
     else:
         row.reason, row.staff, row.skipped_at = reason[:100], staff, utcnow()
+        row.from_email, row.subject = from_email, subject
+        row.accepted_by_id = row.accepted_at = None
     passed[key] = staff
     db.commit()
 
@@ -727,14 +741,17 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
         passed = {
             k: v for k, v in db.execute(select(InboxSkip.message_key, InboxSkip.staff)).tuples()
         }
+        accepted = set(
+            db.scalars(select(InboxSkip.message_key).where(InboxSkip.accepted_at.is_not(None)))
+        )
         max_bytes = s.inbox_max_message_mb * 1024 * 1024
         stop_at = _clock() + s.inbox_read_seconds
         for uid, message_id, size in box.recent(since):
             if message_id and message_id in known:
                 continue
             key = _skip_key(uid, message_id)
-            if passed.get(key) == staff_print:  # skipped before, and nothing has changed
-                continue
+            if key not in accepted and passed.get(key) == staff_print:
+                continue  # skipped before, and nothing has changed
             if _clock() > stop_at:
                 result.left_for_next_read += 1
                 continue
@@ -744,11 +761,13 @@ def fetch(db: Session, *, mailbox: Mailbox | None = None) -> FetchResult | None:
                 _remember_skip(db, passed, key, "too big", staff_print)
                 continue
             raw = box.fetch(uid)
-            checked = check(raw, staff, watched=watched)
+            checked = check(raw, staff, watched=watched, verified=key in accepted)
             if not checked.keep:
                 result.skip(checked.reason)
-                _remember_skip(db, passed, key, checked.reason, staff_print)
+                _remember_skip(db, passed, key, checked.reason, staff_print, checked)
                 continue
+            if key in accepted:  # a board member said it's real
+                db.execute(delete(InboxSkip).where(InboxSkip.message_key == key))
             if checked.message_id in known or db.scalar(
                 select(InboundEmail.id).where(InboundEmail.message_id == checked.message_id)
             ):
@@ -1020,3 +1039,21 @@ def recent(
         q = q.where(InboundEmail.from_staff.is_(True))
     rows = db.scalars(q.order_by(InboundEmail.received_at.desc())).all()
     return sorted(rows, key=lambda e: as_utc(e.sent_at or e.received_at), reverse=True)
+
+
+def held(db: Session) -> list[InboxSkip]:
+    """Mail from someone on the People page that the inbox read couldn't verify, newest
+    first, while it's within what the inbox looks back over."""
+    since = utcnow() - timedelta(days=get_settings().inbox_lookback_days)
+    return list(
+        db.scalars(
+            select(InboxSkip)
+            .where(InboxSkip.from_email != "", InboxSkip.skipped_at >= since)
+            .order_by(InboxSkip.skipped_at.desc())
+        )
+    )
+
+
+def accept(db: Session, skip: InboxSkip, by: User) -> None:
+    """A board member says held mail is real: the next inbox read keeps it as verified."""
+    skip.accepted_by_id, skip.accepted_at, skip.staff = by.id, utcnow(), ""

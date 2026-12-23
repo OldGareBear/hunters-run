@@ -1132,6 +1132,14 @@ class InboxSkip(CommunityOwned, Base):
     reason: Mapped[str] = mapped_column(String(100), default="")
     staff: Mapped[str] = mapped_column(String(64), default="")
     skipped_at: Mapped[datetime] = _ts(default=utcnow, index=True)
+    # Mail from someone on the People page that couldn't be verified is held, not just
+    # skipped: the board sees who it's from and its subject, and can accept it.
+    from_email: Mapped[str] = mapped_column(String(320), default="")
+    subject: Mapped[str] = mapped_column(String(300), default="")
+    accepted_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    accepted_at: Mapped[datetime | None] = _ts(nullable=True)
 
 
 class InboundEmail(CommunityOwned, Base):

@@ -39,6 +39,7 @@ def _list(request: Request, user: User, db: Session, status: int = 200, **ctx):
         automations=_or_404(uc.everything, db, actor),
         waiting=_or_404(uc.waiting, db, actor),
         reach=_or_404(uc.management_reach, db, actor),
+        held=uc.held_mail(db, actor),
         max_chars=uc.MAX_WROTE, **ctx,
     )  # fmt: skip
 
@@ -120,6 +121,18 @@ def rewrite(
         db.rollback()
         return _card(request, user, db, automation_id, 400, error=exc.message, wrote=wrote)
     return redirect(f"/automations/{automation_id}", done.message)
+
+
+@router.post("/held/{held_id}/accept")
+def accept_mail(
+    request: Request, held_id: int, user: User = Depends(manage), db: Session = Depends(get_db)
+):
+    try:
+        done = _or_404(uc.accept_mail, db, cases.actor(request, user), held_id)
+    except UseCaseError as exc:
+        db.rollback()
+        return redirect("/automations", exc.message, "error")
+    return redirect("/automations", done.message)
 
 
 @router.post("/check-now")
