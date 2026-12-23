@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import utcnow
-from app.models import ChatUsage, FinanceReport, as_utc
+from app.models import FinanceReport, as_utc
 from app.services.finances import checks, extract, pdfs
 
 log = logging.getLogger(__name__)
@@ -46,16 +46,7 @@ def knobs() -> checks.Knobs:
 def _record(db: Session, reply, model_name: str) -> int:
     from app.services.helpers import runs
 
-    model = getattr(reply, "model", "") or model_name
-    tin, tout = (
-        int(getattr(reply, "input_tokens", 0) or 0),
-        int(getattr(reply, "output_tokens", 0) or 0),
-    )
-    cost = runs.cost_micros(model, tin, tout)
-    db.add(
-        ChatUsage(user_id=None, model=model, input_tokens=tin, output_tokens=tout, cost_micros=cost)
-    )
-    return cost
+    return runs.record_usage(db, reply, model_name)
 
 
 def _model():

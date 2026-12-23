@@ -1,9 +1,11 @@
-"""Use cases for the reports automations keep: see a report's findings and decide them.
+"""Use cases for the reports automations keep: work a report through and publish it.
 
-Only a report's owner and editors see its draft (app/services/reports.py). A decision
-(make a finding a todo or a duty, reject it with a reason, change its wording, raise an
-explained one anyway, undo) is the same call from the report page, the MCP tools and
-anything else, and each one is in the audit log.
+Only a report's owner and editors see its draft (app/services/reports.py). Working it
+through is the same calls from the report page, the MCP tools and anything else, each in
+the audit log: decide a finding (make it a todo, add context, take it out with a reason,
+change its wording, undo), or say what should change and have the report rewritten
+(app/services/report_turns.py), then undo the newest step or say whether later reports
+learn from it.
 """
 
 from __future__ import annotations
@@ -19,32 +21,30 @@ from app.permissions import Perm
 from app.services import duties as duty_service
 from app.services import findings as finding_service
 from app.services import report_publishing as publishing
+from app.services import report_turns as turn_service
+from app.services import report_writing
 from app.services import reports as report_service
 from app.services.duties import local_today
 from app.usecases.base import Actor, Done, NotAllowed, NotFound, UseCaseError, plain
 
-TODO, DUTY, REJECT, EDIT, STILL_RAISE, UNDO = (
+TODO, DUTY, CONTEXT, REJECT, EDIT, UNDO, RETIRE = (
     "todo",
     "duty",
+    "context",
     "reject",
     "edit",
-    "still_raise",
     "undo",
+    "retire",
 )
-RETIRE = "retire"
-ACTIONS = (TODO, DUTY, REJECT, EDIT, STILL_RAISE, UNDO, RETIRE)
+ACTIONS = (TODO, DUTY, CONTEXT, REJECT, EDIT, UNDO, RETIRE)
 REASONS = tuple(finding_service.REASONS)
-SECTIONS = (
-    ("now", "Needs you"),
-    ("ask", "For management"),
-    ("info", "FYI"),
-)
+LEVEL_ORDER = {"now": 0, "ask": 1, "info": 2}
 STATE_WORDS = {
-    finding_service.OPEN: "Open",
-    finding_service.EXPLAINED: "Explained",
-    finding_service.TODO: "Made a todo",
-    finding_service.DUTY: "Made a duty",
-    finding_service.REJECTED: "Rejected",
+    finding_service.OPEN: "To decide",
+    finding_service.EXPLAINED: "To decide",
+    finding_service.TODO: "Todo",
+    finding_service.DUTY: "Repeating todo",
+    finding_service.REJECTED: "Taken out",
     finding_service.RESOLVED: "Resolved",
 }
 
@@ -84,6 +84,24 @@ class FindingView:
     hold_until: date | None
     choices: tuple[str, ...]  # what the person may do now
     todo: TodoDraft
+    context: str  # what an editor added
+    remember: bool  # whether later reports learn from what was said about it
+    undecided: bool
+    status: str  # what's been decided, in a line ("Todo for the Treasurer, due Jan 6")
+
+
+@dataclass(frozen=True)
+class TurnView:
+    id: int
+    kind: str  # say | todo | context | reject | edit
+    said: str  # the editor's words ("" for a button)
+    reply: str
+    by: str
+    on: date
+    undone: bool
+    ask_remember: bool  # still to say whether later reports learn from it
+    remember: bool | None
+    newest: bool  # the one Undo undoes
 
 
 @dataclass(frozen=True)
@@ -129,7 +147,12 @@ class ReportView:
     editors: tuple[tuple[str, str], ...]  # (group, name)
     editor_choices: tuple[tuple[str, str], ...]
     may_set_editors: bool
-    sections: tuple[tuple[str, tuple[FindingView, ...]], ...]  # (heading, findings)
+    findings: tuple[FindingView, ...]  # undecided first, then decided
+    decided: int
+    total: int
+    turns: tuple[TurnView, ...]
+    blocks: tuple[tuple[str, bool], ...]  # the write-up's paragraphs, and whether just changed
+    behind: bool  # the findings changed since the write-up was written
     settled: tuple[FindingView, ...]  # held quiet by an earlier rejection
     owner_choices: tuple[tuple[str, str], ...]  # whom a todo can be for
     repeats: tuple[tuple[str, str], ...]
@@ -166,15 +189,27 @@ def _finding(db: Session, actor: Actor, finding_id: int) -> Finding:
 
 
 def _choices(f: Finding) -> tuple[str, ...]:
-    if f.state == finding_service.OPEN:
-        return (TODO, DUTY, REJECT, EDIT)
-    if f.state == finding_service.EXPLAINED:
-        return (STILL_RAISE, TODO, DUTY, REJECT, EDIT)
+    if f.state in finding_service.UNDECIDED:
+        return (TODO, DUTY, CONTEXT, REJECT, EDIT)
     if f.state == finding_service.RESOLVED:
         return ()
     if f.state == finding_service.REJECTED:
-        return (EDIT, UNDO, RETIRE)
-    return (EDIT, UNDO)
+        return (CONTEXT, EDIT, UNDO, RETIRE)
+    return (CONTEXT, EDIT, UNDO)
+
+
+def _status(f: Finding, duty: Duty | None, owner: str) -> str:
+    if f.state in (finding_service.TODO, finding_service.DUTY) and duty is not None:
+        when = (
+            duty_service.repeat_label(duty.repeat).lower()
+            if duty.repeat != "none"
+            else f"due {duty.first_due:%B %-d}"
+        )
+        return f"Todo for {owner}, {when}" if owner else f"Todo, {when}"
+    if f.state == finding_service.REJECTED:
+        why = finding_service.REASONS.get(f.reject_reason, "Taken out")
+        return f"Taken out: {why.lower()}" + (f". {f.note}" if f.note else "")
+    return ""
 
 
 def _view(db: Session, f: Finding, today: date, names: dict[str, str]) -> FindingView:
@@ -208,7 +243,27 @@ def _view(db: Session, f: Finding, today: date, names: dict[str, str]) -> Findin
         hold_until=f.hold_until,
         choices=_choices(f),
         todo=TodoDraft(draft.title, draft.details, draft.owner, draft.due),
+        context=f.context,
+        remember=f.remember,
+        undecided=f.state in finding_service.UNDECIDED,
+        status=_status(
+            f,
+            duty,
+            ", ".join(duty_service.owner_label(o, names) for o in (duty.owners or []))
+            if duty
+            else "",
+        ),
     )
+
+
+def _turn(t, newest_id: int | None) -> TurnView:
+    who = t.by
+    return TurnView(
+        id=t.id, kind=t.kind, said=t.text, reply=t.reply,
+        by=(who.full_name or who.email) if who else "", on=t.created_at.date(), undone=t.undone,
+        ask_remember=t.kind == turn_service.SAY and t.remember is None and not t.undone,
+        remember=t.remember, newest=t.id == newest_id,
+    )  # fmt: skip
 
 
 def list_reports(db: Session, actor: Actor) -> list[ReportSummary]:
@@ -243,10 +298,14 @@ def get_report(db: Session, actor: Actor, report_id: int) -> ReportView:
     names = choices.names()
     live = [f for f in report.findings if f.state != finding_service.RESOLVED]
     views = [_view(db, f, today, names) for f in live]
-    sections = tuple(
-        (heading, tuple(v for v in views if v.level == level and not v.held))
-        for level, heading in SECTIONS
+    shown = sorted(
+        (v for v in views if not v.held),
+        key=lambda v: (not v.undecided, LEVEL_ORDER.get(v.level, 3)),
     )
+    newest = turn_service.newest_live(report)
+    changed = turn_service.changed_blocks(report)
+    text = publishing.draft_text(db, report)
+    blocks = tuple((b.strip(), b.strip() in changed) for b in text.split("\n\n") if b.strip())
     owners = [*choices.groups, *choices.offices, *choices.board, *choices.management]
     return ReportView(
         id=report.id,
@@ -257,7 +316,12 @@ def get_report(db: Session, actor: Actor, report_id: int) -> ReportView:
         editors=tuple((g, report_service.group_name(db, g)) for g in report.editors or []),
         editor_choices=tuple(report_service.editor_choices(db, report)),
         may_set_editors=report_service.is_owner(actor.user, report),
-        sections=tuple(s for s in sections if s[1]),
+        findings=tuple(shown),
+        decided=sum(not v.undecided for v in shown),
+        total=len(shown),
+        turns=tuple(_turn(t, newest.id if newest else None) for t in report.turns),
+        blocks=blocks,
+        behind=report_writing.is_behind(db, report),
         settled=tuple(v for v in views if v.held),
         owner_choices=tuple(owners),
         repeats=tuple((r, duty_service.repeat_label(r)) for r in duty_service.REPEATS),
@@ -423,48 +487,73 @@ def decide(
     reason: str = "",
     note: str = "",
     until: date | None = None,
+    context: str = "",
+    remember: bool = True,
 ) -> Done:
-    """Do `action` to the finding: todo, duty, reject, edit, still_raise, undo or retire
-    (stop using a rejection's note and end its hold)."""
+    """Do `action` to the finding: todo (with `repeat` for one that repeats; duty is the
+    same with a monthly default), context (add or change what it should say), reject
+    (take it out, with a reason), edit (its wording), undo, or retire (stop later runs
+    reading a rejection's note). `remember` says whether later reports learn from a
+    rejection or context."""
     f = _finding(db, actor, finding_id)
     if action not in _choices(f):
         raise UseCaseError(
             "That can't be done to this finding now."
             if action in ACTIONS
-            else "Pick todo, duty, reject, edit, still_raise, undo or retire.",
+            else "Pick todo, context, reject, edit, undo or retire.",
             code="bad_choice",
         )
-    by = actor.user
+    by, report = actor.user, f.report
     try:
         if action in (TODO, DUTY):
             draft = finding_service.default_todo(f, local_today())
+            how = repeat or ("monthly" if action == DUTY else "none")
             fields = finding_service.TodoFields(
                 title=title or draft.title,
                 details=details if (title or details) else draft.details,
                 owner=owner or draft.owner,
                 due=due or draft.due,
-                repeat="none" if action == TODO else (repeat or "monthly"),
+                repeat=how,
             )
-            if fields.repeat == "none" and action == DUTY:
-                raise finding_service.FindingError("A duty repeats: pick how often.")
             duty = finding_service.make_duty(db, f, by, fields)
-            message = f'Added "{duty.title}" to the duty calendar.'
+            message = f'Added the todo "{duty.title}".'
+            turn_service.record(
+                report, by, turn_service.TODO, f, message,
+                effects=[{"finding": f.id, "do": "decision"}],
+            )  # fmt: skip
+        elif action == CONTEXT:
+            was, was_remember = f.context, f.remember
+            finding_service.add_context(db, f, context, remember=remember)
+            message = "Saved the context." if f.context else "Took the context off."
+            turn_service.record(
+                report, by, turn_service.CONTEXT, f, message, text=f.context, remember=remember,
+                effects=[{"finding": f.id, "do": "context", "was": was, "remember": was_remember}],
+            )  # fmt: skip
         elif action == REJECT:
-            finding_service.reject(db, f, by, reason, note, until)
+            finding_service.reject(db, f, by, reason, note, until, remember=remember)
             message = (
-                f"Rejected. It stays quiet until {f.hold_until:%B %-d, %Y} unless it gets worse."
+                f"Taken out. It stays quiet until {f.hold_until:%B %-d, %Y} unless it gets worse."
+                if remember
+                else "Taken out of this report. Next month's review can raise it again."
             )
+            turn_service.record(
+                report, by, turn_service.REJECT, f, message, text=f.note, remember=remember,
+                effects=[{"finding": f.id, "do": "decision"}],
+            )  # fmt: skip
         elif action == EDIT:
+            was = {"title": f.edited_title, "detail": f.edited_detail}
             finding_service.edit(f, title, details)
             message = "Saved the new wording."
-        elif action == STILL_RAISE:
-            finding_service.still_raise(f, by)
-            message = "It's raised again."
+            turn_service.record(
+                report, by, turn_service.EDIT, f, message,
+                effects=[{"finding": f.id, "do": "edit", **was}],
+            )  # fmt: skip
         elif action == RETIRE:
             finding_service.retire(db, f)
             message = "Retired. The review stops reading its note and raises it next time."
         else:
             finding_service.undo(db, f, by)
+            turn_service.forget_decision(report, f.id)
             message = "Undone."
     except finding_service.FindingError as exc:
         raise UseCaseError(str(exc)) from None
@@ -474,6 +563,76 @@ def decide(
     )  # fmt: skip
     db.commit()
     return Done(message, f.id)
+
+
+def _turns(call) -> None:
+    try:
+        call()
+    except turn_service.TurnError as exc:
+        raise UseCaseError(str(exc)) from None
+
+
+def say(db: Session, actor: Actor, report_id: int, text: str, *, model=None) -> Done:
+    """Tell the report what should change: it's rewritten to answer, and a finding the
+    words settle or explain is changed to match. The answer is the reply, in a line."""
+    report = _report(db, actor, report_id)
+    turn = None
+
+    def call():
+        nonlocal turn
+        turn = turn_service.say(db, report, actor.user, text, model=model)
+
+    _turns(call)
+    audit(
+        db, "report.said", actor=actor.user, target_type="report", target_id=report.id,
+        ip=actor.ip, turn=turn.id, changed=len(turn.effects or []),
+    )  # fmt: skip
+    db.commit()
+    return Done(turn.reply, report.id)
+
+
+def undo_turn(db: Session, actor: Actor, report_id: int) -> Done:
+    """Undo the newest step taken on the report, said or done."""
+    report = _report(db, actor, report_id)
+    turn = None
+
+    def call():
+        nonlocal turn
+        turn = turn_service.undo(db, report, actor.user)
+
+    _turns(call)
+    audit(
+        db, "report.undone", actor=actor.user, target_type="report", target_id=report.id,
+        ip=actor.ip, turn=turn.id,
+    )  # fmt: skip
+    db.commit()
+    return Done(
+        "Undone." if turn.kind != turn_service.SAY else "Undone. The report is back as it was.",
+        report.id,
+    )
+
+
+def remember_turn(db: Session, actor: Actor, report_id: int, turn_id: int, value: bool) -> Done:
+    """Whether later reports learn from what was said in a turn."""
+    report = _report(db, actor, report_id)
+    turn = next((t for t in report.turns if t.id == turn_id), None)
+    if turn is None:
+        raise NotFound("That step isn't on this report.")
+    _turns(lambda: turn_service.set_remember(db, report, turn, value))
+    db.commit()
+    return Done("Next month's review will know." if value else "Kept to this report.", report.id)
+
+
+def rewrite(db: Session, actor: Actor, report_id: int, *, model=None) -> Done:
+    """Write the report up again from the findings as they stand."""
+    report = _report(db, actor, report_id)
+    try:
+        if not report_writing.write_up(db, report, model=model):
+            report_writing.keep(db, report, publishing.build_draft(db, report))
+    except report_writing.WritingError as exc:
+        raise UseCaseError(str(exc)) from None
+    db.commit()
+    return Done("Rewrote the report.", report.id)
 
 
 def set_editors(db: Session, actor: Actor, report_id: int, groups: list[str]) -> Done:

@@ -60,6 +60,7 @@ REASONS: dict[str, str] = {
 }
 LEVELS = {"now": "Needs you", "ask": "For management", "info": "FYI"}
 MAX_NOTE = 500
+MAX_CONTEXT = 1_000
 MAX_NOTES = 40
 HOLD_DAYS = 365
 GROWTH = 0.25
@@ -249,9 +250,10 @@ class TodoFields:
 
 
 def default_owner(f: Finding) -> str:
-    """Who a todo made from it is for: management for a question to management, the
-    board for the rest. Never one person unless an editor picks them."""
-    return "management" if f.level == "ask" else "board"
+    """Who a todo made from it is for: the report's owner, who answers for every finding
+    in it, even one whose next step is asking management. Never one person unless an
+    editor picks them."""
+    return (f.report.owner if f.report and f.report.owner else "") or "board"
 
 
 def default_todo(f: Finding, today: date) -> TodoFields:
@@ -311,6 +313,7 @@ def live_notes(db: Session, automation_id: int | None = None) -> list[Finding]:
         Finding.reject_reason == "explained",
         Finding.note != "",
         Finding.held.is_(False),
+        Finding.remember.is_(True),
     )
     if automation_id is not None:
         q = q.where(Finding.automation_id == automation_id)
@@ -340,12 +343,41 @@ def reported_wrong(db: Session, automation_id: int) -> list[Finding]:
     return list(out.values())
 
 
-def notes_by_key(db: Session) -> dict[str, list[Finding]]:
-    """Live notes by finding key, for the explanation step."""
-    out: dict[str, list[Finding]] = {}
+def context_notes(db: Session) -> list[Finding]:
+    """Findings an editor added context to, newest per automation and key."""
+    out: dict[tuple, Finding] = {}
+    q = select(Finding).where(
+        Finding.context != "", Finding.held.is_(False), Finding.remember.is_(True)
+    )
+    for f in db.scalars(q.order_by(Finding.created_at.desc(), Finding.id.desc())):
+        out.setdefault((f.automation_id, f.key), f)
+    return list(out.values())
+
+
+@dataclass(frozen=True)
+class BoardNote:
+    """Something the board said about a finding, for a later run to read."""
+
+    key: str
+    said_on: date | None
+    text: str
+    source: str  # which report it was said on
+
+
+def notes_by_key(db: Session) -> dict[str, list[BoardNote]]:
+    """What the board has said by finding key, for the explanation step: the notes on
+    live "already explained" rejections, then context editors added."""
+    out: dict[str, list[BoardNote]] = {}
     for f in live_notes(db):
-        out.setdefault(f.key, []).append(f)
+        out.setdefault(f.key, []).append(_board_note(f, f.note, f.rejected_on))
+    for f in context_notes(db):
+        said = f.decided_at.date() if f.decided_at else f.created_at.date()
+        out.setdefault(f.key, []).append(_board_note(f, f.context, said))
     return out
+
+
+def _board_note(f: Finding, text: str, said_on: date | None) -> BoardNote:
+    return BoardNote(f.key, said_on, text, f.report.title if f.report else "an earlier report")
 
 
 def retire(db: Session, f: Finding) -> None:
@@ -364,6 +396,46 @@ def retire(db: Session, f: Finding) -> None:
         row.hold_until = yesterday
 
 
+def board_words(db: Session, text: str, limit: int, what: str) -> str:
+    """An editor's own words for later runs to read: one line, within `limit`, with no
+    owner's name, unit, address or phone number (the model never sees those)."""
+    text = " ".join(text.split())
+    if len(text) > limit:
+        raise FindingError(f"Keep {what} to {limit} characters.")
+    if text and " ".join(explanations.scrub(text, explanations.owner_names(db)).split()) != text:
+        raise FindingError(
+            f"Leave owners' names, units, addresses and phone numbers out of {what}. "
+            'Say "an owner" instead.'
+        )
+    return text
+
+
+def add_context(db: Session, f: Finding, text: str, *, remember: bool = True) -> None:
+    """What an editor knows that the finding doesn't say. It stays with the finding
+    whatever's decided about it: the write-up works it in, and, if it's to be
+    remembered, later runs read it as the board's own explanation. Empty text takes it
+    off."""
+    if f.state == RESOLVED:
+        raise FindingError("That finding has been resolved.")
+    f.context = board_words(db, text, MAX_CONTEXT, "the context")
+    f.remember = remember
+
+
+def keep_to_this_report(f: Finding, today: date) -> None:
+    """What was said about the finding holds for this report only: later runs don't read
+    its note or context, and its rejection holds nothing quiet after this report."""
+    f.remember = False
+    if f.state == REJECTED:
+        f.hold_until = today - timedelta(days=1)
+
+
+def remember_it(f: Finding) -> None:
+    """Undo keep_to_this_report: later runs learn from it again."""
+    f.remember = True
+    if f.state == REJECTED and f.rejected_on and (f.hold_until or f.rejected_on) <= f.rejected_on:
+        f.hold_until = f.rejected_on + timedelta(days=HOLD_DAYS)
+
+
 def reject(
     db: Session,
     f: Finding,
@@ -371,20 +443,15 @@ def reject(
     reason: str,
     note: str = "",
     until: date | None = None,
+    *,
+    remember: bool = True,
 ) -> None:
     _require_undecided(f)
     if reason not in REASONS:
         raise FindingError(
             "Pick why: already explained, the numbers are wrong, or not worth raising."
         )
-    note = " ".join(note.split())
-    if len(note) > MAX_NOTE:
-        raise FindingError(f"Keep the note to {MAX_NOTE} characters.")
-    if note and " ".join(explanations.scrub(note, explanations.owner_names(db)).split()) != note:
-        raise FindingError(
-            "Leave owners' names, units, addresses and phone numbers out of the note. "
-            'Say "an owner" instead.'
-        )
+    note = board_words(db, note, MAX_NOTE, "the note")
     today = duty_service.local_today()
     if until is not None and until <= today:
         raise FindingError("Pick a day after today for the rejection to hold until.")
@@ -398,7 +465,10 @@ def reject(
     f.hold_until = until or today + timedelta(days=HOLD_DAYS)
     f.rejected_on, f.rejected_level, f.rejected_amount = today, f.level, f.amount
     f.held = False
+    f.remember = True
     _decided(f, by)
+    if not remember:
+        keep_to_this_report(f, today)
 
 
 def edit(f: Finding, title: str, detail: str) -> None:
@@ -409,14 +479,6 @@ def edit(f: Finding, title: str, detail: str) -> None:
         raise FindingError("Give it a title.")
     f.edited_title = "" if title == f.title and detail == f.detail else title
     f.edited_detail = "" if not f.edited_title else detail
-
-
-def still_raise(f: Finding, by: User | None) -> None:
-    """An explained finding raised anyway: the reason found doesn't settle it."""
-    if f.state != EXPLAINED:
-        raise FindingError("Only an explained finding can be raised again.")
-    f.state = OPEN
-    _decided(f, by)
 
 
 def undo(db: Session, f: Finding, by: User | None) -> None:

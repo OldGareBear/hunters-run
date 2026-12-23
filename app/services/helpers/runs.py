@@ -75,15 +75,15 @@ def usage_of(reply) -> dict:
 class AnthropicHelper:
     """One request whose answer is JSON in a schema, on the skill's model."""
 
-    def __init__(self) -> None:
+    def __init__(self, timeout: float = 600.0) -> None:
         import anthropic
 
         s = get_settings()
         self.settings = s
         self.client = anthropic.Anthropic(
             api_key=s.anthropic_api_key or None,
-            timeout=anthropic.Timeout(600.0, connect=5.0),
-            max_retries=2,
+            timeout=anthropic.Timeout(timeout, connect=5.0),
+            max_retries=2 if timeout >= 60 else 0,
         )
 
     def ask(
@@ -147,11 +147,26 @@ class AnthropicHelper:
         return ModelReply(data, model=msg.model, **tokens)
 
 
-def get_model():
-    """The model, or None when the assistant is off (LLM_PROVIDER=offline)."""
+def get_model(timeout: float = 600.0):
+    """The model, or None when the assistant is off (LLM_PROVIDER=offline). A web request
+    passes a short `timeout`, since the page gives up at 30 seconds."""
     if get_settings().llm_provider != "anthropic":
         return None
-    return AnthropicHelper()
+    return AnthropicHelper(timeout)
+
+
+def record_usage(db: Session, reply, model_name: str) -> int:
+    """Log a reply's tokens and cost with the month's assistant usage; the cost back."""
+    from app.models import ChatUsage
+
+    model = getattr(reply, "model", "") or model_name
+    tin = int(getattr(reply, "input_tokens", 0) or 0)
+    tout = int(getattr(reply, "output_tokens", 0) or 0)
+    cost = cost_micros(model, tin, tout)
+    db.add(
+        ChatUsage(user_id=None, model=model, input_tokens=tin, output_tokens=tout, cost_micros=cost)
+    )
+    return cost
 
 
 def _record(db: Session, head_start: HeadStart, usage: list[dict]) -> None:

@@ -513,6 +513,7 @@ def test_the_board_can_let_an_app_start_polls_with_a_separate_tick(client, clien
     writes |= {
         "decide_finding",
         "update_report_draft",
+        "revise_report",
         "publish_report",
         "set_report_visibility",
         "share_report",

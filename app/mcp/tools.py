@@ -379,8 +379,24 @@ def _decide_finding(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str
         owner=_optional_str(args, "owner"), due=due, repeat=_optional_str(args, "repeat"),
         reason=_optional_str(args, "reason"), note=_optional_str(args, "note"),
         until=_date(args, "until") if "until" in args else None,
+        context=_optional_str(args, "context"),
+        remember=_bool(args, "remember") if "remember" in args else True,
     )  # fmt: skip
     return {"message": done.message, "finding_id": done.id}
+
+
+def _revise_report(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    report_id = _int(args, "report_id") if "report_id" in args else reports.latest_report(db, actor)
+    if _bool(args, "undo"):
+        done = reports.undo_turn(db, actor, report_id)
+    else:
+        done = reports.say(db, actor, report_id, _str(args, "say"))
+    view = reports.get_report(db, actor, report_id)
+    return {
+        "message": done.message,
+        "report_id": report_id,
+        "write_up": "\n\n".join(text for text, _ in view.blocks),
+    }
 
 
 _NOTE: dict[str, Any] = {
@@ -732,10 +748,11 @@ TOOLS: tuple[Tool, ...] = (
         name="get_report",
         title="A report and its findings",
         description=(
-            "One report's findings, grouped as Needs you, For management and FYI: each with "
-            "its id for decide_finding, its words, what state it's in (open, explained, made "
-            "a todo or a duty, rejected), any explanation found and its source, what became "
-            "of it last time, and the choices it has now. Without report_id, the newest. "
+            "One report: its write-up as the board will read it (blocks), and its findings, "
+            "undecided first, each with its id for decide_finding, its words, what's been "
+            "decided (status), any explanation found and its source, context an editor "
+            "added, what became of it last time, and the choices it has now; and the "
+            "steps taken so far (turns). Without report_id, the newest. "
             "The figures are worked out by the portal; only its owner and editors see it."
         ),
         run=_report,
@@ -747,15 +764,18 @@ TOOLS: tuple[Tool, ...] = (
         title="Decide a finding",
         description=(
             "Decide one finding of a report, as the person signed in, like its buttons on "
-            "the report page. action: todo (a one-time duty on the calendar: title, details, "
-            "owner and due default to the finding's own words, its likely owner and two "
-            "weeks out), duty (the same, repeating: repeat defaults to monthly), reject "
+            "the report page. action: todo (a todo on the duty calendar: title, details, "
+            "owner and due default to the finding's own words, the report's owner and two "
+            "weeks out; repeat for one that repeats), duty (the same, repeat defaulting to "
+            "monthly), context (what the report should know about it, in context; empty "
+            "takes it off; no owner's name or unit), reject "
             "(reason: explained, wrong or not_worth; note optional, with no owner's name, "
             "unit or address; until optional, the day it stays quiet until, a year if left "
             "out; it's raised sooner if it rises in level or grows by more than a quarter), "
-            "edit (new title and details; the figures stay the portal's), still_raise (an "
-            "explained one raised anyway), undo, or retire (a rejected one: the review stops "
-            "reading its note and raises it next time). owner takes a value from "
+            "edit (new title and details; the figures stay the portal's), undo, or retire "
+            "(a rejected one: the review stops reading its note and raises it next time). "
+            "remember false keeps a rejection or context to this report: next month's "
+            "review doesn't learn from it. owner takes a value from "
             "the report's owner_choices. Whoever a todo is for sees its title and details. "
             "Show the person the finding and what you'll do, and get their yes, first."
         ),
@@ -771,6 +791,8 @@ TOOLS: tuple[Tool, ...] = (
             "reason": {"type": "string", "enum": list(reports.REASONS)},
             "note": {"type": "string", "maxLength": 500},
             "until": {"type": "string", "format": "date"},
+            "context": {"type": "string", "maxLength": 1000},
+            "remember": {"type": "boolean", "default": True},
         },
         required=("finding_id", "action"),
         allowed=_can(Perm.REPORTS),
@@ -778,6 +800,29 @@ TOOLS: tuple[Tool, ...] = (
         consent="decide the findings of reports you work through: make them todos or "
         "duties, reject them, or reword them",
         hints={"destructiveHint": True},
+    ),
+    Tool(
+        name="revise_report",
+        title="Tell a report what to change",
+        description=(
+            "Tell a report the person works through what should change, in their own words "
+            "(say), as on its page: \"insurance isn't over budget, we paid the renewal "
+            'early" or "make it shorter". Hunter rewrites the write-up to answer, and a '
+            "finding the words explain or settle is changed to match. undo true instead "
+            "undoes the newest step taken on the report. Comes back with Hunter's reply and "
+            "the new write-up. Without report_id, the newest report. No owner's name or "
+            "unit in say. Nothing is sent or published."
+        ),
+        run=_revise_report,
+        properties={
+            "report_id": {"type": "integer"},
+            "say": {"type": "string", "maxLength": 1000},
+            "undo": {"type": "boolean", "default": False},
+        },
+        allowed=_can(Perm.REPORTS),
+        scope=WRITE,
+        consent="tell reports you work through what to change, and have them rewritten",
+        hints={"destructiveHint": False},
     ),
     Tool(
         name="update_report_draft",
