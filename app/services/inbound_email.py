@@ -241,15 +241,17 @@ def _instance(header: str) -> tuple[int, str]:
 
 
 def arc_vouched(msg: Mime, from_address: str, authserv: str | None = None) -> bool:
-    """The From domain checked out where the message first arrived, as an ARC chain that
-    the inbox's own server validated says, with every hop sealed by a mail service we
-    trust (inbox_arc_sealers). This is how mail a board member's Gmail auto-forwards
-    stays verifiable: forwarding breaks SPF, and a provider like Microsoft 365 often signs
-    with its own domain, but the first hop's sealed verdict still says who sent it.
+    """The From domain checked out at a hop we trust, as an ARC chain that the inbox's own
+    server validated says. This is how mail a board member's Gmail auto-forwards stays
+    verifiable: forwarding breaks SPF, and a provider like Microsoft 365 often signs with
+    its own domain, but a trusted hop's sealed verdict still says who sent it.
 
     Only the topmost Authentication-Results counts, and only if the inbox's server wrote
-    it and found the ARC chain valid; the verdict read is the first instance's, which a
-    sender can't change without breaking the chain."""
+    it and found the chain valid. Then the hops are read newest first, each sealed by a
+    mail service in inbox_arc_sealers, stopping at the first that isn't (a filter like a
+    sender's own phishing gateway can sit lower in the chain; nothing below it is
+    believed). The newest trusted hop that saw the From domain pass DMARC, or an aligned
+    DKIM signature, vouches for it."""
     headers = msg.get_all("Authentication-Results") or []
     if not headers:
         return False
@@ -259,24 +261,37 @@ def arc_vouched(msg: Mime, from_address: str, authserv: str | None = None) -> bo
     if not any(r["method"] == "arc" and r["result"] == "pass" for r in results):
         return False
     trusted = {d.strip().lower() for d in get_settings().inbox_arc_sealers.split(",") if d.strip()}
-    seals = [_instance(str(h)) for h in msg.get_all("ARC-Seal") or []]
-    if not seals or any(i == 0 for i, _ in seals):
+    seals: dict[int, list[str]] = {}
+    for h in msg.get_all("ARC-Seal") or []:
+        i, rest = _instance(str(h))
+        seals.setdefault(i, []).append(rest)
+    verdicts: dict[int, list[str]] = {}
+    for h in msg.get_all("ARC-Authentication-Results") or []:
+        i, rest = _instance(str(h))
+        verdicts.setdefault(i, []).append(rest)
+    if not seals or 0 in seals or set(seals) != set(range(1, max(seals) + 1)):
         return False
-    for _, rest in seals:
-        m = _TAG_D.search(rest)
+    domain = _domain(from_address)
+    for i in range(max(seals), 0, -1):
+        if len(seals[i]) != 1 or len(verdicts.get(i, [])) != 1:
+            return False
+        m = _TAG_D.search(seals[i][0])
         signer = m.group(1).lower() if m else ""
         if not any(signer == t or signer.endswith("." + t) for t in trusted):
-            return False
-    first = [
-        rest
-        for i, rest in (_instance(str(h)) for h in msg.get_all("ARC-Authentication-Results") or [])
-        if i == 1
-    ]
-    if len(first) != 1:
-        return False
-    _, verdicts = auth_results(first[0])
-    domain = _domain(from_address)
-    for r in verdicts:
+            return False  # nothing at or below an untrusted hop is believed
+        if _passes(auth_results(verdicts[i][0])[1], domain):
+            return True
+    return False
+
+
+def _sealers(msg: Mime) -> str:
+    """The ARC hops' sealing domains, newest first, for the log when mail is turned away."""
+    hops = sorted((_instance(str(h)) for h in msg.get_all("ARC-Seal") or []), reverse=True)
+    return ", ".join(m.group(1) for _, rest in hops if (m := _TAG_D.search(rest)))
+
+
+def _passes(results: list[dict[str, str]], domain: str) -> bool:
+    for r in results:
         if r["result"] != "pass":
             continue
         if r["method"] == "dmarc" and _aligned(r.get("header.from", ""), domain):
@@ -528,6 +543,8 @@ def check(
         and not authenticated(msg, address, authserv)
         and not arc_vouched(msg, address, authserv)
     ):
+        log.info("inbox: couldn't verify a message from %s; sealed by %s",
+                 _domain(address), _sealers(msg) or "nobody")  # fmt: skip
         return Checked(False, "the sender couldn't be verified", message_id)
     management = {e for e, u in staff.items() if u.role == Role.MANAGEMENT.value}
     try:

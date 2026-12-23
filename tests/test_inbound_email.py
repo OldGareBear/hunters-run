@@ -555,6 +555,7 @@ def _forwarded(
     first="mx.microsoft.com 1; spf=none; dmarc=pass action=none header.from=mgmt.example; "
     "dkim=pass header.d=mgmt.example; arc=none",
     serv=GOOGLE,
+    hops=None,
 ) -> bytes:
     """As Gmail delivers a manager's email that a board member's Gmail auto-forwarded:
     forwarding broke SPF, the manager's provider signed with its own domain, and only the
@@ -566,10 +567,13 @@ def _forwarded(
         "as permitted sender) smtp.mailfrom=pat+caf_=inbox@gmail.example; "
         "dmarc=fail (p=NONE) header.from=mgmt.example"
     )
+    if hops is None:  # newest first: (sealer, what that hop found)
+        fail = f"{GOOGLE}; arc=pass; dmarc=fail header.from=mgmt.example"
+        hops = [(d, first if n == len(sealers) - 1 else fail) for n, d in enumerate(sealers)]
     extra = []
-    for i, d in zip((3, 2, 1), sealers, strict=False):
+    for n, (d, aar) in enumerate(hops):
+        i = len(hops) - n
         extra.append(("ARC-Seal", f"i={i}; a=rsa-sha256; t=1; cv=pass; d={d}; s=arc; b=x"))
-        aar = first if i == 1 else f"{GOOGLE}; arc=pass (i={i - 1}); dmarc=fail header.from=x"
         extra.append(("ARC-Authentication-Results", f"i={i}; {aar}"))
     extra.append(("X-Forwarded-For", "pat@board.example inbox@gmail.example"))
     return _raw("mgr@mgmt.example", to="Pat <pat@board.example>", auth=auth, extra=extra)
@@ -599,4 +603,39 @@ def test_an_arc_chain_proves_nothing_unless_the_inbox_validated_it_and_trusts_ea
         _forwarded(first="mx.microsoft.com 1; dmarc=pass header.from=attacker.example"),
     ]:
         checked = ie.check(raw, people)
+        assert not checked.keep and checked.reason == "the sender couldn't be verified"
+
+
+PASS_AT_GMAIL = (
+    f"{GOOGLE}; spf=pass smtp.mailfrom=mgr@mgmt.example; dmarc=pass header.from=mgmt.example"
+)
+FAIL_AT_GMAIL = f"{GOOGLE}; arc=pass; dmarc=fail header.from=mgmt.example"
+MS_PASS = "mx.microsoft.com 1; dmarc=pass header.from=mgmt.example; dkim=pass header.d=mgmt.example"
+MS_FAIL = "mx.microsoft.com 1; spf=softfail; dmarc=fail header.from=mgmt.example"
+
+
+def test_a_trusted_hop_above_a_senders_own_mail_filter_vouches(db, staff):
+    """As a manager's mail arrives when their company runs outgoing mail through a
+    phishing filter of its own before it leaves: the filter seals a hop we don't trust,
+    but the board member's Gmail, newer in the chain, saw the manager's domain pass."""
+    people = ie._staff(db)
+    hops = [
+        ("google.com", FAIL_AT_GMAIL),
+        ("google.com", PASS_AT_GMAIL),
+        ("microsoft.com", MS_FAIL),
+        ("phishfilter.example", MS_PASS),
+        ("microsoft.com", MS_PASS),
+    ]
+    assert ie.check(_forwarded(hops=hops), people).keep
+
+
+def test_nothing_at_or_below_an_untrusted_hop_is_believed(db, staff):
+    people = ie._staff(db)
+    for hops in [
+        [("google.com", FAIL_AT_GMAIL), ("sealer.attacker.example", PASS_AT_GMAIL)],
+        [("google.com", FAIL_AT_GMAIL), ("sealer.attacker.example", MS_FAIL),
+         ("microsoft.com", MS_PASS)],
+        [("google.com", FAIL_AT_GMAIL), ("google.com", FAIL_AT_GMAIL)],
+    ]:  # fmt: skip
+        checked = ie.check(_forwarded(hops=hops), people)
         assert not checked.keep and checked.reason == "the sender couldn't be verified"
