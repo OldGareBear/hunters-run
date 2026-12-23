@@ -49,23 +49,28 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import utcnow
-from app.models import Automation, AutomationRun, Duty, DutySuggestion, as_utc
+from app.models import Automation, AutomationRun, Duty, DutySuggestion, Report, as_utc
 from app.services import automation_approval as approval
 from app.services import automation_reads as reads
 from app.services import automations as auto_svc
 from app.services import board_meetings, offices
 from app.services import duty_suggestions as suggestion_service
+from app.services import reports as report_service
 from app.services import weekly_review as review
 from app.services.reservations import tz
 
 log = logging.getLogger(__name__)
 
 SCHEDULED = "scheduled"  # the action column for these; mail automations keep FORWARD
-EMAIL, SUGGEST_TODOS = "email", "suggest_todos"
+EMAIL, SUGGEST_TODOS, KEEP_REPORT = "email", "suggest_todos", "keep_report"
 DOES: dict[str, str] = {
     EMAIL: "emails",
     SUGGEST_TODOS: "suggests todos for the board to accept or reject",
+    # Code does this, not the assistant: what the portal worked out is kept as a report
+    # of findings for whoever it reaches to work through (app/services/reports.py).
+    KEEP_REPORT: "keeps a report of its findings to work through",
 }
+WRITTEN = (EMAIL, SUGGEST_TODOS)  # what the assistant writes for
 EVERY = ("day", "week", "month", "meeting", "report")
 # The reports a run can wait for: key -> what it is, in words for the card.
 REPORTS = {"financial": "management's monthly financial report"}
@@ -261,6 +266,13 @@ def check_card(data: dict, wrote: str, office_keys: tuple[str, ...] = ()) -> aut
             "What it reads of the association's finances is the board's, so it can't email "
             "management. Have it email the board or an office, like the Treasurer."
         )
+    if KEEP_REPORT in does and not set(picked) & set(reads.FINDINGS):
+        does.remove(KEEP_REPORT)  # nothing it reads raises findings to keep
+    if not [d for d in does if d in WRITTEN]:
+        raise auto_svc.CompileError(
+            "What should it do with what it reads? It can email the board or management, "
+            "or suggest todos for the board."
+        )
     if not to:
         to = [reads.BOARD]  # suggested todos land with the board
     name = " ".join(str(data.get("name", "")).split())[:100]
@@ -312,6 +324,12 @@ def describe(row: Automation) -> dict[str, str]:
         )
     if SUGGEST_TODOS in (row.does or []):
         does.append("adds what needs doing as inferred todos the board accepts or rejects")
+    if KEEP_REPORT in (row.does or []):
+        owner = report_service.owner_for(row.recipients or [])
+        if owner:
+            does.append(
+                f"keeps a report of its findings for {recipient_name(owner)} to work through"
+            )
     return {
         "when": describe_schedule(row.schedule or {}),
         "next": next_time(row.schedule or {}),
@@ -522,7 +540,7 @@ def compose(
     reading = reads.read(db, list(auto.reads or []), list(auto.recipients or []), now)
     if not reading.sources:
         return Composed(nothing=True), reading
-    may = " and ".join(DOES[d] for d in auto.does or [] if d in DOES)
+    may = " and ".join(DOES[d] for d in auto.does or [] if d in WRITTEN)
     system = SYSTEM.format(
         hoa_name=get_settings().hoa_name,
         ask=auto.ask,
@@ -601,6 +619,7 @@ def deliver(db: Session, run: AutomationRun) -> None:
                          "" if run.note else "Nothing to report this time.")  # fmt: skip
         return
     groups = {"board": board_list(db), "management": auto_svc.management_list(db)}
+    report = db.scalar(select(Report).where(Report.run_id == run.id))
     sent = 0
     for group in auto.recipients or []:
         to = groups.get(group) or (office_list(db, group) if reads.is_office(group) else [])
@@ -613,6 +632,9 @@ def deliver(db: Session, run: AutomationRun) -> None:
             tables=list(run.tables or []),
             todos=[t for t in run.note.split("\n") if t] if group == "board" else [],
             duties_url=f"{s.base_url.rstrip('/')}/duties#action-items",
+            report_url=report_service.url(report)
+            if report is not None and group in (report.owner, *(report.editors or []))
+            else "",
         )  # fmt: skip
         db.flush()
         run.email_id = queued.id
@@ -696,6 +718,12 @@ def run_one(
         db.commit()
         return
     saved = _save_todos(db, auto, composed.todos, reading, (now or datetime.now(tz())).date())
+    if KEEP_REPORT in (auto.does or []):
+        try:
+            with db.begin_nested():
+                report_service.keep_for_run(db, auto, run, reading, context)
+        except Exception:  # noqa: BLE001 - the email still goes; the report waits a rerun
+            log.exception("automation %s couldn't keep its report", auto.id)
     run.subject = composed.subject or auto.name
     run.facts = composed.lines
     run.tables = [s.table for s in reading.sources if s.table and s.table.get("rows")]

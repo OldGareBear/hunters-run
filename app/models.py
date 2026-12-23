@@ -1586,3 +1586,80 @@ class FinanceReview(CommunityOwned, Base):
     figures: Mapped[dict] = mapped_column(JSON, default=dict)
     cost_micros: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = _ts(default=utcnow)
+
+
+class Report(CommunityOwned, Base):
+    """A draft an automation keeps for people to work through: its findings, each one
+    decided by the report's editors (app/services/reports.py, app/services/findings.py).
+    The automation names its owner (one of the groups it reaches: an office, say); the
+    owner can let more roles edit. Only its owner and editors see a draft. One report per
+    automation per time it ran for (the run's key), so running again refreshes it."""
+
+    __tablename__ = "reports"
+    __table_args__ = (UniqueConstraint("automation_id", "period"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    automation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("automations.id", ondelete="SET NULL"), index=True
+    )
+    run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("automation_runs.id", ondelete="SET NULL")
+    )
+    # What it's for: the run's key ("report:financial:2026-10-31"), and in words.
+    period: Mapped[str] = mapped_column(String(500))
+    title: Mapped[str] = mapped_column(String(300))
+    # A group, as an automation names it: "board", "office:<key>" (whoever holds it).
+    owner: Mapped[str] = mapped_column(String(80))
+    editors: Mapped[list[str]] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft (publish: later)
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
+
+    automation: Mapped[Automation | None] = relationship()
+    findings: Mapped[list[Finding]] = relationship(
+        back_populates="report", order_by="Finding.position", cascade="all, delete-orphan"
+    )
+
+
+class Finding(CommunityOwned, Base):
+    """One thing a report raises: worked out by code (the finance checks), with what its
+    owner decided about it. `key` is what makes it the same finding next time (the
+    automation's kind of finding and its subject, no date), so a decision can carry
+    forward. Figures are code's: people change only how it reads (edited_title/detail)."""
+
+    __tablename__ = "findings"
+    __table_args__ = (UniqueConstraint("report_id", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    automation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("automations.id", ondelete="SET NULL"), index=True
+    )
+    key: Mapped[str] = mapped_column(String(200), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    # now (needs the owner) | ask (a question for management) | info, after explanation.
+    level: Mapped[str] = mapped_column(String(10), default="info")
+    title: Mapped[str] = mapped_column(Text)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    amount: Mapped[float | None] = mapped_column()  # its first amount, to compare months
+    # What the explanation step found: {status, reason, source, quote}, or empty.
+    explanation: Mapped[dict] = mapped_column(JSON, default=dict)
+    # open | explained | todo | duty | rejected | resolved (gone from the next report)
+    state: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    reject_reason: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    edited_title: Mapped[str] = mapped_column(Text, default="", server_default="")
+    edited_detail: Mapped[str] = mapped_column(Text, default="", server_default="")
+    duty_id: Mapped[int | None] = mapped_column(ForeignKey("duties.id", ondelete="SET NULL"))
+    # The same finding in the report before, and what became of it, in words.
+    carried_from_id: Mapped[int | None] = mapped_column(
+        ForeignKey("findings.id", ondelete="SET NULL")
+    )
+    history: Mapped[str] = mapped_column(Text, default="", server_default="")
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+
+    report: Mapped[Report] = relationship(back_populates="findings")
+    duty: Mapped[Duty | None] = relationship()
+    decided_by: Mapped[User | None] = relationship()

@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}{{ r.title }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/reports">Reports</a></p>
+<h1>{{ r.title }}</h1>
+<p class="muted">Made {{ r.made_on.strftime("%b") }} {{ r.made_on.day }}, {{ r.made_on.year }} for {{ r.owner_name }}. Only {{ r.owner_name }}{% for g, name in r.editors %}{% if loop.last %} and {% else %}, {% endif %}{{ name }}{% endfor %} can see this draft. The figures are worked out by the portal; you decide what becomes of each finding.</p>
+{% for heading, items in r.sections %}
+<section class="card">
+  <h2>{{ heading }}</h2>
+  {% for f in items %}
+  <div class="note" id="finding-{{ f.id }}">
+    <strong>{{ f.title }}</strong> <span class="pill">{{ f.state_words }}</span>{% if f.edited %} <span class="muted small">reworded</span>{% endif %}
+    {% if f.detail %}<div class="small">{{ f.detail }}</div>{% endif %}
+    {% if f.explanation %}<div class="small">{{ "Explained" if f.state == "explained" else "Partly explained" }}: {{ f.explanation }}{% if f.explained_by %} ({{ f.explained_by }}){% endif %}</div>{% endif %}
+    {% if f.history %}<div class="muted small">{{ f.history }}</div>{% endif %}
+    {% if f.duty_title %}<div class="small">On the duty calendar: <a href="/duties/{{ f.duty_id }}">{{ f.duty_title }}</a>{% if f.duty_owner %}, for {{ f.duty_owner }}{% endif %}{% if f.duty_due %}, due {{ f.duty_due.strftime("%b") }} {{ f.duty_due.day }}{% endif %}</div>{% endif %}
+    {% if f.reason %}<div class="small">{{ f.reason }}{% if f.note %}: {{ f.note }}{% endif %}</div>{% endif %}
+    {% if f.decided_by %}<div class="muted small">By {{ f.decided_by }}{% if f.decided_on %} on {{ f.decided_on.strftime("%b") }} {{ f.decided_on.day }}{% endif %}</div>{% endif %}
+    {% if f.choices %}
+    <div class="page-actions">
+      {% if "still_raise" in f.choices %}
+      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="inline">{{ csrf_input(request) }}<input type="hidden" name="action" value="still_raise"><button class="link">Still raise it</button></form>
+      {% endif %}
+      {% if "undo" in f.choices %}
+      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="inline" data-confirm="Undo this decision?{% if f.duty_title %} Its todo comes off the duty calendar unless it's been marked done.{% endif %}">{{ csrf_input(request) }}<input type="hidden" name="action" value="undo"><button class="link">Undo</button></form>
+      {% endif %}
+    </div>
+    {% if "todo" in f.choices %}
+    <details><summary>Make it a todo or a duty</summary>
+      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}">
+        {{ csrf_input(request) }}
+        <label>Title <input name="title" maxlength="200" value="{{ f.todo.title }}" required></label>
+        <label>Details <textarea name="details" rows="3">{{ f.todo.details }}</textarea>
+          <span class="muted small">Whoever it's for sees exactly this. Leave out what they shouldn't see.</span></label>
+        <label>For <select name="owner">{% for value, label in r.owner_choices %}<option value="{{ value }}" {% if value == f.todo.owner %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+        <label>Due <input type="date" name="due" value="{{ f.todo.due.isoformat() }}" required></label>
+        <label>Repeats <select name="repeat">{% for value, label in r.repeats %}{% if value != "none" %}<option value="{{ value }}" {% if value == "monthly" %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select>
+          <span class="muted small">Only for a duty.</span></label>
+        <button class="primary" name="action" value="todo">Make it a todo</button>
+        <button name="action" value="duty">Make it a repeating duty</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if "reject" in f.choices %}
+    <details><summary>Reject it</summary>
+      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}">
+        {{ csrf_input(request) }}<input type="hidden" name="action" value="reject">
+        <label>Why <select name="reason">{% for value, label in r.reasons %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+        <label>Note <span class="muted small">(optional)</span> <textarea name="note" rows="2" maxlength="500" placeholder="e.g. The insurance renewal was paid early, in September."></textarea>
+          <span class="muted small">Leave owners' names, units and addresses out.</span></label>
+        <button class="primary">Reject</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if "edit" in f.choices %}
+    <details><summary>Change the wording</summary>
+      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}">
+        {{ csrf_input(request) }}<input type="hidden" name="action" value="edit">
+        <label>Title <input name="title" maxlength="300" value="{{ f.title }}" required></label>
+        <label>Details <textarea name="details" rows="3">{{ f.detail }}</textarea></label>
+        <span class="muted small">The figures stay the portal's. The portal's own words were: {{ f.original_title }}</span>
+        <button class="primary">Save the wording</button>
+      </form>
+    </details>
+    {% endif %}
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% else %}
+<section class="card"><p class="muted">Nothing was found to raise.</p></section>
+{% endfor %}
+{% if r.may_set_editors %}
+<section class="card" id="editors">
+  <h2>Who can edit it</h2>
+  <form method="post" action="/reports/{{ r.id }}/editors">
+    {{ csrf_input(request) }}
+    <p class="muted small">{{ r.owner_name }} always can. Anyone you add sees this draft and can decide its findings.</p>
+    {% set chosen = r.editors | map(attribute=0) | list %}
+    {% for value, label in r.editor_choices %}
+    <label class="check"><input type="checkbox" name="editors" value="{{ value }}" {% if value in chosen %}checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+    <button>Save</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

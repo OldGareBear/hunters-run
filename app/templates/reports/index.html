@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block content %}
+<h1>Reports</h1>
+<p class="muted">Reports an automation keeps of what it found, for you to work through: make a finding a todo or a duty, or reject it with a reason. Only a report's owner and the people it lets edit see it.</p>
+<section class="card">
+  {% for r in reports %}
+  <div class="note">
+    <a href="/reports/{{ r.id }}"><strong>{{ r.title }}</strong></a>
+    <div class="muted small">{{ r.made_on.strftime("%b") }} {{ r.made_on.day }}, {{ r.made_on.year }} · for {{ r.owner }} · {{ r.open }} open{% if r.decided %}, {{ r.decided }} decided{% endif %}</div>
+  </div>
+  {% else %}
+  <p class="muted">No reports for you yet. An automation that keeps a report, like the monthly finance review, makes one each time it runs.</p>
+  {% endfor %}
+</section>
+{% endblock %}
