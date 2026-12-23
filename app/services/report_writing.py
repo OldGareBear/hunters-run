@@ -117,21 +117,21 @@ def style_notes(db: Session, report: Report) -> list[str]:
     """How the owner has said they like this automation's reports written: remembered
     turns that weren't about one finding, newest first."""
     q = (
-        select(ReportTurn.text)
+        select(ReportTurn)
         .join(Report, Report.id == ReportTurn.report_id)
         .where(
             ReportTurn.kind == "say",
             ReportTurn.finding_id.is_(None),
             ReportTurn.remember.is_(True),
             ReportTurn.undone.is_(False),
-            ReportTurn.effects == [],
             Report.automation_id == report.automation_id,
             Report.id != report.id,
         )
         .order_by(ReportTurn.id.desc())
-        .limit(MAX_STYLE)
+        .limit(MAX_STYLE * 3)
     )
-    return [t for t in db.scalars(q) if t]
+    # A turn that changed a finding was about that finding, not about the writing.
+    return [t.text for t in db.scalars(q) if t.text and not t.effects][:MAX_STYLE]
 
 
 def outline(db: Session, report: Report) -> str:
