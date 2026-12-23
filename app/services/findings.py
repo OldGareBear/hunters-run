@@ -16,7 +16,17 @@ The same finding next time: `key` is the automation's kind of finding and its su
 with no date (code's own id with any trailing date cut), so a finding raised again links
 to the one before and says what became of it: a todo that's still open stays a todo; a
 todo marked done that didn't fix it is raised again with that fact. (Holding a rejected
-finding quiet until it gets worse comes with board notes, in the next slice.)
+finding quiet: below.)
+
+A rejection holds: in later reports the same finding is kept quiet (held, shown only in
+a collapsed "settled earlier" line) while its level is no higher than when it was
+rejected, its amount hasn't grown by more than GROWTH, and the rejection hasn't run out
+(HOLD_DAYS, or a day the editor picks). When it gets worse it's raised again, saying why.
+
+An "already explained" note is evidence for that one finding, never an instruction: the
+explanation step reads it as a passage for the finding with the same key, quoted and
+checked like any other (calculate.explanations). At most MAX_NOTES are live per
+automation, and any editor can retire one, which also ends its hold.
 """
 
 from __future__ import annotations
@@ -50,6 +60,10 @@ REASONS: dict[str, str] = {
 }
 LEVELS = {"now": "Needs you", "ask": "For management", "info": "FYI"}
 MAX_NOTE = 500
+MAX_NOTES = 40
+HOLD_DAYS = 365
+GROWTH = 0.25
+LEVEL_RANK = {"info": 0, "ask": 1, "now": 2}
 MAX_TITLE = 300
 MAX_DETAIL = 2_000
 TODO_DAYS = 14
@@ -119,9 +133,57 @@ def _carry(db: Session, f: Finding, prev: Finding) -> None:
         f.history = f'A duty since {before}: "{duty.title}".'
     elif prev.state == REJECTED:
         why = REASONS.get(prev.reject_reason, "Rejected")
-        f.history = f"Rejected in {before}: {why}." + (f" {prev.note}" if prev.note else "")
+        said = f"{why}." + (f" {prev.note}" if prev.note else "")
+        worse = getting_worse(prev, f.level, f.amount, today=duty_service.local_today())
+        if worse is None:
+            f.state, f.held = REJECTED, True
+            f.reject_reason, f.note = prev.reject_reason, prev.note
+            f.hold_until, f.rejected_on = prev.hold_until, prev.rejected_on
+            f.rejected_level, f.rejected_amount = prev.rejected_level, prev.rejected_amount
+            f.decided_by_id, f.decided_at = prev.decided_by_id, prev.decided_at
+            f.history = f"Settled in {before}: {said}"
+        else:
+            f.history = f"Rejected in {before}: {said} It's raised again because {worse}."
     elif prev.history and prev.state in UNDECIDED:
         f.history = prev.history
+
+
+def getting_worse(
+    rejected: Finding, level: str, amount: float | None, *, today: date
+) -> str | None:
+    """Why a rejected finding should be raised again, in words, given how it reads now,
+    or None while its rejection still holds."""
+    if rejected.hold_until is not None and rejected.hold_until < today:
+        return f"the rejection ran out on {rejected.hold_until:%B %-d, %Y}"
+    then = LEVEL_RANK.get(rejected.rejected_level or rejected.level, 0)
+    if LEVEL_RANK.get(level, 0) > then:
+        return f"it now reads as {LEVELS.get(level, level).lower()}"
+    was = rejected.rejected_amount
+    if was and amount and abs(amount) > abs(was) * (1 + GROWTH):
+        return f"it has grown from ${abs(was):,.2f} to ${abs(amount):,.2f}"
+    return None
+
+
+def settled(db: Session, flags: list[dict]) -> dict[str, str]:
+    """Flags the board rejected earlier whose rejection still holds, by flag id, with
+    why in a few words: what an automation reading them treats as FYI, not raised."""
+    today = duty_service.local_today()
+    out = {}
+    for flag in flags:
+        key = key_of(str(flag.get("id", "")))
+        latest = db.scalar(
+            select(Finding)
+            .where(Finding.key == key)
+            .order_by(Finding.created_at.desc(), Finding.id.desc())
+        )
+        if latest is None or latest.state != REJECTED:
+            continue
+        level = flag.get("level", "info")
+        if getting_worse(latest, level, amount_of(str(flag.get("title", ""))), today=today):
+            continue
+        why = REASONS.get(latest.reject_reason, "Rejected")
+        out[flag["id"]] = f"{why}" + (f": {latest.note}" if latest.note else "")
+    return out
 
 
 def raise_for(db: Session, report: Report, flags: list[dict]) -> None:
@@ -241,7 +303,75 @@ def make_duty(db: Session, f: Finding, by: User | None, fields: TodoFields) -> D
     return duty
 
 
-def reject(db: Session, f: Finding, by: User | None, reason: str, note: str = "") -> None:
+def live_notes(db: Session, automation_id: int | None = None) -> list[Finding]:
+    """The board's "already explained" notes still in force, newest per finding key."""
+    today = duty_service.local_today()
+    q = select(Finding).where(
+        Finding.state == REJECTED,
+        Finding.reject_reason == "explained",
+        Finding.note != "",
+        Finding.held.is_(False),
+    )
+    if automation_id is not None:
+        q = q.where(Finding.automation_id == automation_id)
+    out: dict[tuple, Finding] = {}
+    for f in db.scalars(q.order_by(Finding.decided_at.desc(), Finding.id.desc())):
+        if f.hold_until is not None and f.hold_until < today:
+            continue
+        out.setdefault((f.automation_id, f.key), f)
+    return list(out.values())
+
+
+def reported_wrong(db: Session, automation_id: int) -> list[Finding]:
+    """Findings the board said the numbers were wrong on, newest per key: what only a
+    change to the calculations fixes."""
+    out: dict[str, Finding] = {}
+    for f in db.scalars(
+        select(Finding)
+        .where(
+            Finding.automation_id == automation_id,
+            Finding.state == REJECTED,
+            Finding.reject_reason == "wrong",
+            Finding.held.is_(False),
+        )
+        .order_by(Finding.decided_at.desc(), Finding.id.desc())
+    ):
+        out.setdefault(f.key, f)
+    return list(out.values())
+
+
+def notes_by_key(db: Session) -> dict[str, list[Finding]]:
+    """Live notes by finding key, for the explanation step."""
+    out: dict[str, list[Finding]] = {}
+    for f in live_notes(db):
+        out.setdefault(f.key, []).append(f)
+    return out
+
+
+def retire(db: Session, f: Finding) -> None:
+    """Stop using a rejection's note, and end its hold: the finding is raised again the
+    next time it comes up."""
+    if f.state != REJECTED:
+        raise FindingError("Only a rejected finding's note can be retired.")
+    yesterday = duty_service.local_today() - timedelta(days=1)
+    for row in db.scalars(
+        select(Finding).where(
+            Finding.automation_id == f.automation_id,
+            Finding.key == f.key,
+            Finding.state == REJECTED,
+        )
+    ):
+        row.hold_until = yesterday
+
+
+def reject(
+    db: Session,
+    f: Finding,
+    by: User | None,
+    reason: str,
+    note: str = "",
+    until: date | None = None,
+) -> None:
     _require_undecided(f)
     if reason not in REASONS:
         raise FindingError(
@@ -255,7 +385,19 @@ def reject(db: Session, f: Finding, by: User | None, reason: str, note: str = ""
             "Leave owners' names, units, addresses and phone numbers out of the note. "
             'Say "an owner" instead.'
         )
+    today = duty_service.local_today()
+    if until is not None and until <= today:
+        raise FindingError("Pick a day after today for the rejection to hold until.")
+    if reason == "explained" and note:
+        others = {n.key for n in live_notes(db, f.automation_id)} - {f.key}
+        if len(others) >= MAX_NOTES:
+            raise FindingError(
+                f"This automation already has {MAX_NOTES} notes in force. Retire one first."
+            )
     f.state, f.reject_reason, f.note = REJECTED, reason, note
+    f.hold_until = until or today + timedelta(days=HOLD_DAYS)
+    f.rejected_on, f.rejected_level, f.rejected_amount = today, f.level, f.amount
+    f.held = False
     _decided(f, by)
 
 
@@ -293,4 +435,6 @@ def undo(db: Session, f: Finding, by: User | None) -> None:
             db.delete(duty)
     f.state = _undecided_state(f.explanation)
     f.reject_reason, f.note, f.duty_id = "", "", None
+    f.hold_until = f.rejected_on = f.rejected_amount = None
+    f.rejected_level, f.held = "", False
     f.decided_by_id = f.decided_at = None

@@ -30,7 +30,8 @@ TODO, DUTY, REJECT, EDIT, STILL_RAISE, UNDO = (
     "still_raise",
     "undo",
 )
-ACTIONS = (TODO, DUTY, REJECT, EDIT, STILL_RAISE, UNDO)
+RETIRE = "retire"
+ACTIONS = (TODO, DUTY, REJECT, EDIT, STILL_RAISE, UNDO, RETIRE)
 REASONS = tuple(finding_service.REASONS)
 SECTIONS = (
     ("now", "Needs you"),
@@ -78,6 +79,8 @@ class FindingView:
     history: str  # what became of it last time
     decided_by: str
     decided_on: date | None
+    held: bool  # a rejection from an earlier report keeps it quiet
+    hold_until: date | None
     choices: tuple[str, ...]  # what the person may do now
     todo: TodoDraft
 
@@ -103,6 +106,7 @@ class ReportView:
     editor_choices: tuple[tuple[str, str], ...]
     may_set_editors: bool
     sections: tuple[tuple[str, tuple[FindingView, ...]], ...]  # (heading, findings)
+    settled: tuple[FindingView, ...]  # held quiet by an earlier rejection
     owner_choices: tuple[tuple[str, str], ...]  # whom a todo can be for
     repeats: tuple[tuple[str, str], ...]
     reasons: tuple[tuple[str, str], ...]
@@ -135,6 +139,8 @@ def _choices(f: Finding) -> tuple[str, ...]:
         return (STILL_RAISE, TODO, DUTY, REJECT, EDIT)
     if f.state == finding_service.RESOLVED:
         return ()
+    if f.state == finding_service.REJECTED:
+        return (EDIT, UNDO, RETIRE)
     return (EDIT, UNDO)
 
 
@@ -165,6 +171,8 @@ def _view(db: Session, f: Finding, today: date, names: dict[str, str]) -> Findin
         history=f.history,
         decided_by=(who.full_name or who.email) if who else "",
         decided_on=f.decided_at.date() if f.decided_at else None,
+        held=f.held,
+        hold_until=f.hold_until,
         choices=_choices(f),
         todo=TodoDraft(draft.title, draft.details, draft.owner, draft.due),
     )
@@ -201,7 +209,8 @@ def get_report(db: Session, actor: Actor, report_id: int) -> ReportView:
     live = [f for f in report.findings if f.state != finding_service.RESOLVED]
     views = [_view(db, f, today, names) for f in live]
     sections = tuple(
-        (heading, tuple(v for v in views if v.level == level)) for level, heading in SECTIONS
+        (heading, tuple(v for v in views if v.level == level and not v.held))
+        for level, heading in SECTIONS
     )
     owners = [*choices.groups, *choices.offices, *choices.board, *choices.management]
     return ReportView(
@@ -214,6 +223,7 @@ def get_report(db: Session, actor: Actor, report_id: int) -> ReportView:
         editor_choices=tuple(report_service.editor_choices(db, report)),
         may_set_editors=report_service.is_owner(actor.user, report),
         sections=tuple(s for s in sections if s[1]),
+        settled=tuple(v for v in views if v.held),
         owner_choices=tuple(owners),
         repeats=tuple((r, duty_service.repeat_label(r)) for r in duty_service.REPEATS),
         reasons=tuple(finding_service.REASONS.items()),
@@ -241,14 +251,16 @@ def decide(
     repeat: str = "",
     reason: str = "",
     note: str = "",
+    until: date | None = None,
 ) -> Done:
-    """Do `action` to the finding: todo, duty, reject, edit, still_raise or undo."""
+    """Do `action` to the finding: todo, duty, reject, edit, still_raise, undo or retire
+    (stop using a rejection's note and end its hold)."""
     f = _finding(db, actor, finding_id)
     if action not in _choices(f):
         raise UseCaseError(
             "That can't be done to this finding now."
             if action in ACTIONS
-            else "Pick todo, duty, reject, edit, still_raise or undo.",
+            else "Pick todo, duty, reject, edit, still_raise, undo or retire.",
             code="bad_choice",
         )
     by = actor.user
@@ -267,14 +279,19 @@ def decide(
             duty = finding_service.make_duty(db, f, by, fields)
             message = f'Added "{duty.title}" to the duty calendar.'
         elif action == REJECT:
-            finding_service.reject(db, f, by, reason, note)
-            message = "Rejected."
+            finding_service.reject(db, f, by, reason, note, until)
+            message = (
+                f"Rejected. It stays quiet until {f.hold_until:%B %-d, %Y} unless it gets worse."
+            )
         elif action == EDIT:
             finding_service.edit(f, title, details)
             message = "Saved the new wording."
         elif action == STILL_RAISE:
             finding_service.still_raise(f, by)
             message = "It's raised again."
+        elif action == RETIRE:
+            finding_service.retire(db, f)
+            message = "Retired. The review stops reading its note and raises it next time."
         else:
             finding_service.undo(db, f, by)
             message = "Undone."
@@ -303,3 +320,52 @@ def set_editors(db: Session, actor: Actor, report_id: int, groups: list[str]) ->
     )  # fmt: skip
     db.commit()
     return Done("Saved who can edit it.", report.id)
+
+
+@dataclass(frozen=True)
+class BoardNote:
+    """What an editor told an automation about a finding: a note in force, or a report
+    that the numbers were wrong."""
+
+    finding_id: int
+    report_id: int
+    report_title: str
+    title: str
+    reason: str
+    note: str
+    said_on: date | None
+    until: date | None
+
+
+@dataclass(frozen=True)
+class NotesView:
+    automation: str
+    notes: tuple[BoardNote, ...]  # "already explained", read by the explanation step
+    wrong: tuple[BoardNote, ...]  # "the numbers are wrong": for whoever fixes the code
+    limit: int
+
+
+def _note(f: Finding) -> BoardNote:
+    return BoardNote(
+        finding_id=f.id, report_id=f.report_id, report_title=f.report.title if f.report else "",
+        title=finding_service.shown_title(f),
+        reason=finding_service.REASONS.get(f.reject_reason, ""),
+        note=f.note, said_on=f.rejected_on, until=f.hold_until,
+    )  # fmt: skip
+
+
+def board_notes(db: Session, actor: Actor) -> list[NotesView]:
+    """For each automation whose reports this person edits: the notes in force, and what
+    was reported wrong."""
+    _actor_may_open(actor)
+    seen: dict[int, NotesView] = {}
+    for r in report_service.visible_to(db, actor.user):
+        if r.automation_id is None or r.automation_id in seen:
+            continue
+        seen[r.automation_id] = NotesView(
+            automation=r.automation.name if r.automation else "",
+            notes=tuple(_note(f) for f in finding_service.live_notes(db, r.automation_id)),
+            wrong=tuple(_note(f) for f in finding_service.reported_wrong(db, r.automation_id)),
+            limit=finding_service.MAX_NOTES,
+        )
+    return list(seen.values())
