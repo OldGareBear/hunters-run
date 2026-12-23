@@ -175,6 +175,17 @@ def _finance_report(report_id: int) -> str:
         db.close()
 
 
+def _catch_up(automation_id: int | None) -> str:
+    from app.db import session_factory
+    from app.worker import catch_up
+
+    db = session_factory()()
+    try:
+        return catch_up(db, automation_id)
+    finally:
+        db.close()
+
+
 def _community_task(task: str | None, event: dict) -> str:
     if task == "outbox":
         result = _outbox()
@@ -184,6 +195,9 @@ def _community_task(task: str | None, event: dict) -> str:
         result = _finance_report(int(event["report_id"]))
     elif task == "embed":
         result = _embed()
+    elif task == "catch-up":
+        aid = event.get("automation_id")
+        result = _catch_up(int(aid) if aid else None)
     elif task == "dropbox-sync":
         actor = event.get("actor_id")
         result = _dropbox_sync(int(actor) if actor else None)

@@ -227,6 +227,15 @@ def _mark_duty_done(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str
     return {"message": done.message, "duty_id": done.id}
 
 
+def _check_mail_now(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return {"message": automations.check_now(db, actor).message}
+
+
+def _run_automation_now(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    done = automations.run_now(db, actor, _int(args, "automation_id"))
+    return {"message": done.message, "automation_id": done.id}
+
+
 def _close_action_item(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     item, choice = _int(args, "action_item_id"), _str(args, "choice")
     done = duties.close_action_item(db, actor, item, choice, note=_optional_str(args, "note"),
@@ -851,6 +860,38 @@ TOOLS: tuple[Tool, ...] = (
         ),
         run=_automations,
         allowed=_can(Perm.AUTOMATIONS_MANAGE),
+    ),
+    Tool(
+        name="check_mail_now",
+        title="Check mail now",
+        description=(
+            "Do now what the portal does each hour with mail: read the board's inbox, read "
+            "any monthly reports that came, and run the automations that are due, which may "
+            "email the people they reach. It starts and returns; results show in "
+            "list_automations after a minute or two."
+        ),
+        run=_check_mail_now,
+        allowed=_can(Perm.AUTOMATIONS_MANAGE),
+        scope=WRITE,
+        consent="read the board's inbox now and run the automations that are due",
+        hints={"openWorldHint": True},
+    ),
+    Tool(
+        name="run_automation_now",
+        title="Run an automation now",
+        description=(
+            "Run one scheduled automation (by its id from list_automations) once now, as if "
+            "it were due, after reading the inbox and any reports that came. It emails the "
+            "people it reaches for real; its schedule is unchanged. Tell the person which "
+            "automation and who it emails, and get their yes, before calling this."
+        ),
+        run=_run_automation_now,
+        properties={"automation_id": {"type": "integer"}},
+        required=("automation_id",),
+        allowed=_can(Perm.AUTOMATIONS_MANAGE),
+        scope=WRITE,
+        consent="run a scheduled automation now, which emails the people it reaches",
+        hints={"openWorldHint": True},
     ),
     Tool(
         name="preview_weekly_review",

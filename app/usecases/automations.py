@@ -30,6 +30,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import background as bg
 from app.audit import audit
 from app.config import get_settings
 from app.models import Automation, AutomationRun, as_utc
@@ -510,6 +511,68 @@ def preview(db: Session, actor: Actor, automation_id: int) -> PreviewView:
     except svc.RunError as exc:
         raise UseCaseError(str(exc)) from exc
     return PreviewView(c.nothing, c.subject, tuple(c.lines), tuple(t.title for t in c.todos))
+
+
+# --- Running now ---------------------------------------------------------------------------
+
+
+def _catch_up(automation_id: int | None = None) -> None:
+    from app.db import session_factory
+    from app.worker import catch_up
+
+    db = session_factory()()
+    try:
+        catch_up(db, automation_id)
+    finally:
+        db.close()
+
+
+def check_now(db: Session, actor: Actor, *, start=None) -> Done:
+    """Do now what the hourly pass does with mail: read the inbox, read any reports that
+    came, and run the automations that are due. Starts it and returns; it takes a minute
+    or two, and what it does shows on each automation's page."""
+    _enabled()
+    actor.require(Perm.AUTOMATIONS_MANAGE)
+    start = start or bg.start
+    if not start("catch-up", _catch_up):
+        raise UseCaseError("It couldn't start just now. The hourly pass will do it.")
+    audit(db, "automation.check_now", actor=actor.user, ip=actor.ip)
+    db.commit()
+    return Done("Checking mail now. Anything it starts shows here in a minute or two.")
+
+
+def run_now(db: Session, actor: Actor, automation_id: int, *, start=None) -> Done:
+    """Run a scheduled automation once now, as if it were due, after reading the inbox
+    and any reports that came: it emails the people it reaches, and its schedule is
+    untouched. Asking runs it at most once every few minutes."""
+    _enabled()
+    actor.require(Perm.AUTOMATIONS_MANAGE)
+    row = _get(db, automation_id, actor)
+    _not_duty(row)
+    if row.trigger != "schedule":
+        raise UseCaseError("This one runs when mail comes in. Check mail now instead.")
+    if scheduled.reaches_board(row):
+        actor.require(Perm.AUTOMATIONS_APPROVE)
+    if row.status not in (svc.ON, svc.PAUSED):
+        raise UseCaseError("Turn it on first. Try it now shows what it would send.")
+    if scheduled.asked_lately(db, row.id):
+        raise UseCaseError("It was asked to run a moment ago. Give it a few minutes.")
+    start = start or bg.start
+    if not start("catch-up", _catch_up, automation_id=row.id):
+        raise UseCaseError("It couldn't start just now. Try again in a minute.")
+    audit(db, "automation.run_now", actor=actor.user, ip=actor.ip,
+          target_type="automation", target_id=row.id)  # fmt: skip
+    db.commit()
+    return Done(
+        f"Running it now. It reads the inbox first, then emails {_reaches(row)}; "
+        "the run shows here in a minute or two.",
+        row.id,
+    )
+
+
+def _reaches(row: Automation) -> str:
+    names = [scheduled.recipient_name(g) for g in row.recipients or []]
+    return " and ".join(names) or "the people it reaches"
 
 
 # --- What reads the duty calendar ---------------------------------------------------------

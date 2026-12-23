@@ -14,6 +14,8 @@
     <button class="primary">Show me what it will do</button>
   </form>
   <p class="muted small">Or on a schedule, like: &ldquo;Two days before each board meeting at 9 AM, email the board the open inferred todos and any polls that closed since the last meeting.&rdquo;</p>
+  <form method="post" action="/automations/check-now" class="inline">{{ csrf_input(request) }}<button class="link">Check mail now</button></form>
+  <span class="muted small">The portal reads the board's inbox every hour, then runs what's due. This does it now.</span>
 </section>
 {% if waiting %}
 <section class="card">

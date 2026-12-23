@@ -52,3 +52,25 @@ def run_later(
         background.add_task(invoke_task, task, community_id=require_community(), **payload)
     else:
         background.add_task(local, **payload)
+
+
+def start(task: str, local: Callable[..., None], **payload) -> bool:
+    """Start `task` now and don't wait: on the tasks function if there is one, else in a
+    thread here, for the community this request is for. For an entry point with no
+    BackgroundTasks of its own (an MCP tool). False if it couldn't start."""
+    community_id = require_community()
+    if get_settings().tasks_function_name:
+        return invoke_task(task, community_id=community_id, **payload)
+    import threading
+
+    from app.tenancy import for_community
+
+    def go() -> None:
+        with for_community(community_id):
+            try:
+                local(**payload)
+            except Exception:  # noqa: BLE001 - logged; the hourly pass catches up
+                log.exception("background task %s failed", task)
+
+    threading.Thread(target=go, daemon=True).start()
+    return True
