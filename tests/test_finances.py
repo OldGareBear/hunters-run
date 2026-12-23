@@ -341,15 +341,19 @@ def test_payments_are_matched_to_approvals_and_unpaid_approvals_count_against_ca
         {"date": "2026-10-28", "amount": 26_500.0},
     ]
     figures, flags = checks.review(
-        [_statement(10, payments=pay)], BUDGET, approvals, checks.Knobs(threshold=2_000)
+        [_statement(10, payments=pay, income=20_000.0)],
+        BUDGET,
+        approvals,
+        checks.Knobs(threshold=2_000),
     )
     by_payee = {p["payee"]: p["approval"] for p in figures["payments_over"]}
     assert by_payee == {"ENERGY PAVING": "2026-10-15", "BIG ROOFING": ""}
     assert any(f["id"] == "approvals" and "BIG ROOFING" in f["detail"] for f in flags)
     assert figures["approved_not_paid"] == [{"date": "2026-10-28", "amount": 26_500.0}]
-    # 50,000 less 26,500 owed, against an average month of 30,000.
-    assert figures["runway_months"] == 0.8
-    assert any(f["id"] == "runway" and f["level"] == "now" for f in flags)
+    # 50,000 less 26,500 owed, against an average month that spends 30,000 and brings
+    # in 20,000: 10,000 a month net.
+    assert figures["runway_months"] == 2.4
+    assert any(f["id"] == "runway" and f["level"] == "ask" for f in flags)
 
 
 def test_a_regular_payee_missing_this_month_and_a_balance_that_never_moves():
@@ -1310,3 +1314,69 @@ def test_the_finance_review_asks_for_explanations_once_and_keeps_them(db, treasu
     reads = {r.key: r for r in sources.reads(db, [sources.BUDGET, sources.EXPLAIN], model=asker)}
     assert sources.EXPLAIN not in reads
     assert "Explained: a high renewal" in reads[sources.BUDGET].text
+
+
+def test_runway_counts_what_comes_in_each_month():
+    approvals = [{"date": "2026-10-28", "amount": 34_000.0}]
+    figures, flags = checks.review([_statement(10)], BUDGET, approvals, checks.Knobs())
+    # 50,000 less 34,000 leaves 16,000; income (40,000) covers spending (30,000).
+    assert figures["runway_months"] is None and figures["cushion_months"] == 0.5
+    assert "runway" not in {f["id"] for f in flags if f["level"] != "info"}
+    text = sources._cash(figures, []).text
+    assert "income covers spending on average" in text
+    figures, flags = checks.review(
+        [_statement(10, income=10_000.0)], BUDGET, [{"date": "2026-10-28", "amount": 45_000.0}],
+        checks.Knobs(),
+    )  # fmt: skip
+    assert figures["runway_months"] == 0.2
+    assert any(f["id"] == "runway" and f["level"] == "now" for f in flags)
+    figures, flags = checks.review(
+        [_statement(10)], BUDGET, [{"date": "2026-10-28", "amount": 60_000.0}], checks.Knobs()
+    )
+    flag = next(f for f in flags if f["id"] == "runway")
+    assert flag["level"] == "now" and "more than the operating cash" in flag["title"]
+
+
+def test_owners_paying_ahead_isnt_spending_outside_the_budget():
+    lines = _statement(10)["lines"] + [
+        {"name": "PREPAID RENT", "kind": "income", "month_actual": 0.0, "ytd_actual": 8_000.0,
+         "month_budget": None, "ytd_budget": None, "annual_budget": None, "found": True},
+        {"name": "OWNER CREDITS", "kind": "income", "month_actual": 0.0, "ytd_actual": -8_000.0,
+         "month_budget": None, "ytd_budget": None, "annual_budget": None, "found": True},
+        {"name": "ENGINEER", "kind": "expense", "month_actual": 0.0, "ytd_actual": 2_175.0,
+         "month_budget": None, "ytd_budget": None, "annual_budget": None, "found": True},
+    ]  # fmt: skip
+    figures, flags = checks.review([_statement(10, lines=lines)], BUDGET, [], checks.Knobs())
+    assert [u["name"] for u in figures["unmapped"]] == ["ENGINEER"]
+    assert {u["name"] for u in figures["unmapped_prepayments"]} == {"PREPAID RENT", "OWNER CREDITS"}
+
+
+def test_a_debit_booked_as_a_journal_entry_is_recorded():
+    octo = _statement(10)
+    octo["journal_debits"] = [
+        {"date": "2026-10-02", "amount": 2_916.67, "category": "MANAGEMENT", "memo": "fee",
+         "kind": "operating"}
+    ]  # fmt: skip
+    octo["bank_items"] = [
+        _item("operating", "debit", 2_916.67),  # the management fee, by journal entry
+        _item("operating", "debit", 66.0),  # in no register and no journal
+    ]
+    sept = _statement(9)
+    figures, flags = checks.review([sept, octo], BUDGET, [], checks.Knobs())
+    assert [i["amount"] for i in figures["bank_against_books"]["unrecorded"]] == [66.0]
+    assert next(f for f in flags if f["id"] == "bank-unrecorded")["level"] == "ask"
+
+
+def test_a_month_that_arrives_late_is_worked_into_the_figures(db, treasurer, monkeypatch):
+    monkeypatch.setattr(get_settings(), "inbox_address", "")
+    _keep(db, "10/2026")
+    model = FakeModel([_statement(8), _statement(10)])
+    reports.run(db, model=model, background=False)
+    first = calculate.for_latest(db, model=model)
+    assert first.figures["reports_this_year"] == ["2026-10-31"]
+    _keep(db, "08/2026")
+    reports.run(db, model=model, background=False)
+    again = calculate.for_latest(db, model=model)
+    assert again.id == first.id and again.period_end == first.period_end
+    assert again.figures["reports_this_year"] == ["2026-08-31", "2026-10-31"]
+    assert calculate.for_latest(db, model=model).figures == again.figures
