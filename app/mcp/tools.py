@@ -26,6 +26,7 @@ from app.usecases import (
     duties,
     hunter,
     polls,
+    reports,
     reservations,
     weekly_review,
 )
@@ -312,6 +313,26 @@ _POLL_FIELDS: dict[str, Any] = {
         "description": "24-hour time it closes that day, like 20:00. Default 23:59.",
     },
 }
+
+
+def _reports(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return {"reports": plain(reports.list_reports(db, actor))}
+
+
+def _report(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    report_id = _int(args, "report_id", 0) or reports.latest_report(db, actor)
+    return plain(reports.get_report(db, actor, report_id))
+
+
+def _decide_finding(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    due = _date(args, "due") if "due" in args else None
+    done = reports.decide(
+        db, actor, _int(args, "finding_id"), _str(args, "action"),
+        title=_optional_str(args, "title"), details=_optional_str(args, "details"),
+        owner=_optional_str(args, "owner"), due=due, repeat=_optional_str(args, "repeat"),
+        reason=_optional_str(args, "reason"), note=_optional_str(args, "note"),
+    )  # fmt: skip
+    return {"message": done.message, "finding_id": done.id}
 
 
 _NOTE: dict[str, Any] = {
@@ -646,6 +667,64 @@ TOOLS: tuple[Tool, ...] = (
         required=("action_item_id", "choice"),
         allowed=_can(Perm.DUTIES_MANAGE),
         scope=WRITE,
+        hints={"destructiveHint": True},
+    ),
+    Tool(
+        name="list_reports",
+        title="Reports to work through",
+        description=(
+            "The reports automations keep for the person signed in to work through, newest "
+            "first: the monthly finance review's, for one. Each has an id for get_report, "
+            "who it's for, and how many of its findings are still open."
+        ),
+        run=_reports,
+        allowed=_can(Perm.REPORTS),
+    ),
+    Tool(
+        name="get_report",
+        title="A report and its findings",
+        description=(
+            "One report's findings, grouped as Needs you, For management and FYI: each with "
+            "its id for decide_finding, its words, what state it's in (open, explained, made "
+            "a todo or a duty, rejected), any explanation found and its source, what became "
+            "of it last time, and the choices it has now. Without report_id, the newest. "
+            "The figures are worked out by the portal; only its owner and editors see it."
+        ),
+        run=_report,
+        properties={"report_id": {"type": "integer"}},
+        allowed=_can(Perm.REPORTS),
+    ),
+    Tool(
+        name="decide_finding",
+        title="Decide a finding",
+        description=(
+            "Decide one finding of a report, as the person signed in, like its buttons on "
+            "the report page. action: todo (a one-time duty on the calendar: title, details, "
+            "owner and due default to the finding's own words, its likely owner and two "
+            "weeks out), duty (the same, repeating: repeat defaults to monthly), reject "
+            "(reason: explained, wrong or not_worth; note optional, with no owner's name, "
+            "unit or address), edit (new title and details; the figures stay the portal's), "
+            "still_raise (an explained one raised anyway) or undo. owner takes a value from "
+            "the report's owner_choices. Whoever a todo is for sees its title and details. "
+            "Show the person the finding and what you'll do, and get their yes, first."
+        ),
+        run=_decide_finding,
+        properties={
+            "finding_id": {"type": "integer"},
+            "action": {"type": "string", "enum": list(reports.ACTIONS)},
+            "title": {"type": "string", "maxLength": 300},
+            "details": {"type": "string", "maxLength": 2000},
+            "owner": {"type": "string"},
+            "due": {"type": "string", "format": "date"},
+            "repeat": {"type": "string"},
+            "reason": {"type": "string", "enum": list(reports.REASONS)},
+            "note": {"type": "string", "maxLength": 500},
+        },
+        required=("finding_id", "action"),
+        allowed=_can(Perm.REPORTS),
+        scope=WRITE,
+        consent="decide the findings of reports you work through: make them todos or "
+        "duties, reject them, or reword them",
         hints={"destructiveHint": True},
     ),
     Tool(

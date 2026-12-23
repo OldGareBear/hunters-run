@@ -96,6 +96,9 @@ class Perm(StrEnum):
     AUTOMATIONS_MANAGE = "automations.manage"
     # Approve an automation's first forwards (the board).
     AUTOMATIONS_APPROVE = "automations.approve"
+    # Open the reports automations keep, and decide their findings: only a report's own
+    # owner and editors, which app/services/reports.py checks (board and management).
+    REPORTS = "reports"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {
@@ -125,6 +128,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.MANAGEMENT_FEEDBACK_READ,
             Perm.AUTOMATIONS_MANAGE,
             Perm.AUTOMATIONS_APPROVE,
+            Perm.REPORTS,
         }
     ),
     Role.MANAGEMENT: frozenset(
@@ -139,6 +143,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.EVENTS_MANAGE,
             Perm.HUNTER_NOTES_MANAGE,
             Perm.AUTOMATIONS_MANAGE,
+            Perm.REPORTS,
         }
     ),
     Role.HOMEOWNER: frozenset(

@@ -188,7 +188,9 @@ report arrives), report ("financial" for "report", else "none"), weekday (0 Mond
 Sunday, for a week; Monday if they didn't say), day (1 to 28, for a month; 1 if they \
 didn't say), hour (0 to 23; 7 if they didn't say) and days_before (0 to 14, for a meeting; \
 1 if they didn't say); reads, the keys of the records it should read; does, "email" and/or \
-"suggest_todos"; to, "board", "management" and/or "office:" and an office's key, like \
+"suggest_todos", and "keep_report" too when it reads the portal's calculations and they want \
+a report of the findings to work through (make each a todo or reject it); to, "board", \
+"management" and/or "office:" and an office's key, like \
 "office:treasurer" (whom it emails; ["board"] when it only suggests todos; an office when \
 they name one, like the treasurer); ask, one to three plain sentences saying what to look \
 for and what to write, from what they wrote.
