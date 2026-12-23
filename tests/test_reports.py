@@ -1,0 +1,395 @@
+"""Reports an automation keeps, and their findings: made from what code found, decided by
+the report's owner and editors (todo, duty, reject, reword, raise anyway, undo), carried
+forward to the next report, and the same from the page and the MCP tools."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.models import (
+    AuditLog,
+    Automation,
+    AutomationRun,
+    Duty,
+    DutyInstance,
+    Finding,
+    Report,
+)
+from app.permissions import Role
+from app.services import automation_reads as reads
+from app.services import findings as finding_service
+from app.services import offices
+from app.services import reports as report_service
+from app.services import scheduled_automations as sched
+from app.services.duties import local_today
+from app.usecases import reports as cases
+from app.usecases.base import Actor, NotAllowed, NotFound, UseCaseError
+from tests.test_duty_tools import _mcp, _names, _token
+
+TODAY = local_today()
+
+
+def _flag(fid, level="now", title="", detail="", explanation=None):
+    f = {"id": fid, "level": level, "title": title or fid, "detail": detail}
+    if explanation:
+        f["explanation"] = explanation
+    return f
+
+
+OCTOBER = [
+    _flag("over-Insurance", "now", "Insurance is $4,210.00 over its budget for the year"),
+    _flag("norec-Reserve", "ask", "No bank reconciliation for Reserve", "Book balance only."),
+    _flag(
+        "over-Accounting",
+        "now",
+        "Accounting is $900.00 over budget",
+        explanation={"status": "explained", "reason": "the audit cost more", "source": "minutes"},
+    ),  # fmt: skip
+    _flag("transfer-unseen-2026-10-15", "ask", "A transfer of $8,333.00 isn't at the bank"),
+]
+
+
+@pytest.fixture
+def treasurer(db, make_user):
+    offices.offices(db)
+    user = make_user(Role.BOARD, "treasurer@example.com", "Terry Treasurer")
+    user.offices = ["treasurer"]
+    db.commit()
+    return user
+
+
+@pytest.fixture
+def other(make_user):
+    return make_user(Role.BOARD, "other@example.com", "Other Board")
+
+
+def _automation(db, **kw) -> Automation:
+    row = Automation(
+        name="Monthly finance review", action="scheduled", trigger="schedule", status="on",
+        schedule={"every": "report", "report": "financial"}, reads=["budget_check"],
+        does=["email", sched.KEEP_REPORT], recipients=["office:treasurer"],
+        ask="Say how we're doing.", **kw,
+    )  # fmt: skip
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _keep(db, auto, flags, key="report:financial:2026-10-31", context="October 2026"):
+    run = db.scalar(
+        select(AutomationRun).where(AutomationRun.automation_id == auto.id,
+                                    AutomationRun.message_key == key)
+    ) or AutomationRun(automation_id=auto.id, message_key=key, status="checking")  # fmt: skip
+    db.add(run)
+    db.flush()
+    reading = reads.Reading(
+        Role.BOARD, [reads.Source("r1", "budget_check", "Budget", "", findings=flags)]
+    )
+    report = report_service.keep_for_run(db, auto, run, reading, context)
+    db.commit()
+    return report
+
+
+def _by_key(report):
+    return {f.key: f for f in report.findings}
+
+
+# --- Making a report ---------------------------------------------------------------------
+
+
+def test_a_report_belongs_to_the_office_it_emails_and_holds_code_s_findings(db, treasurer):
+    report = _keep(db, _automation(db), OCTOBER)
+    assert report.owner == "office:treasurer" and report.editors == []
+    assert report.title == "Monthly finance review: October 2026"
+    found = _by_key(report)
+    assert set(found) == {"over-Insurance", "norec-Reserve", "over-Accounting", "transfer-unseen"}
+    assert found["over-Insurance"].state == "open" and found["over-Insurance"].amount == 4210.0
+    assert found["over-Accounting"].state == "explained"
+    assert found["norec-Reserve"].level == "ask"
+
+
+def test_running_again_refreshes_the_words_and_keeps_the_decisions(db, treasurer):
+    auto = _automation(db)
+    report = _keep(db, auto, OCTOBER)
+    finding_service.reject(db, _by_key(report)["norec-Reserve"], treasurer, "not_worth")
+    db.commit()
+    again = _keep(db, auto, [_flag("norec-Reserve", "ask", "Still no reconciliation")])
+    assert again.id == report.id
+    kept = _by_key(again)["norec-Reserve"]
+    assert kept.state == "rejected" and kept.title == "Still no reconciliation"
+
+
+def test_an_automation_for_management_alone_keeps_no_report(db, treasurer):
+    auto = _automation(
+        db,
+    )
+    auto.recipients = ["management"]
+    db.commit()
+    assert _keep(db, auto, OCTOBER) is None
+
+
+def test_keys_lose_their_dates_and_amounts_come_from_the_words():
+    assert finding_service.key_of("reserve-out-2026-09-30") == "reserve-out"
+    assert finding_service.key_of("dup-Acme-412.5") == "dup-Acme-412.5"
+    assert finding_service.amount_of("It went to -$13,925.28 at the bank") == 13925.28
+    assert finding_service.amount_of("No reconciliation") is None
+
+
+def test_the_card_says_it_keeps_a_report_only_when_it_reads_what_raises_findings(db, treasurer):
+    card = sched.check_card(
+        {"schedule": {"every": "week"}, "reads": ["calendar_todos"],
+         "does": ["email", "keep_report"], "to": ["board"], "name": "Weekly",
+         "ask": "List what's due."},
+        "Every week, email the board what's due.",
+    )  # fmt: skip
+    assert card.does == ("email",)
+    auto = _automation(db)
+    assert "keeps a report of its findings for the Treasurer" in sched.describe(auto)["does"]
+
+
+# --- The next report ---------------------------------------------------------------------
+
+
+def test_the_next_report_carries_forward_what_became_of_each_finding(db, treasurer):
+    auto = _automation(db)
+    october = _keep(db, auto, OCTOBER)
+    found = _by_key(october)
+    todo = finding_service.make_duty(
+        db, found["norec-Reserve"], treasurer,
+        finding_service.TodoFields("Ask for the reserve reconciliation", "", "management", TODAY),
+    )  # fmt: skip
+    finding_service.reject(db, found["over-Insurance"], treasurer, "explained", "Paid early.")
+    db.commit()
+    november = _keep(
+        db, auto,
+        [_flag("norec-Reserve", "ask", "No bank reconciliation for Reserve"),
+         _flag("over-Insurance", "now", "Insurance is $5,000.00 over")],
+        key="report:financial:2026-11-30", context="November 2026",
+    )  # fmt: skip
+    nov = _by_key(november)
+    assert nov["norec-Reserve"].state == "todo" and nov["norec-Reserve"].duty_id == todo.id
+    assert "Still open" in nov["norec-Reserve"].history
+    assert nov["over-Insurance"].state == "open"
+    assert "Rejected in Monthly finance review: October 2026" in nov["over-Insurance"].history
+    assert "Paid early." in nov["over-Insurance"].history
+    # October's findings that November didn't raise, and nobody decided, are resolved.
+    db.refresh(october)
+    old = _by_key(october)
+    assert old["over-Accounting"].state == "resolved" and old["transfer-unseen"].state == "resolved"
+    assert old["norec-Reserve"].state == "todo"
+
+
+def test_a_todo_marked_done_that_didn_t_fix_it_is_raised_again_saying_so(db, treasurer):
+    auto = _automation(db)
+    found = _by_key(_keep(db, auto, OCTOBER))
+    duty = finding_service.make_duty(
+        db, found["norec-Reserve"], treasurer,
+        finding_service.TodoFields("Get the reserve reconciliation", "", "board", TODAY),
+    )  # fmt: skip
+    db.add(DutyInstance(duty_id=duty.id, due=TODAY, completed_by_id=treasurer.id))
+    db.commit()
+    nov = _by_key(_keep(db, auto, OCTOBER[1:2], key="report:financial:2026-11-30"))
+    assert nov["norec-Reserve"].state == "open" and nov["norec-Reserve"].duty_id is None
+    assert "was marked done" in nov["norec-Reserve"].history
+
+
+# --- Deciding ------------------------------------------------------------------------------
+
+
+def test_a_todo_starts_from_the_finding_and_a_question_for_management_is_management_s(
+    db, treasurer
+):
+    report = _keep(db, _automation(db), OCTOBER)
+    f = _by_key(report)["norec-Reserve"]
+    actor = Actor(treasurer)
+    done = cases.decide(db, actor, f.id, cases.TODO)
+    duty = db.get(Duty, db.get(Finding, f.id).duty_id)
+    assert duty.title == "No bank reconciliation for Reserve" and duty.owners == ["management"]
+    assert duty.repeat == "none" and duty.first_due == TODAY + timedelta(days=14)
+    assert "Book balance only." in duty.details and report.title in duty.details
+    assert done.message.startswith('Added "No bank reconciliation for Reserve"')
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "finding.todo")) is not None
+    view = cases.get_report(db, actor, report.id)
+    shown = next(v for _, items in view.sections for v in items if v.id == f.id)
+    assert shown.state_words == "Made a todo" and shown.duty_owner == "Management"
+    assert shown.choices == (cases.EDIT, cases.UNDO)
+
+
+def test_a_duty_repeats_and_an_owner_must_be_one_the_calendar_knows(db, treasurer):
+    report = _keep(db, _automation(db), OCTOBER)
+    f = _by_key(report)["over-Insurance"]
+    actor = Actor(treasurer)
+    with pytest.raises(UseCaseError):
+        cases.decide(db, actor, f.id, cases.DUTY, owner="someone@outside.example")
+    cases.decide(
+        db, actor, f.id, cases.DUTY, title="Watch insurance each month", owner="office:treasurer"
+    )
+    duty = db.get(Duty, db.get(Finding, f.id).duty_id)
+    assert duty.repeat == "monthly" and duty.owners == ["office:treasurer"]
+    assert db.get(Finding, f.id).state == "duty"
+
+
+def test_a_rejection_note_can_t_name_an_owner(db, treasurer, make_user):
+    make_user(Role.HOMEOWNER, "pat@home.example", "Pat Whitcombe")
+    report = _keep(db, _automation(db), OCTOBER)
+    f = _by_key(report)["over-Insurance"]
+    actor = Actor(treasurer)
+    with pytest.raises(UseCaseError, match="owners' names"):
+        cases.decide(db, actor, f.id, cases.REJECT, reason="explained", note="Whitcombe paid late.")
+    with pytest.raises(UseCaseError, match="Pick why"):
+        cases.decide(db, actor, f.id, cases.REJECT, reason="because")
+    cases.decide(db, actor, f.id, cases.REJECT, reason="explained", note="An owner paid late.")
+    row = db.get(Finding, f.id)
+    assert row.state == "rejected" and row.note == "An owner paid late."
+    assert row.decided_by_id == treasurer.id
+
+
+def test_rewording_keeps_code_s_words_and_explained_ones_can_be_raised_anyway(db, treasurer):
+    report = _keep(db, _automation(db), OCTOBER)
+    found = _by_key(report)
+    actor = Actor(treasurer)
+    cases.decide(db, actor, found["over-Insurance"].id, cases.EDIT, title="Insurance ran over",
+                 details="Renewal came in high.")  # fmt: skip
+    row = db.get(Finding, found["over-Insurance"].id)
+    assert finding_service.shown_title(row) == "Insurance ran over"
+    assert row.title.startswith("Insurance is $4,210.00") and row.state == "open"
+    with pytest.raises(UseCaseError):
+        cases.decide(db, actor, found["over-Insurance"].id, cases.STILL_RAISE)
+    cases.decide(db, actor, found["over-Accounting"].id, cases.STILL_RAISE)
+    assert db.get(Finding, found["over-Accounting"].id).state == "open"
+    # A rerun doesn't put an explanation back over the person's call.
+    _keep(db, report.automation, OCTOBER)
+    assert db.get(Finding, found["over-Accounting"].id).state == "open"
+
+
+def test_undo_takes_a_todo_off_the_calendar_unless_it_s_done(db, treasurer):
+    report = _keep(db, _automation(db), OCTOBER)
+    found = _by_key(report)
+    actor = Actor(treasurer)
+    cases.decide(db, actor, found["norec-Reserve"].id, cases.TODO)
+    duty_id = db.get(Finding, found["norec-Reserve"].id).duty_id
+    cases.decide(db, actor, found["norec-Reserve"].id, cases.UNDO)
+    assert db.get(Duty, duty_id) is None
+    assert db.get(Finding, found["norec-Reserve"].id).state == "open"
+    cases.decide(db, actor, found["over-Insurance"].id, cases.TODO)
+    duty_id = db.get(Finding, found["over-Insurance"].id).duty_id
+    db.add(DutyInstance(duty_id=duty_id, due=TODAY, completed_by_id=treasurer.id))
+    db.commit()
+    with pytest.raises(UseCaseError, match="marked done"):
+        cases.decide(db, actor, found["over-Insurance"].id, cases.UNDO)
+
+
+# --- Who sees it ---------------------------------------------------------------------------
+
+
+def test_only_its_owner_and_editors_open_it_and_the_owner_picks_the_editors(
+    db, treasurer, other, make_user
+):
+    report = _keep(db, _automation(db), OCTOBER)
+    f = _by_key(report)["over-Insurance"]
+    with pytest.raises(NotFound):
+        cases.get_report(db, Actor(other), report.id)
+    with pytest.raises(NotFound):
+        cases.decide(db, Actor(other), f.id, cases.TODO)
+    assert cases.list_reports(db, Actor(other)) == []
+    pm = make_user(Role.MANAGEMENT, "pm@manager.example")
+    homeowner = make_user(Role.HOMEOWNER, "o@home.example")
+    with pytest.raises(NotAllowed):
+        cases.list_reports(db, Actor(homeowner))
+    # Management can't be let in: what the finance review reads is the board's.
+    choices = [g for g, _ in cases.get_report(db, Actor(treasurer), report.id).editor_choices]
+    assert "board" in choices and "management" not in choices
+    with pytest.raises(UseCaseError):
+        cases.set_editors(db, Actor(treasurer), report.id, ["management"])
+    cases.set_editors(db, Actor(treasurer), report.id, ["board"])
+    assert cases.get_report(db, Actor(other), report.id).id == report.id
+    with pytest.raises(NotAllowed):
+        cases.set_editors(db, Actor(other), report.id, [])
+    with pytest.raises(NotFound):
+        cases.get_report(db, Actor(pm), report.id)
+    # Whoever holds the office now owns it: a new treasurer, the old one no longer.
+    treasurer.offices = []
+    other.offices = ["treasurer"]
+    db.commit()
+    assert report_service.is_owner(other, report) and not report_service.is_owner(treasurer, report)
+
+
+# --- The page, the email and the tools -------------------------------------------------------
+
+
+def test_the_page_shows_the_findings_and_decides_them(db, treasurer, other, client_for, client):
+    report = _keep(db, _automation(db), OCTOBER)
+    f = _by_key(report)["norec-Reserve"]
+    client.login(treasurer.email)
+    page = client.get(f"/reports/{report.id}")
+    assert page.status_code == 200
+    assert "No bank reconciliation for Reserve" in page.text and "For management" in page.text
+    assert "the audit cost more" in page.text
+    resp = client.post_form(
+        f"/reports/{report.id}/findings/{f.id}",
+        {"action": "todo", "title": "Ask for the reconciliation", "details": "",
+         "owner": "management", "due": (TODAY + timedelta(days=7)).isoformat()},
+    )  # fmt: skip
+    assert resp.status_code == 303
+    db.expire_all()
+    duty = db.get(Duty, db.get(Finding, f.id).duty_id)
+    assert duty.title == "Ask for the reconciliation" and duty.first_due == TODAY + timedelta(
+        days=7
+    )
+    assert client.get("/reports").status_code == 200
+    stranger = client_for(Role.BOARD, "stranger@example.com")
+    assert stranger.get(f"/reports/{report.id}").status_code == 404
+
+
+def test_the_finance_review_email_links_its_report_for_the_treasurer(db, treasurer, monkeypatch):
+    auto = _automation(db)
+    report = _keep(db, auto, OCTOBER)
+    run = db.get(AutomationRun, report.run_id)
+    run.facts = ["Insurance is over its budget."]
+    run.automation = auto
+    sched.deliver(db, run)
+    db.commit()
+    from app.models import EmailMessage
+
+    mail = db.scalar(select(EmailMessage).where(EmailMessage.kind == "automation_message"))
+    assert f"/reports/{report.id}" in mail.text_body
+    assert mail.to_email == "treasurer@example.com"
+    assert get_settings().base_url.rstrip("/") in mail.text_body
+
+
+def test_the_tools_list_a_report_and_decide_a_finding(client, db, treasurer, other):
+    report = _keep(db, _automation(db), OCTOBER)
+    f = _by_key(report)["over-Insurance"]
+    read = _token(db, treasurer, "read")
+    assert {"list_reports", "get_report"} <= _names(client, read)
+    assert "decide_finding" not in _names(client, read)
+    token = _token(db, treasurer, "read write")
+    listed = _mcp(client, token, "tools/call", {"name": "list_reports", "arguments": {}})
+    assert listed["result"]["structuredContent"]["reports"][0]["id"] == report.id
+    got = _mcp(client, token, "tools/call", {"name": "get_report", "arguments": {}})
+    sections = got["result"]["structuredContent"]["sections"]
+    assert sections[0][0] == "Needs you"
+    answer = _mcp(
+        client, token, "tools/call",
+        {"name": "decide_finding",
+         "arguments": {"finding_id": f.id, "action": "reject", "reason": "not_worth"}},
+    )  # fmt: skip
+    assert answer["result"]["structuredContent"]["message"] == "Rejected."
+    db.expire_all()
+    assert db.get(Finding, f.id).state == "rejected"
+    outsider = _token(db, other, "read write")
+    refused = _mcp(
+        client, outsider, "tools/call",
+        {"name": "decide_finding", "arguments": {"finding_id": f.id, "action": "undo"}},
+    )  # fmt: skip
+    assert refused["result"]["isError"] is True
+
+
+def test_reports_and_findings_stay_in_their_community(db, treasurer):
+    report = _keep(db, _automation(db), OCTOBER)
+    assert db.scalar(select(Report)).community_id == report.community_id
+    assert {f.community_id for f in report.findings} == {report.community_id}

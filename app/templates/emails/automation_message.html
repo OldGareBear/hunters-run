@@ -1,5 +1,6 @@
 {% extends "_layout.html" %}
 {% block body %}
+{% if report_url %}<p><a href="{{ report_url }}">Work through these findings on the portal</a>: make one a todo or a duty, or reject it with a reason.</p>{% endif %}
 {% if lines %}<ul>{% for l in lines %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
 {% for t in tables or [] %}<p style="margin:18px 0 6px;font-weight:600">{{ t.title }}</p>
 <table role="presentation" cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;font-size:13px">

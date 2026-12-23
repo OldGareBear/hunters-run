@@ -1,4 +1,6 @@
-{% for l in lines %}- {{ l }}
+{% if report_url %}Work through these findings on the portal (make one a todo or a duty, or reject it with a reason): {{ report_url }}
+
+{% endif %}{% for l in lines %}- {{ l }}
 {% endfor %}{% for t in tables or [] %}
 {{ t.title }}
 {% for row in t.rows %}- {{ row|select|join(" | ") }}

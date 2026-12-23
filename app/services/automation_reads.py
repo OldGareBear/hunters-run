@@ -59,6 +59,7 @@ READS: dict[str, str] = {
     **finance.READS,
 }
 BOARD_ONLY = tuple(finance.READS)  # never read for an automation that reaches management
+FINDINGS = tuple(finance.READS)  # what raises findings, for a report to keep
 
 LOOKAHEAD_DAYS = 14
 MAX_SOURCE_CHARS = 6_000
@@ -77,6 +78,8 @@ class Source:
     suggestion_id: int | None = None
     calculated: bool = False  # worked out by the portal: amounts in the email are checked
     table: dict | None = None  # {"title", "headers", "rows"}: shown in the email as is
+    # What code found in it ({id, level, title, detail, explanation?}): a report's findings.
+    findings: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -210,7 +213,15 @@ def read(
     if role == Role.BOARD and needs_reports(reads):
         for r in finance.reads(db, reads):
             sources.append(
-                Source("", r.key, r.title, r.text, calculated=r.calculated, table=r.table)
+                Source(
+                    "",
+                    r.key,
+                    r.title,
+                    r.text,
+                    calculated=r.calculated,
+                    table=r.table,
+                    findings=list(r.findings),
+                )  # fmt: skip
             )
     for i, s in enumerate(sources, start=1):
         s.key = f"r{i}"
