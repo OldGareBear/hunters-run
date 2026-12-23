@@ -222,6 +222,7 @@ SECURED_BY = (
     "0051_finance_review",
     "0057_reports_and_findings",
     "0060_report_publishing",
+    "0062_finding_context",
 )
 
 

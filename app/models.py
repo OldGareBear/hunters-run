@@ -1629,6 +1629,9 @@ class Report(CommunityOwned, Base):
     # hand (then a refresh from the findings asks first).
     draft: Mapped[str] = mapped_column(Text, default="", server_default="")
     draft_edited: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # A fingerprint of the findings the draft was last written up from, so publishing
+    # knows when to write it up again (app/services/report_writing.py).
+    written_from: Mapped[str] = mapped_column(String(64), default="", server_default="")
     # The owner's own note, word for word at the end of each version.
     owner_note: Mapped[str] = mapped_column(Text, default="", server_default="")
     # The one-time duty that reminds its owner to publish it, marked done on publishing.
@@ -1644,6 +1647,9 @@ class Report(CommunityOwned, Base):
     )
     findings: Mapped[list[Finding]] = relationship(
         back_populates="report", order_by="Finding.position", cascade="all, delete-orphan"
+    )
+    turns: Mapped[list[ReportTurn]] = relationship(
+        back_populates="report", order_by="ReportTurn.id", cascade="all, delete-orphan"
     )
 
 
@@ -1690,6 +1696,12 @@ class Finding(CommunityOwned, Base):
     rejected_level: Mapped[str] = mapped_column(String(10), default="", server_default="")
     rejected_amount: Mapped[float | None] = mapped_column()
     held: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # What an editor added to explain the finding, in their own words: the write-up for
+    # the board works it in, and later runs read it as the board's own explanation.
+    context: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # Whether later runs learn from what was said about it (its rejection's note, its
+    # context): an editor can keep a correction to this report alone.
+    remember: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _ts(default=utcnow)
@@ -1697,6 +1709,34 @@ class Finding(CommunityOwned, Base):
     report: Mapped[Report] = relationship(back_populates="findings")
     duty: Mapped[Duty | None] = relationship()
     decided_by: Mapped[User | None] = relationship()
+
+
+class ReportTurn(CommunityOwned, Base):
+    """One step in working a report through: something an editor said ("insurance isn't
+    over, we prepaid it") or did to a finding, and what came of it. The turns are the
+    report's history, read in order when its write-up is rewritten, and each can be
+    undone, newest first (app/services/report_turns.py)."""
+
+    __tablename__ = "report_turns"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # say | todo | context | reject | edit
+    text: Mapped[str] = mapped_column(Text, default="")  # the editor's own words, if any
+    reply: Mapped[str] = mapped_column(Text, default="")  # what came of it, in a line
+    finding_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id", ondelete="SET NULL"))
+    # What the turn changed, to undo it: [{"finding", "field", "was"}], and the write-up
+    # before it (so the sentences it changed can be shown).
+    effects: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    before: Mapped[str] = mapped_column(Text, default="")
+    # None until asked; then whether later reports learn from it.
+    remember: Mapped[bool | None] = mapped_column(Boolean)
+    undone: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+
+    report: Mapped[Report] = relationship(back_populates="turns")
+    by: Mapped[User | None] = relationship()
 
 
 class ReportVersion(CommunityOwned, Base):

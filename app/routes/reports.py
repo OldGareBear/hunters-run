@@ -1,5 +1,6 @@
 """The reports automations keep, on their own pages: work through each finding (make it a
-todo or a duty, reject it with a reason, change its wording). See app/usecases/reports.py."""
+todo, add context, take it out with a reason, change its wording), or tell the report
+what should change and have it rewritten. See app/usecases/reports.py."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from app.routes import cases
 from app.security.auth import require_perm
 from app.services import duties as duty_service
 from app.usecases import reports as rp
-from app.usecases.base import NotAllowed, NotFound
+from app.usecases.base import Done, NotAllowed, NotFound
 from app.web import render
 
 router = APIRouter(prefix="/reports")
@@ -47,7 +48,10 @@ def show(
         raise HTTPException(404) from None
     except NotAllowed:
         raise HTTPException(403) from None
-    return render(request, "reports/show.html", r=report)
+    response = render(request, "reports/show.html", r=report)
+    # The page's microphone button types what's said into the box; nothing else listens.
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
+    return response
 
 
 @router.post("/{report_id}/findings/{finding_id}")
@@ -64,6 +68,9 @@ def decide(
     reason: str = Form(""),
     note: str = Form(""),
     until: str = Form(""),
+    context: str = Form(""),
+    remember: str = Form(""),
+    remember_set: str = Form(""),
     back_to: str = Form(""),
     user: User = Depends(may_open),
     db: Session = Depends(get_db),
@@ -89,6 +96,8 @@ def decide(
             reason=reason,
             note=note,
             until=hold,
+            context=context,
+            remember=remember == "1" if remember_set else True,
         ),  # fmt: skip
     )
 
@@ -167,4 +176,60 @@ def share(
     return cases.run(
         f"/reports/{report_id}#draft",
         lambda: rp.share(db, cases.actor(request, user), report_id, group),
+    )
+
+
+@router.post("/{report_id}/say")
+def say(
+    request: Request,
+    report_id: int,
+    text: str = Form(""),
+    user: User = Depends(may_open),
+    db: Session = Depends(get_db),
+):
+    """Tell the report what should change; it's rewritten to answer. The answer shows
+    in the conversation, so nothing is flashed."""
+
+    def call() -> Done:
+        rp.say(db, cases.actor(request, user), report_id, text)
+        return Done("", report_id)
+
+    return cases.run(f"/reports/{report_id}#talk", call)
+
+
+@router.post("/{report_id}/undo")
+def undo(
+    request: Request, report_id: int, user: User = Depends(may_open), db: Session = Depends(get_db)
+):
+    """Undo the newest step taken on the report."""
+    return cases.run(
+        f"/reports/{report_id}#talk",
+        lambda: rp.undo_turn(db, cases.actor(request, user), report_id),
+    )
+
+
+@router.post("/{report_id}/turns/{turn_id}/remember")
+def remember(
+    request: Request,
+    report_id: int,
+    turn_id: int,
+    keep: str = Form(""),
+    user: User = Depends(may_open),
+    db: Session = Depends(get_db),
+):
+    """Whether later reports learn from what was said: keep=yes, or no for this one only."""
+    return cases.run(
+        f"/reports/{report_id}#talk",
+        lambda: rp.remember_turn(db, cases.actor(request, user), report_id, turn_id, keep == "yes"),
+    )
+
+
+@router.post("/{report_id}/rewrite")
+def rewrite(
+    request: Request, report_id: int, user: User = Depends(may_open), db: Session = Depends(get_db)
+):
+    """Write the report up again from the findings as they stand."""
+    return cases.run(
+        f"/reports/{report_id}#report",
+        lambda: rp.rewrite(db, cases.actor(request, user), report_id),
     )

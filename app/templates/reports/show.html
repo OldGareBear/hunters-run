@@ -1,149 +1,240 @@
 {% extends "base.html" %}
 {% block title %}{{ r.title }}{% endblock %}
+{% block main_class %}page report-page{% endblock %}
+{% macro day(d) %}{{ d.strftime("%B") }} {{ d.day }}{% endmacro %}
 {% block content %}
-<p class="small"><a href="/reports">Reports</a></p>
-<h1>{{ r.title }}</h1>
-<p class="muted">Made {{ r.made_on.strftime("%b") }} {{ r.made_on.day }}, {{ r.made_on.year }} for {{ r.owner_name }}. Only {{ r.owner_name }}{% for g, name in r.editors %}{% if loop.last %} and {% else %}, {% endif %}{{ name }}{% endfor %} can see this draft. The figures are worked out by the portal; you decide what becomes of each finding.</p>
-{% for heading, items in r.sections %}
-<section class="card">
-  <h2>{{ heading }}</h2>
-  {% for f in items %}
-  <div class="note" id="finding-{{ f.id }}">
-    <strong>{{ f.title }}</strong> <span class="pill">{{ f.state_words }}</span>{% if f.edited %} <span class="muted small">reworded</span>{% endif %}
-    {% if f.detail %}<div class="small">{{ f.detail }}</div>{% endif %}
-    {% if f.explanation %}<div class="small">{{ "Explained" if f.state == "explained" else "Partly explained" }}: {{ f.explanation }}{% if f.explained_by %} ({{ f.explained_by }}){% endif %}</div>{% endif %}
-    {% if f.history %}<div class="muted small">{{ f.history }}</div>{% endif %}
-    {% if f.duty_title %}<div class="small">On the duty calendar: <a href="/duties/{{ f.duty_id }}">{{ f.duty_title }}</a>{% if f.duty_owner %}, for {{ f.duty_owner }}{% endif %}{% if f.duty_due %}, due {{ f.duty_due.strftime("%b") }} {{ f.duty_due.day }}{% endif %}</div>{% endif %}
-    {% if f.reason %}<div class="small">{{ f.reason }}{% if f.note %}: {{ f.note }}{% endif %}{% if f.hold_until %} <span class="muted">Quiet until {{ f.hold_until.strftime("%b") }} {{ f.hold_until.day }}, {{ f.hold_until.year }} unless it gets worse.</span>{% endif %}</div>{% endif %}
-    {% if f.decided_by %}<div class="muted small">By {{ f.decided_by }}{% if f.decided_on %} on {{ f.decided_on.strftime("%b") }} {{ f.decided_on.day }}{% endif %}</div>{% endif %}
-    {% if f.choices %}
-    <div class="page-actions">
-      {% if "still_raise" in f.choices %}
-      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="inline">{{ csrf_input(request) }}<input type="hidden" name="action" value="still_raise"><button class="link">Still raise it</button></form>
-      {% endif %}
-      {% if "retire" in f.choices %}
-      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="inline" data-confirm="Retire this rejection? The review stops reading its note and raises the finding again next time.">{{ csrf_input(request) }}<input type="hidden" name="action" value="retire"><button class="link">Retire the rejection</button></form>
-      {% endif %}
+<header class="report-head">
+  <div class="report-title">
+    <p class="crumbs"><a href="/reports">Reports</a></p>
+    <h1>{{ r.title }}</h1>
+    <p class="report-sub">{% if r.versions %}Version {{ r.versions[0].number }} published {{ day(r.versions[0].published_on) }}. You're working on the next one.{% else %}Draft for the {{ r.owner_name }}. Only {{ r.owner_name }}{% for g, name in r.editors %}{% if loop.last %} and {% else %}, {% endif %}{{ name }}{% endfor %} can see it until it's published.{% endif %}</p>
+  </div>
+  <div class="report-progress">
+    {% if r.total %}
+    <div class="progress-words"><strong>{{ r.decided }} of {{ r.total }}</strong> finding{{ "s" if r.total != 1 }} decided</div>
+    <progress max="{{ r.total }}" value="{{ r.decided }}" aria-label="Findings decided">{{ r.decided }} of {{ r.total }}</progress>
+    {% endif %}
+    {% if r.may_set_editors %}
+    <form method="post" action="/reports/{{ r.id }}/publish" data-busy="Publishing…">{{ csrf_input(request) }}<button class="big-primary" {% if not r.unpublished_changes and not r.behind %}disabled{% endif %}>{{ "Publish version %d" % (r.versions[0].number + 1) if r.versions else "Publish" }}</button></form>
+    {% endif %}
+  </div>
+</header>
+
+<div class="report-layout">
+<div class="report-main">
+
+  <section class="report-card" id="report">
+    <p class="eyebrow">The report as the board will read it</p>
+    <div class="write-up">
+      {% for text, changed in r.blocks %}
+      <div class="{{ 'changed' if changed }}">{{ text | answer }}</div>
+      {% endfor %}
+    </div>
+    {% if r.blocks | selectattr(1) | list %}<p class="legend"><span class="swatch" aria-hidden="true"></span>Just rewritten from what you said</p>{% endif %}
+    {% if r.behind %}
+    <div class="behind">
+      <span>Your latest changes aren't in the words yet. Publishing works them in, or you can do it now.</span>
+      <form method="post" action="/reports/{{ r.id }}/rewrite" data-busy="Rewriting…">{{ csrf_input(request) }}<button class="pill-button">Rewrite now</button></form>
+    </div>
+    {% endif %}
+    <details class="quiet">
+      <summary>Edit the words yourself</summary>
+      <form method="post" action="/reports/{{ r.id }}/draft">
+        {{ csrf_input(request) }}<input type="hidden" name="action" value="save">
+        <label class="visually-hidden" for="draft-words">The report's words</label>
+        <textarea id="draft-words" name="text" rows="12">{% for text, changed in r.blocks %}{{ text }}{% if not loop.last %}
+
+{% endif %}{% endfor %}</textarea>
+        <p class="hint">Words you change by hand stay as you left them. Talking to Hunter or publishing won't rewrite them.</p>
+        <button class="pill-button">Save the words</button>
+      </form>
+    </details>
+  </section>
+
+  {% for f in r.findings %}
+  <article class="finding{% if not f.undecided %} decided{% endif %}{% if f.state == 'rejected' %} taken-out{% endif %}" id="finding-{{ f.id }}">
+    <div class="finding-top">
+      <span class="badge {{ 'badge-open' if f.undecided else ('badge-out' if f.state == 'rejected' else 'badge-done') }}" aria-hidden="true">
+        {% if f.undecided %}<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>
+        {% elif f.state == 'rejected' %}<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        {% else %}<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{% endif %}
+      </span>
+      <div class="finding-words">
+        <h2>{{ f.title }}</h2>
+        {% if f.status %}<p class="status">{{ f.status }}</p>{% endif %}
+        {% if f.detail and f.undecided %}<p>{{ f.detail }}</p>{% endif %}
+        {% if f.explanation and f.undecided %}<p class="aside-line">From the board's records: {{ f.explanation }}{% if f.explained_by %} ({{ f.explained_by }}){% endif %}.</p>{% endif %}
+        {% if f.context %}<p class="aside-line">You added: {{ f.context }}{% if not f.remember %} <span class="muted">(this report only)</span>{% endif %}</p>{% endif %}
+        {% if f.history and f.undecided %}<p class="muted small">{{ f.history }}</p>{% endif %}
+        {% if f.duty_id %}<p class="small"><a href="/duties/{{ f.duty_id }}">Open the todo</a></p>{% endif %}
+      </div>
       {% if "undo" in f.choices %}
-      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="inline" data-confirm="Undo this decision?{% if f.duty_title %} Its todo comes off the duty calendar unless it's been marked done.{% endif %}">{{ csrf_input(request) }}<input type="hidden" name="action" value="undo"><button class="link">Undo</button></form>
+      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="finding-undo"{% if f.duty_title %} data-confirm="Undo this? Its todo comes off the duty calendar unless it's been marked done."{% endif %}>{{ csrf_input(request) }}<input type="hidden" name="action" value="undo"><button class="pill-button">Undo</button></form>
       {% endif %}
     </div>
-    {% if "todo" in f.choices %}
-    <details><summary>Make it a todo or a duty</summary>
-      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}">
-        {{ csrf_input(request) }}
-        <label>Title <input name="title" maxlength="200" value="{{ f.todo.title }}" required></label>
-        <label>Details <textarea name="details" rows="3">{{ f.todo.details }}</textarea>
-          <span class="muted small">Whoever it's for sees exactly this. Leave out what they shouldn't see.</span></label>
-        <label>For <select name="owner">{% for value, label in r.owner_choices %}<option value="{{ value }}" {% if value == f.todo.owner %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-        <label>Due <input type="date" name="due" value="{{ f.todo.due.isoformat() }}" required></label>
-        <label>Repeats <select name="repeat">{% for value, label in r.repeats %}{% if value != "none" %}<option value="{{ value }}" {% if value == "monthly" %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select>
-          <span class="muted small">Only for a duty.</span></label>
-        <button class="primary" name="action" value="todo">Make it a todo</button>
-        <button name="action" value="duty">Make it a repeating duty</button>
-      </form>
-    </details>
+    {% if f.choices %}
+    <div class="finding-actions">
+      {% if "todo" in f.choices %}
+      <details class="act" name="act-{{ f.id }}">
+        <summary class="act-primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Make it a todo</summary>
+        <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="act-panel">
+          {{ csrf_input(request) }}<input type="hidden" name="action" value="todo">
+          <label>What needs doing <input name="title" maxlength="200" value="{{ f.todo.title }}" required></label>
+          <div class="act-row">
+            <label>For <select name="owner">{% for value, label in r.owner_choices %}<option value="{{ value }}" {% if value == f.todo.owner %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+            <label>Due <input type="date" name="due" value="{{ f.todo.due.isoformat() }}" required></label>
+            <label>Repeats <select name="repeat">{% for value, label in r.repeats %}<option value="{{ value }}" {% if value == "none" %}selected{% endif %}>{{ "Doesn't repeat" if value == "none" else label }}</option>{% endfor %}</select></label>
+          </div>
+          <label>Details <span class="muted">(optional)</span> <textarea name="details" rows="2">{{ f.todo.details }}</textarea></label>
+          <button class="pill-button primary">Add the todo</button>
+        </form>
+      </details>
+      {% endif %}
+      {% if "context" in f.choices %}
+      <details class="act" name="act-{{ f.id }}">
+        <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>{{ "Change the context" if f.context else "Add context" }}</summary>
+        <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="act-panel">
+          {{ csrf_input(request) }}<input type="hidden" name="action" value="context"><input type="hidden" name="remember_set" value="1">
+          <label>What should the report know about this? <textarea name="context" rows="2" maxlength="1000" placeholder="e.g. The renewal was paid early, in September.">{{ f.context }}</textarea></label>
+          <p class="hint">Leave owners' names and units out.</p>
+          <label class="check"><input type="checkbox" name="remember" value="1" {% if f.remember %}checked{% endif %}> Remember this for next month's report</label>
+          <button class="pill-button primary">Save</button>
+        </form>
+      </details>
+      {% endif %}
+      {% if "reject" in f.choices %}
+      <details class="act" name="act-{{ f.id }}">
+        <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>Take it out</summary>
+        <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="act-panel">
+          {{ csrf_input(request) }}<input type="hidden" name="action" value="reject"><input type="hidden" name="remember_set" value="1">
+          <fieldset class="choices"><legend>Why?</legend>
+            {% for value, label in r.reasons %}<label class="choice"><input type="radio" name="reason" value="{{ value }}" {% if loop.first %}checked{% endif %}> {{ label }}</label>{% endfor %}
+          </fieldset>
+          <label>Say more <span class="muted">(optional)</span> <textarea name="note" rows="2" maxlength="500" placeholder="e.g. The audit fee always lands in November."></textarea></label>
+          <label class="check"><input type="checkbox" name="remember" value="1" checked> Remember this for next month's report</label>
+          <p class="hint">It comes out of the report. Remembered, it stays quiet for a year unless it gets worse.</p>
+          <button class="pill-button primary">Take it out</button>
+        </form>
+      </details>
+      {% endif %}
+      {% if "edit" in f.choices %}
+      <details class="act act-link" name="act-{{ f.id }}">
+        <summary>Change the wording</summary>
+        <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="act-panel">
+          {{ csrf_input(request) }}<input type="hidden" name="action" value="edit">
+          <label>Title <input name="title" maxlength="300" value="{{ f.title }}" required></label>
+          <label>Details <textarea name="details" rows="2">{{ f.detail }}</textarea></label>
+          <p class="hint">The figures stay the portal's. Its own words were: {{ f.original_title }}</p>
+          <button class="pill-button primary">Save the wording</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
     {% endif %}
-    {% if "reject" in f.choices %}
-    <details><summary>Reject it</summary>
-      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}">
-        {{ csrf_input(request) }}<input type="hidden" name="action" value="reject">
-        <label>Why <select name="reason">{% for value, label in r.reasons %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
-        <label>Note <span class="muted small">(optional)</span> <textarea name="note" rows="2" maxlength="500" placeholder="e.g. The insurance renewal was paid early, in September."></textarea>
-          <span class="muted small">Leave owners' names, units and addresses out. With "Already explained", the next review reads it as the board's own explanation of this finding.</span></label>
-        <label>Keep it quiet until <span class="muted small">(optional)</span> <input type="date" name="until">
-          <span class="muted small">A year if you leave it blank. It's raised again sooner if it rises in level or grows by more than a quarter.</span></label>
-        <button class="primary">Reject</button>
-      </form>
-    </details>
-    {% endif %}
-    {% if "edit" in f.choices %}
-    <details><summary>Change the wording</summary>
-      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}">
-        {{ csrf_input(request) }}<input type="hidden" name="action" value="edit">
-        <label>Title <input name="title" maxlength="300" value="{{ f.title }}" required></label>
-        <label>Details <textarea name="details" rows="3">{{ f.detail }}</textarea></label>
-        <span class="muted small">The figures stay the portal's. The portal's own words were: {{ f.original_title }}</span>
-        <button class="primary">Save the wording</button>
-      </form>
-    </details>
-    {% endif %}
-    {% endif %}
-  </div>
+  </article>
+  {% else %}
+  <section class="report-card"><p class="muted">Nothing was found to raise.</p></section>
   {% endfor %}
-</section>
-{% else %}
-<section class="card"><p class="muted">Nothing was found to raise.</p></section>
-{% endfor %}
-{% if r.settled %}
-<section class="card">
-  <details><summary>{{ r.settled | length }} finding{{ "s" if r.settled | length != 1 }} the board settled earlier still hold{{ "s" if r.settled | length == 1 }}</summary>
-  {% for f in r.settled %}
-  <div class="note" id="finding-{{ f.id }}">
-    <strong>{{ f.title }}</strong>
-    <div class="small">{{ f.reason }}{% if f.note %}: {{ f.note }}{% endif %}</div>
-    {% if f.hold_until %}<div class="muted small">Quiet until {{ f.hold_until.strftime("%b") }} {{ f.hold_until.day }}, {{ f.hold_until.year }} unless it gets worse.</div>{% endif %}
-    <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="inline">{{ csrf_input(request) }}<input type="hidden" name="action" value="undo"><button class="link">Raise it after all</button></form>
-  </div>
-  {% endfor %}
-  </details>
-</section>
-{% endif %}
-<section class="card" id="draft">
-  <h2>The report for the board</h2>
-  <p class="muted small">Written from the findings as you've left them: what needs the board, what's being done, FYI, then {{ r.owner_name }}'s own note. Rejected findings are left out. Publishing saves a version and sends nothing; {{ r.owner_name }} then chooses who can read it and can email it.</p>
-  <form method="post" action="/reports/{{ r.id }}/draft">
-    {{ csrf_input(request) }}
-    <label>The words <textarea name="text" rows="14">{{ r.draft }}</textarea></label>
-    {% if r.draft_edited %}<p class="muted small">Changed by hand. Refreshing from the findings replaces those changes.</p>{% endif %}
-    <button name="action" value="save">Save the words</button>
-  </form>
-  <form method="post" action="/reports/{{ r.id }}/draft" class="inline"{% if r.draft_edited %} data-confirm="Replace your changes with words built from the findings?"{% endif %}>{{ csrf_input(request) }}<input type="hidden" name="action" value="{{ 'force' if r.draft_edited else 'refresh' }}"><button class="link">Refresh from the findings</button></form>
-  {% if r.may_set_editors %}
-  <form method="post" action="/reports/{{ r.id }}/draft">
-    {{ csrf_input(request) }}<input type="hidden" name="action" value="note">
-    <label>Your note <span class="muted small">(optional, goes at the end word for word)</span> <textarea name="owner_note" rows="3" maxlength="2000">{{ r.owner_note }}</textarea></label>
-    <button>Save the note</button>
-  </form>
-  <div class="page-actions">
-    <form method="post" action="/reports/{{ r.id }}/publish" class="inline">{{ csrf_input(request) }}<button class="primary" {% if not r.unpublished_changes %}disabled{% endif %}>{{ "Publish version %d" % (r.versions | length + 1) if r.versions else "Publish it" }}</button></form>
-  </div>
-  <form method="post" action="/reports/{{ r.id }}/visibility">
-    {{ csrf_input(request) }}
-    <label>Who can read the published version <select name="visibility">{% for value, label in r.visibility_choices %}<option value="{{ value }}" {% if value == r.visibility %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-    <button>Save</button>
-  </form>
-  {% if r.versions %}
-  <form method="post" action="/reports/{{ r.id }}/share" data-confirm="Email the newest version to this group?">
-    {{ csrf_input(request) }}
-    <label>Email version {{ r.versions[0].number }} to <select name="group">{% for value, label in r.share_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
-    <span class="muted small">{{ "The whole report goes." if r.versions[0].number == 1 else "What changed since the version before goes, with a link." }}</span>
-    <button>Email it</button>
-  </form>
-  {% endif %}
-  {% endif %}
-  {% if r.versions %}
-  <h3>Versions</h3>
-  {% for v in r.versions %}
-  <div class="note small">Version {{ v.number }}, {{ v.published_on.strftime("%b") }} {{ v.published_on.day }}{% if v.published_by %} by {{ v.published_by }}{% endif %}{% if v.shared_with %} · emailed to {{ v.shared_with | join(", ") }}{% endif %}
-    {% if v.changes %}<ul>{% for c in v.changes %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
-  </div>
-  {% endfor %}
-  {% endif %}
-</section>
-<p class="small"><a href="/reports/notes">What the board has told this review</a></p>
-{% if r.may_set_editors %}
-<section class="card" id="editors">
-  <h2>Who can edit it</h2>
-  <form method="post" action="/reports/{{ r.id }}/editors">
-    {{ csrf_input(request) }}
-    <p class="muted small">{{ r.owner_name }} always can. Anyone you add sees this draft and can decide its findings.</p>
-    {% set chosen = r.editors | map(attribute=0) | list %}
-    {% for value, label in r.editor_choices %}
-    <label class="check"><input type="checkbox" name="editors" value="{{ value }}" {% if value in chosen %}checked{% endif %}> {{ label }}</label>
+
+  {% if r.settled %}
+  <details class="report-card quiet">
+    <summary>{{ r.settled | length }} finding{{ "s" if r.settled | length != 1 }} the board settled earlier stay{{ "s" if r.settled | length == 1 }} quiet</summary>
+    {% for f in r.settled %}
+    <div class="settled" id="finding-{{ f.id }}">
+      <div><strong>{{ f.title }}</strong>
+        <div class="small">{{ f.reason }}{% if f.note %}: {{ f.note }}{% endif %}{% if f.hold_until %}. Quiet until {{ day(f.hold_until) }}, {{ f.hold_until.year }}, unless it gets worse.{% endif %}</div></div>
+      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}">{{ csrf_input(request) }}<input type="hidden" name="action" value="undo"><button class="pill-button">Raise it after all</button></form>
+    </div>
     {% endfor %}
-    <button>Save</button>
-  </form>
-</section>
-{% endif %}
+  </details>
+  {% endif %}
+  <p class="small"><a href="/reports/notes">What this review has been told</a></p>
+</div>
+
+<aside class="report-side">
+  <section class="talk" id="talk" aria-labelledby="talk-h">
+    <div class="talk-head">
+      <span class="avatar" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19l7-7"/></svg></span>
+      <div><h2 id="talk-h">Talk it through</h2><p>Tell Hunter what's wrong or what to change. It rewrites the report.</p></div>
+    </div>
+    <ol class="turns">
+      {% for t in r.turns %}
+      <li class="turn{% if t.undone %} undone{% endif %}">
+        {% if t.kind == "say" %}
+        <div class="bubble me"><span class="visually-hidden">{{ t.by or "An editor" }} said: </span>{{ t.said }}</div>
+        <div class="bubble hunter"><span class="visually-hidden">Hunter: </span>{{ "Undone." if t.undone else t.reply }}
+          {% if t.ask_remember or t.newest %}
+          <div class="turn-actions">
+            {% if t.ask_remember %}
+            <form method="post" action="/reports/{{ r.id }}/turns/{{ t.id }}/remember">{{ csrf_input(request) }}<button class="chip primary" name="keep" value="yes">Remember for next month</button></form>
+            <form method="post" action="/reports/{{ r.id }}/turns/{{ t.id }}/remember">{{ csrf_input(request) }}<button class="chip" name="keep" value="no">Just this report</button></form>
+            {% endif %}
+            {% if t.newest %}<form method="post" action="/reports/{{ r.id }}/undo">{{ csrf_input(request) }}<button class="chip link">Undo</button></form>{% endif %}
+          </div>
+          {% elif t.remember is not none and not t.undone %}<div class="muted small">{{ "Remembered for next month." if t.remember else "Kept to this report." }}</div>{% endif %}
+        </div>
+        {% else %}
+        <div class="step">{{ "Undone: " if t.undone }}{{ t.by or "An editor" }}: {{ t.reply }}
+          {% if t.newest %}<form method="post" action="/reports/{{ r.id }}/undo" class="inline">{{ csrf_input(request) }}<button class="chip link">Undo</button></form>{% endif %}
+        </div>
+        {% endif %}
+      </li>
+      {% else %}
+      <li class="turn"><div class="bubble hunter">Ask for any change in your own words, like "insurance isn't over budget, we paid the renewal early" or "make it shorter".</div></li>
+      {% endfor %}
+    </ol>
+    <div class="suggestions">
+      {% for s in ["Make it shorter", "Use simpler words", "Put what needs the board first"] %}
+      <form method="post" action="/reports/{{ r.id }}/say" data-busy="Rewriting…">{{ csrf_input(request) }}<input type="hidden" name="text" value="{{ s }}"><button class="chip">{{ s }}</button></form>
+      {% endfor %}
+    </div>
+    <form method="post" action="/reports/{{ r.id }}/say" class="say" data-busy="Rewriting…">
+      {{ csrf_input(request) }}
+      <label class="visually-hidden" for="say-text">Tell Hunter what to change</label>
+      <textarea id="say-text" name="text" rows="2" maxlength="1000" placeholder="Type, or press the microphone and talk" required></textarea>
+      <button type="button" class="mic" data-dictate="say-text" aria-label="Talk instead of typing" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button class="send" aria-label="Send"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>
+    </form>
+    <p class="hint" data-dictate-hint hidden>Your browser turns speech into text in the box (Chrome sends the sound to Google to do it). Check the words, then send.</p>
+  </section>
+
+  {% if r.may_set_editors %}
+  <section class="side-card" id="draft">
+    <h2>Publish and share</h2>
+    <p class="hint">Publishing saves a version and sends nothing. Then you choose who can read it, and you can email it.</p>
+    <form method="post" action="/reports/{{ r.id }}/visibility" class="side-row">
+      {{ csrf_input(request) }}
+      <label>Who can read published versions <select name="visibility" data-autosubmit>{% for value, label in r.visibility_choices %}<option value="{{ value }}" {% if value == r.visibility %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <noscript><button class="pill-button">Save</button></noscript>
+    </form>
+    {% if r.versions %}
+    <form method="post" action="/reports/{{ r.id }}/share" data-confirm="Email version {{ r.versions[0].number }} to this group?" class="side-row">
+      {{ csrf_input(request) }}
+      <label>Email version {{ r.versions[0].number }} to <select name="group">{% for value, label in r.share_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+      <p class="hint">{{ "The whole report goes." if r.versions[0].number == 1 else "What changed since the version before goes, with a link." }}</p>
+      <button class="pill-button">Email it</button>
+    </form>
+    <ul class="versions">
+      {% for v in r.versions %}
+      <li>Version {{ v.number }}, {{ day(v.published_on) }}{% if v.published_by %}, by {{ v.published_by }}{% endif %}{% if v.shared_with %}. Emailed to {{ v.shared_with | join(", ") }}{% endif %}.</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+
+  <details class="side-card quiet" id="editors">
+    <summary>Who can work on it</summary>
+    <form method="post" action="/reports/{{ r.id }}/editors">
+      {{ csrf_input(request) }}
+      <p class="hint">The {{ r.owner_name }} always can. Anyone you add can see this draft and decide its findings.</p>
+      {% set chosen = r.editors | map(attribute=0) | list %}
+      {% for value, label in r.editor_choices %}
+      <label class="check"><input type="checkbox" name="editors" value="{{ value }}" {% if value in chosen %}checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+      <button class="pill-button">Save</button>
+    </form>
+  </details>
+  {% endif %}
+</aside>
+</div>
 {% endblock %}

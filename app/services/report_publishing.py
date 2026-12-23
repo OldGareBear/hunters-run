@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import utcnow
-from app.models import AutomationRun, Duty, DutyInstance, Report, ReportVersion, User
+from app.models import AutomationRun, Duty, DutyInstance, Finding, Report, ReportVersion, User
 from app.services import automation_reads as reads
 from app.services import duties as duty_service
 from app.services import findings as finding_service
@@ -89,26 +89,24 @@ def _owner_label(db: Session, duty: Duty) -> str:
 
 
 def build_draft(db: Session, report: Report) -> str:
-    """The draft's words from the findings as the editors left them."""
+    """Plain words from the findings as the editors left them, for when the model can't
+    write the report (report_writing writes it otherwise)."""
     live = [f for f in report.findings if f.state != finding_service.RESOLVED and not f.held]
-    needs = [f for f in live if f.state == finding_service.OPEN and f.level in ("now", "ask")]
+    open_ = [f for f in live if f.state == finding_service.OPEN]
     doing = [f for f in live if f.state in (finding_service.TODO, finding_service.DUTY)]
-    fyi = [
-        f
-        for f in live
-        if f.state == finding_service.EXPLAINED
-        or (f.state == finding_service.OPEN and f.level == "info")
-    ]
+    explained = [f for f in live if f.state == finding_service.EXPLAINED]
+
+    def line(f: Finding) -> str:
+        detail = finding_service.shown_detail(f)
+        out = f"- {finding_service.shown_title(f)}." + (f" {detail}" if detail else "")
+        return out + (f" {f.context}" if f.context else "")
+
     parts = [report.title]
     run = db.get(AutomationRun, report.run_id) if report.run_id else None
     if run and run.facts:
         parts.append(str(run.facts[0]))
-    if needs:
-        parts.append("## What needs the board\n" + "\n".join(
-            f"- {finding_service.shown_title(f)}."
-            + (f" {finding_service.shown_detail(f)}" if finding_service.shown_detail(f) else "")
-            for f in needs
-        ))  # fmt: skip
+    if open_:
+        parts.append("## What needs the board\n" + "\n".join(line(f) for f in open_))
     if doing:
         rows = []
         for f in doing:
@@ -123,13 +121,13 @@ def build_draft(db: Session, report: Report) -> str:
             )
             rows.append(f"- {duty.title}: for {_owner_label(db, duty)}, {how}.")
         parts.append("## What's being done\n" + "\n".join(rows))
-    if fyi:
+    if explained:
         rows = []
-        for f in fyi:
+        for f in explained:
             e = f.explanation or {}
-            why = f": {e['reason']} ({e.get('source', '')})" if e.get("reason") else ""
+            why = f": {e['reason']}" if e.get("reason") else ""
             rows.append(f"- {finding_service.shown_title(f)}{why}.")
-        parts.append("## FYI\n" + "\n".join(rows))
+        parts.append("## Worth knowing\n" + "\n".join(rows))
     if report.owner_note.strip():
         name = report_service.group_name(db, report.owner)
         parts.append(f"## A note from the {name}\n{report.owner_note.strip()}")
@@ -203,8 +201,20 @@ def changes_between(before: list[dict], after: list[dict]) -> list[str]:
     return out
 
 
-def publish(db: Session, report: Report, by: User | None) -> ReportVersion:
-    """Freeze the draft as the next version. Sends nothing."""
+def publish(db: Session, report: Report, by: User | None, *, model=None) -> ReportVersion:
+    """Freeze the draft as the next version, written up again first if the findings or
+    what's been said changed since it was written. Sends nothing."""
+    from app.services import report_writing
+
+    if report_writing.is_behind(db, report):
+        try:
+            if not report_writing.write_up(db, report, model=model):
+                report_writing.keep(db, report, build_draft(db, report))
+        except report_writing.WritingError:
+            raise PublishError(
+                "Hunter couldn't work your latest changes into the report just now, "
+                "so it wasn't published. Try again in a minute."
+            ) from None
     text = draft_text(db, report).strip()
     states = _states(report)
     last = report.versions[-1] if report.versions else None

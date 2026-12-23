@@ -307,8 +307,8 @@ def finding_terms(flag: dict, figures: dict, statements: list[dict]) -> list[str
 
 
 def _board_notes(db: Session, flags: list[dict]) -> dict[str, list]:
-    """The board's notes on findings with these flags' keys (a rejection's "already
-    explained" note, still in force), as passages by flag id."""
+    """What the board said about findings with these flags' keys (a rejection's "already
+    explained" note still in force, or context an editor added), as passages by flag id."""
     from app.services import explanations as explain
     from app.services import findings as finding_service
 
@@ -316,8 +316,8 @@ def _board_notes(db: Session, flags: list[dict]) -> dict[str, list]:
     out: dict[str, list] = {}
     for f in flags:
         for n in by_key.get(finding_service.key_of(f["id"]), []):
-            title = f"The board's note on {n.report.title if n.report else 'an earlier report'}"
-            out.setdefault(f["id"], []).append(explain.Passage("", title, n.rejected_on, n.note))
+            title = f"The board's note on {n.source}"
+            out.setdefault(f["id"], []).append(explain.Passage("", title, n.said_on, n.text))
     return out
 
 

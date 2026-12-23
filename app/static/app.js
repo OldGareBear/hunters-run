@@ -129,3 +129,48 @@ document.querySelectorAll("button[data-print]").forEach((button) => {
   button.hidden = false;
   button.addEventListener("click", () => window.print());
 });
+
+// Talking instead of typing (reports/show.html): the browser's own speech recognition
+// types what's said into the box, for the person to check before sending.
+document.querySelectorAll("button[data-dictate]").forEach((button) => {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const box = document.getElementById(button.dataset.dictate);
+  if (!Recognition || !box) return;
+  button.hidden = false;
+  const hint = document.querySelector("[data-dictate-hint]");
+  if (hint) hint.hidden = false;
+  let listening = null;
+  const stop = () => {
+    if (listening) listening.stop();
+  };
+  button.addEventListener("click", () => {
+    if (listening) return stop();
+    const rec = new Recognition();
+    rec.lang = document.documentElement.lang || "en-US";
+    rec.interimResults = false;
+    rec.continuous = true;
+    const start = box.value.trim();
+    let heard = "";
+    rec.onresult = (event) => {
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        if (event.results[i].isFinal) heard += event.results[i][0].transcript;
+      }
+      box.value = [start, heard.trim()].filter(Boolean).join(" ");
+    };
+    rec.onend = () => {
+      listening = null;
+      button.classList.remove("listening");
+      button.setAttribute("aria-label", "Talk instead of typing");
+      box.focus();
+    };
+    listening = rec;
+    button.classList.add("listening");
+    button.setAttribute("aria-label", "Stop listening");
+    rec.start();
+  });
+});
+
+// Keep the newest step of a report's conversation in view.
+document.querySelectorAll(".turns").forEach((list) => {
+  list.scrollTop = list.scrollHeight;
+});

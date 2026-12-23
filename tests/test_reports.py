@@ -201,23 +201,28 @@ def test_a_todo_marked_done_that_didn_t_fix_it_is_raised_again_saying_so(db, tre
 # --- Deciding ------------------------------------------------------------------------------
 
 
-def test_a_todo_starts_from_the_finding_and_a_question_for_management_is_management_s(
-    db, treasurer
-):
+def test_a_todo_starts_from_the_finding_and_is_the_report_owner_s(db, treasurer):
     report = _keep(db, _automation(db), OCTOBER)
     f = _by_key(report)["norec-Reserve"]
     actor = Actor(treasurer)
     done = cases.decide(db, actor, f.id, cases.TODO)
     duty = db.get(Duty, db.get(Finding, f.id).duty_id)
-    assert duty.title == "No bank reconciliation for Reserve" and duty.owners == ["management"]
+    # Even a question for management stays the owner's: they answer for the report.
+    assert duty.title == "No bank reconciliation for Reserve"
+    assert duty.owners == ["office:treasurer"]
     assert duty.repeat == "none" and duty.first_due == TODAY + timedelta(days=14)
     assert "Book balance only." in duty.details and report.title in duty.details
-    assert done.message.startswith('Added "No bank reconciliation for Reserve"')
+    assert done.message.startswith('Added the todo "No bank reconciliation for Reserve"')
     assert db.scalar(select(AuditLog).where(AuditLog.action == "finding.todo")) is not None
     view = cases.get_report(db, actor, report.id)
-    shown = next(v for _, items in view.sections for v in items if v.id == f.id)
-    assert shown.state_words == "Made a todo" and shown.duty_owner == "Management"
-    assert shown.choices == (cases.EDIT, cases.UNDO)
+    shown = next(v for v in view.findings if v.id == f.id)
+    assert shown.state_words == "Todo" and shown.duty_owner == "Treasurer"
+    assert shown.status.startswith("Todo for Treasurer, due")
+    assert shown.choices == (cases.CONTEXT, cases.EDIT, cases.UNDO)
+    # Undecided findings come first; the decided one goes to the end.
+    assert view.findings[-1].id == f.id and view.decided == 1
+    turns = view.turns
+    assert [t.kind for t in turns] == ["todo"] and turns[0].newest
 
 
 def test_a_duty_repeats_and_an_owner_must_be_one_the_calendar_knows(db, treasurer):
@@ -249,7 +254,7 @@ def test_a_rejection_note_can_t_name_an_owner(db, treasurer, make_user):
     assert row.decided_by_id == treasurer.id
 
 
-def test_rewording_keeps_code_s_words_and_explained_ones_can_be_raised_anyway(db, treasurer):
+def test_rewording_keeps_code_s_words(db, treasurer):
     report = _keep(db, _automation(db), OCTOBER)
     found = _by_key(report)
     actor = Actor(treasurer)
@@ -258,13 +263,10 @@ def test_rewording_keeps_code_s_words_and_explained_ones_can_be_raised_anyway(db
     row = db.get(Finding, found["over-Insurance"].id)
     assert finding_service.shown_title(row) == "Insurance ran over"
     assert row.title.startswith("Insurance is $4,210.00") and row.state == "open"
-    with pytest.raises(UseCaseError):
-        cases.decide(db, actor, found["over-Insurance"].id, cases.STILL_RAISE)
-    cases.decide(db, actor, found["over-Accounting"].id, cases.STILL_RAISE)
-    assert db.get(Finding, found["over-Accounting"].id).state == "open"
-    # A rerun doesn't put an explanation back over the person's call.
-    _keep(db, report.automation, OCTOBER)
-    assert db.get(Finding, found["over-Accounting"].id).state == "open"
+    # An explained finding is decided like any other: there's no separate "raise it".
+    view = cases.get_report(db, actor, report.id)
+    explained = next(v for v in view.findings if v.id == found["over-Accounting"].id)
+    assert explained.undecided and cases.TODO in explained.choices
 
 
 def test_undo_takes_a_todo_off_the_calendar_unless_it_s_done(db, treasurer):
@@ -328,7 +330,9 @@ def test_the_page_shows_the_findings_and_decides_them(db, treasurer, other, clie
     client.login(treasurer.email)
     page = client.get(f"/reports/{report.id}")
     assert page.status_code == 200
-    assert "No bank reconciliation for Reserve" in page.text and "For management" in page.text
+    assert "No bank reconciliation for Reserve" in page.text and "Talk it through" in page.text
+    assert "For management" not in page.text and "Still raise it" not in page.text
+    assert page.headers["Permissions-Policy"].startswith("camera=(), microphone=(self)")
     assert "the audit cost more" in page.text
     resp = client.post_form(
         f"/reports/{report.id}/findings/{f.id}",
@@ -372,14 +376,14 @@ def test_the_tools_list_a_report_and_decide_a_finding(client, db, treasurer, oth
     listed = _mcp(client, token, "tools/call", {"name": "list_reports", "arguments": {}})
     assert listed["result"]["structuredContent"]["reports"][0]["id"] == report.id
     got = _mcp(client, token, "tools/call", {"name": "get_report", "arguments": {}})
-    sections = got["result"]["structuredContent"]["sections"]
-    assert sections[0][0] == "Needs you"
+    shown = got["result"]["structuredContent"]["findings"]
+    assert {f["id"] for f in shown} == {f.id for f in report.findings if not f.held}
     answer = _mcp(
         client, token, "tools/call",
         {"name": "decide_finding",
          "arguments": {"finding_id": f.id, "action": "reject", "reason": "not_worth"}},
     )  # fmt: skip
-    assert answer["result"]["structuredContent"]["message"].startswith("Rejected.")
+    assert answer["result"]["structuredContent"]["message"].startswith("Taken out.")
     db.expire_all()
     assert db.get(Finding, f.id).state == "rejected"
     outsider = _token(db, other, "read write")
@@ -429,7 +433,7 @@ def test_a_rejected_finding_stays_quiet_next_month_unless_it_gets_worse(db, trea
     assert "grown from $8,333.00 to $20,000.00" in nov["transfer-unseen"].history
     view = cases.get_report(db, Actor(treasurer), november.id)
     assert [v.id for v in view.settled] == [held.id]
-    assert all(v.id != held.id for _, items in view.sections for v in items)
+    assert all(v.id != held.id for v in view.findings)
 
 
 def test_a_rejection_runs_out_and_retiring_it_ends_it_now(db, treasurer):
@@ -534,8 +538,8 @@ def test_the_draft_is_written_from_the_findings_as_the_editors_left_them(db, tre
     cases.update_draft(db, actor, report.id, owner_note="A quiet month.", refresh=True)
     text = db.get(Report, report.id).draft
     assert "## What needs the board\n- Insurance is $4,210.00 over its budget" in text
-    assert "## What's being done\n- Ask for the reserve reconciliation: for Management, due" in text
-    assert "## FYI\n- Accounting is $900.00 over budget: the audit cost more (minutes)." in text
+    assert "## What's being done\n- Ask for the reserve reconciliation: for Treasurer, due" in text
+    assert "## Worth knowing\n- Accounting is $900.00 over budget: the audit cost more." in text
     assert "## A note from the Treasurer\nA quiet month." in text
     assert "transfer" not in text.lower()  # rejected: left out, and nothing says so
     # Hand edits stay until someone refreshes on purpose.
@@ -634,7 +638,7 @@ def test_the_owner_publishes_and_shares_from_the_page_and_the_tools(db, treasure
     report = _keep(db, _automation(db), OCTOBER)
     client.login(treasurer.email)
     page = client.get(f"/reports/{report.id}")
-    assert "The report for the board" in page.text and "Publish it" in page.text
+    assert "The report as the board will read it" in page.text and ">Publish<" in page.text
     assert client.post_form(f"/reports/{report.id}/publish").status_code == 303
     assert (
         client.post_form(f"/reports/{report.id}/visibility", {"visibility": "board"}).status_code
@@ -646,3 +650,130 @@ def test_the_owner_publishes_and_shares_from_the_page_and_the_tools(db, treasure
     call = {"name": "share_report", "arguments": {"report_id": report.id, "group": "board"}}
     answer = _mcp(client, token, "tools/call", call)
     assert answer["result"]["structuredContent"]["message"].startswith("Emailed version 1")
+
+
+# --- Talking a report through ------------------------------------------------------------
+
+
+class _Writer:
+    """A stand-in for the model: answers with the write-up it's handed, and records
+    what it was asked."""
+
+    def __init__(self, text="A short report.", reply="Done.", take_out=(), context=()):
+        self.text, self.reply = text, reply
+        self.take_out, self.context = list(take_out), list(context)
+        self.prompts: list[str] = []
+
+    def ask(self, *, model, system, prompt, schema, max_tokens=None):
+        from app.services.weekly_review import ModelReply
+
+        self.prompts.append(prompt)
+        data = {
+            "text": self.text, "reply": self.reply,
+            "take_out": [{"finding": f, "text": t} for f, t in self.take_out],
+            "context": [{"finding": f, "text": t} for f, t in self.context],
+        }  # fmt: skip
+        return ModelReply(data, model="test", input_tokens=10, output_tokens=10)
+
+
+def test_saying_what_s_wrong_rewrites_the_report_and_settles_the_finding(db, treasurer):
+    report = _keep(db, _automation(db), OCTOBER)
+    found = _by_key(report)
+    ins, rec = found["over-Insurance"], found["norec-Reserve"]
+    actor = Actor(treasurer)
+    writer = _Writer(
+        text="Spending was on plan. Insurance only looks high: the renewal was paid early.",
+        reply="I took the insurance finding out and said why.",
+        take_out=[(f"F{ins.id}", "The renewal was paid early, in September.")],
+        context=[(f"F{rec.id}", "Management is resending the statement.")],
+    )
+    done = cases.say(db, actor, report.id, "Insurance isn't over, we prepaid it.", model=writer)
+    assert done.message == "I took the insurance finding out and said why."
+    assert "Insurance isn't over" in writer.prompts[0] and f"[F{ins.id}]" in writer.prompts[0]
+    db.expire_all()
+    ins_row, rec_row = db.get(Finding, ins.id), db.get(Finding, rec.id)
+    assert ins_row.state == "rejected" and ins_row.reject_reason == "explained"
+    assert ins_row.note == "The renewal was paid early, in September."
+    assert rec_row.context == "Management is resending the statement." and rec_row.state == "open"
+    view = cases.get_report(db, actor, report.id)
+    assert view.blocks[0][0].startswith("Spending was on plan") and view.blocks[0][1]
+    assert not view.behind
+    turn = view.turns[-1]
+    assert turn.kind == "say" and turn.ask_remember and turn.newest
+    # The next review reads what was said, unless it's kept to this report.
+    notes = finding_service.notes_by_key(db)
+    assert {n.text for n in notes["norec-Reserve"]} == {"Management is resending the statement."}
+    cases.remember_turn(db, actor, report.id, turn.id, False)
+    db.expire_all()
+    assert "norec-Reserve" not in finding_service.notes_by_key(db)
+    assert db.get(Finding, ins.id).remember is False
+    # Undo puts the findings and the words back as they were.
+    cases.undo_turn(db, actor, report.id)
+    db.expire_all()
+    assert db.get(Finding, ins.id).state == "open" and db.get(Finding, rec.id).context == ""
+    view = cases.get_report(db, actor, report.id)
+    assert view.turns[-1].undone and not any(changed for _, changed in view.blocks)
+    with pytest.raises(UseCaseError, match="nothing to undo"):
+        cases.undo_turn(db, actor, report.id)
+
+
+def test_a_rewrite_that_changes_a_figure_is_refused(db, treasurer):
+    report = _keep(db, _automation(db), OCTOBER)
+    actor = Actor(treasurer)
+    writer = _Writer(text="Insurance is $9,999.00 over budget.")
+    with pytest.raises(UseCaseError, match="changed a figure"):
+        cases.say(db, actor, report.id, "Make it shorter.", model=writer)
+    assert db.get(Report, report.id).turns == []
+    # A figure the editor gave is fine.
+    writer = _Writer(text="Insurance is $4,210.00 over; $1,200.00 of it is the renewal.")
+    cases.say(db, actor, report.id, "Say $1,200.00 of it is the renewal.", model=writer)
+    assert "$1,200.00" in db.get(Report, report.id).draft
+
+
+def test_what_s_said_can_t_name_an_owner(db, treasurer, make_user):
+    make_user(Role.HOMEOWNER, "pat@home.example", "Pat Whitcombe")
+    report = _keep(db, _automation(db), OCTOBER)
+    with pytest.raises(UseCaseError, match="owners' names"):
+        cases.say(db, Actor(treasurer), report.id, "Whitcombe paid late.", model=_Writer())
+
+
+def test_a_remembered_way_of_writing_carries_to_next_month(db, treasurer):
+    auto = _automation(db)
+    oct_ = _keep(db, auto, OCTOBER)
+    actor = Actor(treasurer)
+    cases.say(db, actor, oct_.id, "Keep it to five sentences.", model=_Writer())
+    turn = db.get(Report, oct_.id).turns[-1]
+    cases.remember_turn(db, actor, oct_.id, turn.id, True)
+    nov = _keep(db, auto, OCTOBER[:1], key="report:financial:2026-11-30", context="November 2026")
+    writer = _Writer()
+    cases.rewrite(db, actor, nov.id, model=writer)
+    assert "Keep it to five sentences." in writer.prompts[0]
+
+
+def test_context_from_the_button_and_publishing_writes_it_in(db, treasurer):
+    report = _keep(db, _automation(db), OCTOBER)
+    f = _by_key(report)["norec-Reserve"]
+    actor = Actor(treasurer)
+    cases.decide(db, actor, f.id, cases.CONTEXT, context="The bank changed its email.",
+                 remember=False)  # fmt: skip
+    row = db.get(Finding, f.id)
+    assert row.context == "The bank changed its email." and row.remember is False
+    view = cases.get_report(db, actor, report.id)
+    assert view.behind and view.turns[-1].kind == "context"
+    writer = _Writer(text="The reserve statement is late; the bank changed its email.")
+    from app.services import report_publishing as publishing
+
+    publishing.publish(db, db.get(Report, report.id), treasurer, model=writer)
+    assert "The bank changed its email." in writer.prompts[0]
+    assert db.get(Report, report.id).versions[-1].text.startswith("The reserve statement")
+
+
+def test_kept_to_this_report_a_rejection_lets_next_month_raise_it(db, treasurer):
+    auto = _automation(db)
+    oct_ = _keep(db, auto, OCTOBER)
+    f = _by_key(oct_)["over-Insurance"]
+    cases.decide(db, Actor(treasurer), f.id, cases.REJECT, reason="not_worth",
+                 remember=False)  # fmt: skip
+    assert db.get(Finding, f.id).hold_until == local_today() - timedelta(days=1)
+    nov = _by_key(_keep(db, auto, OCTOBER[:1], key="report:financial:2026-11-30"))
+    assert nov["over-Insurance"].held is False

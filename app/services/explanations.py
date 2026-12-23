@@ -165,7 +165,7 @@ def _norm(text: str) -> str:
     return " ".join(re.sub(r"[\u2018\u2019]", "'", re.sub(r"[\u201c\u201d]", '"', text)).split())
 
 
-def _cents(text: str) -> set[int]:
+def cents_in(text: str) -> set[int]:
     return {
         round(float(a.replace(",", "")) * 100)
         for a in re.findall(r"\$\s?(\d{1,3}(?:,\d{3})+(?:\.\d{2})?|\d+(?:\.\d{2})?)", text)
@@ -310,7 +310,7 @@ def explain(
         quote, reason = _norm(str(r.get("quote") or "")), _norm(str(r.get("reason") or ""))
         if len(quote) < 12 or quote.lower() not in _norm(p.text).lower():
             continue  # a quote that isn't in its passage proves nothing
-        if not _cents(reason) <= _cents(p.text):
+        if not cents_in(reason) <= cents_in(p.text):
             continue
         if not reason_is_safe(reason, f, allowed):
             continue
