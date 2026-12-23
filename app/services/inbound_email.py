@@ -231,6 +231,63 @@ def authenticated(msg: Mime, from_address: str, authserv: str | None = None) -> 
     return False
 
 
+_INSTANCE = re.compile(r"^\s*i\s*=\s*(\d+)\s*;", re.I)
+_TAG_D = re.compile(r"(?:^|;)\s*d\s*=\s*([^;\s]+)", re.I)
+
+
+def _instance(header: str) -> tuple[int, str]:
+    m = _INSTANCE.match(header)
+    return (int(m.group(1)), header[m.end() :]) if m else (0, header)
+
+
+def arc_vouched(msg: Mime, from_address: str, authserv: str | None = None) -> bool:
+    """The From domain checked out where the message first arrived, as an ARC chain that
+    the inbox's own server validated says, with every hop sealed by a mail service we
+    trust (inbox_arc_sealers). This is how mail a board member's Gmail auto-forwards
+    stays verifiable: forwarding breaks SPF, and a provider like Microsoft 365 often signs
+    with its own domain, but the first hop's sealed verdict still says who sent it.
+
+    Only the topmost Authentication-Results counts, and only if the inbox's server wrote
+    it and found the ARC chain valid; the verdict read is the first instance's, which a
+    sender can't change without breaking the chain."""
+    headers = msg.get_all("Authentication-Results") or []
+    if not headers:
+        return False
+    serv, results = auth_results(str(headers[0]))
+    if serv != (authserv or get_settings().inbox_authserv_id).lower():
+        return False
+    if not any(r["method"] == "arc" and r["result"] == "pass" for r in results):
+        return False
+    trusted = {d.strip().lower() for d in get_settings().inbox_arc_sealers.split(",") if d.strip()}
+    seals = [_instance(str(h)) for h in msg.get_all("ARC-Seal") or []]
+    if not seals or any(i == 0 for i, _ in seals):
+        return False
+    for _, rest in seals:
+        m = _TAG_D.search(rest)
+        signer = m.group(1).lower() if m else ""
+        if not any(signer == t or signer.endswith("." + t) for t in trusted):
+            return False
+    first = [
+        rest
+        for i, rest in (_instance(str(h)) for h in msg.get_all("ARC-Authentication-Results") or [])
+        if i == 1
+    ]
+    if len(first) != 1:
+        return False
+    _, verdicts = auth_results(first[0])
+    domain = _domain(from_address)
+    for r in verdicts:
+        if r["result"] != "pass":
+            continue
+        if r["method"] == "dmarc" and _aligned(r.get("header.from", ""), domain):
+            return True
+        if r["method"] == "dkim":
+            signer = r.get("header.d") or _domain(r.get("header.i", ""))
+            if _aligned(signer, domain):
+                return True
+    return False
+
+
 class _Text(HTMLParser):
     BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "blockquote"}
 
@@ -466,7 +523,11 @@ def check(
             return Checked(False, "a mailing list or newsletter", message_id)
         if not any(staff[a].role in BOARD_ROLES for a in on_chain if a in staff):
             return Checked(False, "no board member on it", message_id)
-    if not verified and not authenticated(msg, address, authserv):
+    if (
+        not verified
+        and not authenticated(msg, address, authserv)
+        and not arc_vouched(msg, address, authserv)
+    ):
         return Checked(False, "the sender couldn't be verified", message_id)
     management = {e for e, u in staff.items() if u.role == Role.MANAGEMENT.value}
     try:

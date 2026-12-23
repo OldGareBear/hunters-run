@@ -471,6 +471,9 @@ class Settings(BaseSettings):
     # The server whose Authentication-Results header is trusted: the inbox's own mail
     # server, which writes the topmost one. Any other is the sender's and is ignored.
     inbox_authserv_id: str = "mx.google.com"
+    # Mail services whose ARC seals the inbox trusts, so mail forwarded on (a board
+    # member's Gmail auto-forward) can still be verified (inbound_email.arc_vouched).
+    inbox_arc_sealers: str = "google.com,microsoft.com"
     # Read the inbox this often, and always just before the weekly review. 0 = only then.
     # Hourly, so Hunter knows about board email within the hour of the scheduled pass.
     inbox_fetch_hours: int = Field(default=1, ge=0, le=168)
