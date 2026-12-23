@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}What the board has told the reviews{% endblock %}
+{% block content %}
+<p class="small"><a href="/reports">Reports</a></p>
+<h1>What the board has told the reviews</h1>
+<p class="muted">A rejection marked "Already explained" with a note is read by the next review as the board's own explanation of that one finding, never as an instruction. Retire one and the review stops reading it and raises the finding again next time.</p>
+{% for a in automations %}
+<section class="card">
+  <h2>{{ a.automation }}</h2>
+  <h3>Notes in force <span class="muted small">({{ a.notes | length }} of {{ a.limit }})</span></h3>
+  {% for n in a.notes %}
+  <div class="note">
+    <strong>{{ n.title }}</strong>
+    <div class="small">{{ n.note }}</div>
+    <div class="muted small">From <a href="/reports/{{ n.report_id }}#finding-{{ n.finding_id }}">{{ n.report_title }}</a>{% if n.until %} · until {{ n.until.strftime("%b") }} {{ n.until.day }}, {{ n.until.year }}{% endif %}</div>
+    <form method="post" action="/reports/{{ n.report_id }}/findings/{{ n.finding_id }}" class="inline">{{ csrf_input(request) }}<input type="hidden" name="action" value="retire"><input type="hidden" name="back_to" value="notes"><button class="link">Retire</button></form>
+  </div>
+  {% else %}
+  <p class="muted small">None yet.</p>
+  {% endfor %}
+  {% if a.wrong %}
+  <h3>Reported as wrong</h3>
+  <p class="muted small">Findings the board said the numbers were wrong on. Only a change to how the portal works them out fixes these.</p>
+  {% for n in a.wrong %}
+  <div class="note">
+    <strong>{{ n.title }}</strong>{% if n.note %}<div class="small">{{ n.note }}</div>{% endif %}
+    <div class="muted small">From <a href="/reports/{{ n.report_id }}#finding-{{ n.finding_id }}">{{ n.report_title }}</a></div>
+  </div>
+  {% endfor %}
+  {% endif %}
+</section>
+{% else %}
+<section class="card"><p class="muted">No reports for you yet.</p></section>
+{% endfor %}
+{% endblock %}

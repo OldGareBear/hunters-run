@@ -92,13 +92,30 @@ def with_explanations(flags: list[dict], found: dict[str, dict]) -> list[dict]:
     return sorted(out, key=lambda x: order[x["level"]])
 
 
+def with_settled(flags: list[dict], settled: dict[str, str]) -> list[dict]:
+    """The findings as they read once the board's earlier rejections are counted: one it
+    rejected whose rejection still holds (findings.settled) is FYI, with the board's
+    reason, so it isn't raised again."""
+    out = [
+        {**f, "level": "info", "settled": settled[f["id"]]} if f["id"] in settled else f
+        for f in flags
+    ]
+    order = {"now": 0, "ask": 1, "info": 2}
+    return sorted(out, key=lambda x: order[x["level"]])
+
+
 def _findings_text(flags: list[dict]) -> str:
     if not flags:
         return "Findings: none."
     lines = []
     for f in flags:
         e = f.get("explanation")
-        if e and e["status"] == "explained":
+        if f.get("settled"):
+            lines.append(
+                f"- ({LEVELS['info']}) {f['title']}. The board settled this earlier "
+                f"({f['settled']}). Don't raise it."
+            )
+        elif e and e["status"] == "explained":
             lines.append(
                 f"- ({LEVELS['info']}) {f['title']}. Explained: {e['reason']} ({e['source']}). "
                 "Nothing to raise unless asked."
@@ -379,6 +396,9 @@ def reads(db: Session, keys: list[str], *, model=None) -> list[Read]:
     if EXPLAIN in keys:
         flags = with_explanations(flags, calculate.explanations(db, review, model=model))
         figures = review.figures
+    from app.services import findings as finding_service
+
+    flags = with_settled(flags, finding_service.settled(db, flags))
     build = {
         REPORT: lambda f: _report(statement, figures, f),
         BUDGET: lambda f: _budget(figures, f),

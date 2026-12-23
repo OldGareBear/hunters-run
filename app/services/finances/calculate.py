@@ -10,6 +10,7 @@ and says which report line belongs to which (assistant.py), and code checks that
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from datetime import date, datetime, timedelta
@@ -305,6 +306,21 @@ def finding_terms(flag: dict, figures: dict, statements: list[dict]) -> list[str
     return [*words[:6], *amounts[:2]]
 
 
+def _board_notes(db: Session, flags: list[dict]) -> dict[str, list]:
+    """The board's notes on findings with these flags' keys (a rejection's "already
+    explained" note, still in force), as passages by flag id."""
+    from app.services import explanations as explain
+    from app.services import findings as finding_service
+
+    by_key = finding_service.notes_by_key(db)
+    out: dict[str, list] = {}
+    for f in flags:
+        for n in by_key.get(finding_service.key_of(f["id"]), []):
+            title = f"The board's note on {n.report.title if n.report else 'an earlier report'}"
+            out.setdefault(f["id"], []).append(explain.Passage("", title, n.rejected_on, n.note))
+    return out
+
+
 def explanations(db: Session, review: FinanceReview, *, model=None) -> dict[str, dict]:
     """The month's findings that need the treasurer or are questions for management,
     each searched for an explanation in what the board may read (explanations.py). Worked
@@ -313,8 +329,15 @@ def explanations(db: Session, review: FinanceReview, *, model=None) -> dict[str,
     from app.services import explanations as explain
 
     figures = review.figures or {}
+    notes = _board_notes(db, figures.get("flags", []))
+    heard = sorted(f"{fid}:{p.title}:{p.text}" for fid, ps in notes.items() for p in ps)
+    fingerprint = hashlib.sha256("\n".join(heard).encode()).hexdigest()[:16] if heard else ""
     kept = figures.get("explanations")
-    if isinstance(kept, dict) and kept.get("version") == CALC_VERSION:
+    if (
+        isinstance(kept, dict)
+        and kept.get("version") == CALC_VERSION
+        and kept.get("notes", "") == fingerprint
+    ):
         return kept.get("found", {})
     model = model or reports._model()
     if model is None:
@@ -327,13 +350,16 @@ def explanations(db: Session, review: FinanceReview, *, model=None) -> dict[str,
     ]
     try:
         found, reply = explain.explain(
-            db, Role.BOARD, findings, model, reports._model_name(), now=utcnow()
+            db, Role.BOARD, findings, model, reports._model_name(), now=utcnow(), notes=notes
         )
     except Exception:  # noqa: BLE001 - no explanations this time; tried again next run
         log.exception("finding explanations failed")
         return {}
     cost = reports._record(db, reply, reports._model_name()) if reply is not None else 0
-    review.figures = {**figures, "explanations": {"version": CALC_VERSION, "found": found}}
+    review.figures = {
+        **figures,
+        "explanations": {"version": CALC_VERSION, "found": found, "notes": fingerprint},
+    }
     review.cost_micros = (review.cost_micros or 0) + cost
     db.commit()
     return found

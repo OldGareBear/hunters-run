@@ -26,6 +26,13 @@ def index(request: Request, user: User = Depends(may_open), db: Session = Depend
     return render(request, "reports/index.html", reports=reports)
 
 
+@router.get("/notes")
+def notes(request: Request, user: User = Depends(may_open), db: Session = Depends(get_db)):
+    """What the board has told each automation: notes in force, and numbers called wrong."""
+    views = rp.board_notes(db, cases.actor(request, user))
+    return render(request, "reports/notes.html", automations=views)
+
+
 @router.get("/{report_id}")
 def show(
     request: Request, report_id: int, user: User = Depends(may_open), db: Session = Depends(get_db)
@@ -52,12 +59,15 @@ def decide(
     repeat: str = Form(""),
     reason: str = Form(""),
     note: str = Form(""),
+    until: str = Form(""),
+    back_to: str = Form(""),
     user: User = Depends(may_open),
     db: Session = Depends(get_db),
 ):
-    back = f"/reports/{report_id}#finding-{finding_id}"
+    back = "/reports/notes" if back_to == "notes" else f"/reports/{report_id}#finding-{finding_id}"
     try:
         day = duty_service.parse_date(due) if due.strip() else None
+        hold = duty_service.parse_date(until) if until.strip() else None
     except ValueError:
         raise HTTPException(400, "That isn't a date.") from None
     return cases.run(
@@ -74,6 +84,7 @@ def decide(
             repeat=repeat,
             reason=reason,
             note=note,
+            until=hold,
         ),  # fmt: skip
     )
 

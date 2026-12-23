@@ -1656,6 +1656,14 @@ class Finding(CommunityOwned, Base):
         ForeignKey("findings.id", ondelete="SET NULL")
     )
     history: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # A rejection holds the finding quiet in later reports until `hold_until`, unless it
+    # gets worse than when it was rejected: its level rises, or its amount grows by more
+    # than findings.GROWTH. `held` marks a later report's copy kept quiet that way.
+    hold_until: Mapped[date | None] = mapped_column(Date)
+    rejected_on: Mapped[date | None] = mapped_column(Date)
+    rejected_level: Mapped[str] = mapped_column(String(10), default="", server_default="")
+    rejected_amount: Mapped[float | None] = mapped_column()
+    held: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _ts(default=utcnow)

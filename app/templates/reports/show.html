@@ -14,12 +14,15 @@
     {% if f.explanation %}<div class="small">{{ "Explained" if f.state == "explained" else "Partly explained" }}: {{ f.explanation }}{% if f.explained_by %} ({{ f.explained_by }}){% endif %}</div>{% endif %}
     {% if f.history %}<div class="muted small">{{ f.history }}</div>{% endif %}
     {% if f.duty_title %}<div class="small">On the duty calendar: <a href="/duties/{{ f.duty_id }}">{{ f.duty_title }}</a>{% if f.duty_owner %}, for {{ f.duty_owner }}{% endif %}{% if f.duty_due %}, due {{ f.duty_due.strftime("%b") }} {{ f.duty_due.day }}{% endif %}</div>{% endif %}
-    {% if f.reason %}<div class="small">{{ f.reason }}{% if f.note %}: {{ f.note }}{% endif %}</div>{% endif %}
+    {% if f.reason %}<div class="small">{{ f.reason }}{% if f.note %}: {{ f.note }}{% endif %}{% if f.hold_until %} <span class="muted">Quiet until {{ f.hold_until.strftime("%b") }} {{ f.hold_until.day }}, {{ f.hold_until.year }} unless it gets worse.</span>{% endif %}</div>{% endif %}
     {% if f.decided_by %}<div class="muted small">By {{ f.decided_by }}{% if f.decided_on %} on {{ f.decided_on.strftime("%b") }} {{ f.decided_on.day }}{% endif %}</div>{% endif %}
     {% if f.choices %}
     <div class="page-actions">
       {% if "still_raise" in f.choices %}
       <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="inline">{{ csrf_input(request) }}<input type="hidden" name="action" value="still_raise"><button class="link">Still raise it</button></form>
+      {% endif %}
+      {% if "retire" in f.choices %}
+      <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="inline" data-confirm="Retire this rejection? The review stops reading its note and raises the finding again next time.">{{ csrf_input(request) }}<input type="hidden" name="action" value="retire"><button class="link">Retire the rejection</button></form>
       {% endif %}
       {% if "undo" in f.choices %}
       <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="inline" data-confirm="Undo this decision?{% if f.duty_title %} Its todo comes off the duty calendar unless it's been marked done.{% endif %}">{{ csrf_input(request) }}<input type="hidden" name="action" value="undo"><button class="link">Undo</button></form>
@@ -47,7 +50,9 @@
         {{ csrf_input(request) }}<input type="hidden" name="action" value="reject">
         <label>Why <select name="reason">{% for value, label in r.reasons %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
         <label>Note <span class="muted small">(optional)</span> <textarea name="note" rows="2" maxlength="500" placeholder="e.g. The insurance renewal was paid early, in September."></textarea>
-          <span class="muted small">Leave owners' names, units and addresses out.</span></label>
+          <span class="muted small">Leave owners' names, units and addresses out. With "Already explained", the next review reads it as the board's own explanation of this finding.</span></label>
+        <label>Keep it quiet until <span class="muted small">(optional)</span> <input type="date" name="until">
+          <span class="muted small">A year if you leave it blank. It's raised again sooner if it rises in level or grows by more than a quarter.</span></label>
         <button class="primary">Reject</button>
       </form>
     </details>
@@ -70,6 +75,21 @@
 {% else %}
 <section class="card"><p class="muted">Nothing was found to raise.</p></section>
 {% endfor %}
+{% if r.settled %}
+<section class="card">
+  <details><summary>{{ r.settled | length }} finding{{ "s" if r.settled | length != 1 }} the board settled earlier still hold{{ "s" if r.settled | length == 1 }}</summary>
+  {% for f in r.settled %}
+  <div class="note" id="finding-{{ f.id }}">
+    <strong>{{ f.title }}</strong>
+    <div class="small">{{ f.reason }}{% if f.note %}: {{ f.note }}{% endif %}</div>
+    {% if f.hold_until %}<div class="muted small">Quiet until {{ f.hold_until.strftime("%b") }} {{ f.hold_until.day }}, {{ f.hold_until.year }} unless it gets worse.</div>{% endif %}
+    <form method="post" action="/reports/{{ r.id }}/findings/{{ f.id }}" class="inline">{{ csrf_input(request) }}<input type="hidden" name="action" value="undo"><button class="link">Raise it after all</button></form>
+  </div>
+  {% endfor %}
+  </details>
+</section>
+{% endif %}
+<p class="small"><a href="/reports/notes">What the board has told this review</a></p>
 {% if r.may_set_editors %}
 <section class="card" id="editors">
   <h2>Who can edit it</h2>

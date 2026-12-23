@@ -4,7 +4,7 @@ forward to the next report, and the same from the page and the MCP tools."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -173,8 +173,9 @@ def test_the_next_report_carries_forward_what_became_of_each_finding(db, treasur
     nov = _by_key(november)
     assert nov["norec-Reserve"].state == "todo" and nov["norec-Reserve"].duty_id == todo.id
     assert "Still open" in nov["norec-Reserve"].history
-    assert nov["over-Insurance"].state == "open"
-    assert "Rejected in Monthly finance review: October 2026" in nov["over-Insurance"].history
+    # Rejected as explained, and grown by less than a quarter: it stays quiet.
+    assert nov["over-Insurance"].state == "rejected" and nov["over-Insurance"].held
+    assert "Settled in Monthly finance review: October 2026" in nov["over-Insurance"].history
     assert "Paid early." in nov["over-Insurance"].history
     # October's findings that November didn't raise, and nobody decided, are resolved.
     db.refresh(october)
@@ -378,7 +379,7 @@ def test_the_tools_list_a_report_and_decide_a_finding(client, db, treasurer, oth
         {"name": "decide_finding",
          "arguments": {"finding_id": f.id, "action": "reject", "reason": "not_worth"}},
     )  # fmt: skip
-    assert answer["result"]["structuredContent"]["message"] == "Rejected."
+    assert answer["result"]["structuredContent"]["message"].startswith("Rejected.")
     db.expire_all()
     assert db.get(Finding, f.id).state == "rejected"
     outsider = _token(db, other, "read write")
@@ -393,3 +394,125 @@ def test_reports_and_findings_stay_in_their_community(db, treasurer):
     report = _keep(db, _automation(db), OCTOBER)
     assert db.scalar(select(Report)).community_id == report.community_id
     assert {f.community_id for f in report.findings} == {report.community_id}
+
+
+# --- Rejections that hold, and notes that teach -------------------------------------------
+
+NOV = "report:financial:2026-11-30"
+
+
+def _reject(db, f, user, reason="not_worth", note="", until=None):
+    finding_service.reject(db, f, user, reason, note, until)
+    db.commit()
+
+
+def test_a_rejected_finding_stays_quiet_next_month_unless_it_gets_worse(db, treasurer):
+    auto = _automation(db)
+    found = _by_key(_keep(db, auto, OCTOBER))
+    _reject(db, found["over-Insurance"], treasurer, "explained", "Paid the renewal early.")
+    _reject(db, found["norec-Reserve"], treasurer)
+    _reject(db, found["transfer-unseen"], treasurer)
+    november = _keep(
+        db, auto,
+        [_flag("over-Insurance", "now", "Insurance is $5,000.00 over its budget"),  # +19%
+         _flag("norec-Reserve", "now", "No bank reconciliation for Reserve"),  # ask -> now
+         _flag("transfer-unseen-2026-11-12", "ask", "A transfer of $20,000.00 isn't at the bank")],
+        key=NOV, context="November 2026",
+    )  # fmt: skip
+    nov = _by_key(november)
+    held = nov["over-Insurance"]
+    assert held.state == "rejected" and held.held and held.note == "Paid the renewal early."
+    assert held.rejected_amount == 4210.0 and "Settled in" in held.history
+    assert nov["norec-Reserve"].state == "open"
+    assert "now reads as needs you" in nov["norec-Reserve"].history
+    assert nov["transfer-unseen"].state == "open"
+    assert "grown from $8,333.00 to $20,000.00" in nov["transfer-unseen"].history
+    view = cases.get_report(db, Actor(treasurer), november.id)
+    assert [v.id for v in view.settled] == [held.id]
+    assert all(v.id != held.id for _, items in view.sections for v in items)
+
+
+def test_a_rejection_runs_out_and_retiring_it_ends_it_now(db, treasurer):
+    auto = _automation(db)
+    found = _by_key(_keep(db, auto, OCTOBER))
+    with pytest.raises(finding_service.FindingError):
+        _reject(db, found["over-Insurance"], treasurer, until=TODAY)
+    _reject(db, found["over-Insurance"], treasurer, until=TODAY + timedelta(days=1))
+    assert found["over-Insurance"].hold_until == TODAY + timedelta(days=1)
+    actor = Actor(treasurer)
+    cases.decide(db, actor, found["over-Insurance"].id, cases.RETIRE)
+    nov = _by_key(_keep(db, auto, OCTOBER, key=NOV))
+    assert nov["over-Insurance"].state == "open" and "ran out" in nov["over-Insurance"].history
+
+
+def test_what_the_board_settled_reads_as_fyi_to_the_automation(db, treasurer):
+    from app.services.finances import sources
+
+    auto = _automation(db)
+    found = _by_key(_keep(db, auto, OCTOBER))
+    _reject(db, found["over-Insurance"], treasurer, "explained", "Paid the renewal early.")
+    flags = sources.with_settled(OCTOBER, finding_service.settled(db, OCTOBER))
+    ins = next(f for f in flags if f["id"] == "over-Insurance")
+    assert ins["level"] == "info" and ins["settled"] == "Already explained: Paid the renewal early."
+    assert "Don't raise it" in sources._findings_text([ins])
+    bigger = [_flag("over-Insurance", "now", "Insurance is $9,000.00 over its budget")]
+    assert finding_service.settled(db, bigger) == {}
+
+
+def test_notes_in_force_are_capped_and_listed_with_what_was_called_wrong(
+    db, treasurer, monkeypatch, client
+):
+    auto = _automation(db)
+    found = _by_key(_keep(db, auto, OCTOBER))
+    monkeypatch.setattr(finding_service, "MAX_NOTES", 1)
+    _reject(db, found["over-Insurance"], treasurer, "explained", "Paid early.")
+    with pytest.raises(finding_service.FindingError, match="already has 1 notes"):
+        _reject(db, found["norec-Reserve"], treasurer, "explained", "Management said so.")
+    _reject(db, found["transfer-unseen"], treasurer, "wrong", "That's the petty cash top-up.")
+    views = cases.board_notes(db, Actor(treasurer))
+    assert [n.note for n in views[0].notes] == ["Paid early."]
+    assert [n.note for n in views[0].wrong] == ["That's the petty cash top-up."]
+    client.login(treasurer.email)
+    page = client.get("/reports/notes")
+    assert page.status_code == 200 and "Paid early." in page.text and "petty cash" in page.text
+    resp = client.post_form(
+        f"/reports/{found['over-Insurance'].report_id}/findings/{found['over-Insurance'].id}",
+        {"action": "retire", "back_to": "notes"},
+    )
+    assert resp.status_code == 303 and resp.headers["location"].startswith("/reports/notes")
+    db.expire_all()
+    assert cases.board_notes(db, Actor(treasurer))[0].notes == ()
+
+
+def test_the_explanation_step_reads_the_board_s_note_first_and_checks_it(db, treasurer):
+    from app.services import explanations
+    from app.services.finances import calculate
+
+    auto = _automation(db)
+    found = _by_key(_keep(db, auto, OCTOBER))
+    _reject(
+        db, found["over-Insurance"], treasurer, "explained", "The insurance renewal was paid early."
+    )
+    notes = calculate._board_notes(db, OCTOBER)
+    assert list(notes) == ["over-Insurance"]
+    assert notes["over-Insurance"][0].title.startswith("The board's note on Monthly finance")
+
+    class Model:
+        prompts = []
+
+        def ask(self, *, model, system, prompt, schema, max_tokens):
+            self.prompts.append(prompt)
+            key = prompt.split('<passage key="')[1].split('"')[0]
+            return type("R", (), {"data": {"results": [
+                {"finding": "over-Insurance", "status": "explained", "passage": key,
+                 "quote": "The insurance renewal was paid early.", "reason": "paid early"},
+            ]}})()  # fmt: skip
+
+    model = Model()
+    finding = explanations.Finding("over-Insurance", "Insurance is over its budget")
+    found_now, _ = explanations.explain(
+        db, Role.BOARD, [finding], model, "m", now=datetime.now(UTC), notes=notes
+    )
+    assert "The insurance renewal was paid early." in model.prompts[0]
+    assert found_now["over-Insurance"]["status"] == "explained"
+    assert found_now["over-Insurance"]["source"].startswith("The board's note")

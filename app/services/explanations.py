@@ -243,11 +243,23 @@ def _prompt(findings: list[Finding], passages: dict[str, list[Passage]]) -> str:
 
 
 def explain(
-    db: Session, role: Role, findings: list[Finding], model, model_name: str, *, now: datetime
+    db: Session,
+    role: Role,
+    findings: list[Finding],
+    model,
+    model_name: str,
+    *,
+    now: datetime,
+    notes: dict[str, list[Passage]] | None = None,
 ) -> tuple[dict[str, dict], object | None]:
     """Each finding's explanation, by its id: {"status", "reason", "source"} with status
     explained or partly; findings nothing explains are left out. The model's reply comes
-    back too (for its cost), None when nothing was searched."""
+    back too (for its cost), None when nothing was searched.
+
+    `notes` are the board's own notes on a finding (findings.notes_by_key), by finding id:
+    read first, as passages like any other, so they're quoted and checked the same way
+    and can only explain that one finding."""
+    notes = notes or {}
     findings = findings[:MAX_FINDINGS]
     if not findings or model is None:
         return {}, None
@@ -268,7 +280,7 @@ def explain(
     n = 0
     for f in findings:
         mine = []
-        for p in passages_for(db, role, f, since):
+        for p in [*notes.get(f.id, [])[:2], *passages_for(db, role, f, since)]:
             n += 1
             p.key = f"p{n}"
             p.text = scrub(p.text, names)[:PASSAGE_CHARS]

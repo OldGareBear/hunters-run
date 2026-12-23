@@ -331,6 +331,7 @@ def _decide_finding(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str
         title=_optional_str(args, "title"), details=_optional_str(args, "details"),
         owner=_optional_str(args, "owner"), due=due, repeat=_optional_str(args, "repeat"),
         reason=_optional_str(args, "reason"), note=_optional_str(args, "note"),
+        until=_date(args, "until") if "until" in args else None,
     )  # fmt: skip
     return {"message": done.message, "finding_id": done.id}
 
@@ -703,8 +704,11 @@ TOOLS: tuple[Tool, ...] = (
             "owner and due default to the finding's own words, its likely owner and two "
             "weeks out), duty (the same, repeating: repeat defaults to monthly), reject "
             "(reason: explained, wrong or not_worth; note optional, with no owner's name, "
-            "unit or address), edit (new title and details; the figures stay the portal's), "
-            "still_raise (an explained one raised anyway) or undo. owner takes a value from "
+            "unit or address; until optional, the day it stays quiet until, a year if left "
+            "out; it's raised sooner if it rises in level or grows by more than a quarter), "
+            "edit (new title and details; the figures stay the portal's), still_raise (an "
+            "explained one raised anyway), undo, or retire (a rejected one: the review stops "
+            "reading its note and raises it next time). owner takes a value from "
             "the report's owner_choices. Whoever a todo is for sees its title and details. "
             "Show the person the finding and what you'll do, and get their yes, first."
         ),
@@ -719,6 +723,7 @@ TOOLS: tuple[Tool, ...] = (
             "repeat": {"type": "string"},
             "reason": {"type": "string", "enum": list(reports.REASONS)},
             "note": {"type": "string", "maxLength": 500},
+            "until": {"type": "string", "format": "date"},
         },
         required=("finding_id", "action"),
         allowed=_can(Perm.REPORTS),
