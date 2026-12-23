@@ -1611,11 +1611,29 @@ class Report(CommunityOwned, Base):
     # A group, as an automation names it: "board", "office:<key>" (whoever holds it).
     owner: Mapped[str] = mapped_column(String(80))
     editors: Mapped[list[str]] = mapped_column(JSON, default=list)
-    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft (publish: later)
+    # draft until its owner publishes a version (app/services/report_publishing.py), then
+    # published; a change after that opens a new draft of the next version.
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    # Who sees the newest published version, besides its owner and editors: "editors"
+    # (nobody else), "board" or "board_management". The owner sets it.
+    visibility: Mapped[str] = mapped_column(String(20), default="editors", server_default="editors")
+    # The draft's words, built from its findings, and whether a person changed them by
+    # hand (then a refresh from the findings asks first).
+    draft: Mapped[str] = mapped_column(Text, default="", server_default="")
+    draft_edited: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The owner's own note, word for word at the end of each version.
+    owner_note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # The one-time duty that reminds its owner to publish it, marked done on publishing.
+    publish_duty_id: Mapped[int | None] = mapped_column(
+        ForeignKey("duties.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = _ts(default=utcnow)
     updated_at: Mapped[datetime] = _ts(default=utcnow, onupdate=utcnow)
 
     automation: Mapped[Automation | None] = relationship()
+    versions: Mapped[list[ReportVersion]] = relationship(
+        back_populates="report", order_by="ReportVersion.number", cascade="all, delete-orphan"
+    )
     findings: Mapped[list[Finding]] = relationship(
         back_populates="report", order_by="Finding.position", cascade="all, delete-orphan"
     )
@@ -1671,3 +1689,27 @@ class Finding(CommunityOwned, Base):
     report: Mapped[Report] = relationship(back_populates="findings")
     duty: Mapped[Duty | None] = relationship()
     decided_by: Mapped[User | None] = relationship()
+
+
+class ReportVersion(CommunityOwned, Base):
+    """One published version of a report, kept as it was: its words, the tables of the
+    run it came from, and each finding's state then. Publishing sends nothing; the owner
+    shares a version by email, to a group, when they choose (`shared` records each)."""
+
+    __tablename__ = "report_versions"
+    __table_args__ = (UniqueConstraint("report_id", "number"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    tables: Mapped[list] = mapped_column(JSON, default=list)
+    findings: Mapped[list[dict]] = mapped_column(JSON, default=list)  # {key, title, state}
+    changes: Mapped[list[str]] = mapped_column(JSON, default=list)  # since the one before
+    # [{"group", "on", "by"}]: each time the owner emailed it.
+    shared: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    published_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    published_at: Mapped[datetime] = _ts(default=utcnow)
+
+    report: Mapped[Report] = relationship(back_populates="versions")
+    published_by: Mapped[User | None] = relationship()

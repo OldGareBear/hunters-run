@@ -37,8 +37,12 @@ def notes(request: Request, user: User = Depends(may_open), db: Session = Depend
 def show(
     request: Request, report_id: int, user: User = Depends(may_open), db: Session = Depends(get_db)
 ):
+    actor = cases.actor(request, user)
     try:
-        report = rp.get_report(db, cases.actor(request, user), report_id)
+        if not rp.may_edit(db, actor, report_id):
+            version = rp.get_published(db, actor, report_id)
+            return render(request, "reports/published.html", v=version)
+        report = rp.get_report(db, actor, report_id)
     except NotFound:
         raise HTTPException(404) from None
     except NotAllowed:
@@ -101,4 +105,66 @@ def set_editors(
     return cases.run(
         f"/reports/{report_id}#editors",
         lambda: rp.set_editors(db, cases.actor(request, user), report_id, editors),
+    )
+
+
+@router.post("/{report_id}/draft")
+def update_draft(
+    request: Request,
+    report_id: int,
+    action: str = Form("save"),
+    text: str = Form(""),
+    owner_note: str = Form(""),
+    user: User = Depends(may_open),
+    db: Session = Depends(get_db),
+):
+    """Refresh the draft from the findings (action refresh, or force to replace changes
+    made by hand), save its words, or save the owner's note."""
+    actor = cases.actor(request, user)
+    if action in ("refresh", "force"):
+        call = lambda: rp.update_draft(  # noqa: E731
+            db, actor, report_id, refresh=True, force=action == "force"
+        )
+    elif action == "note":
+        call = lambda: rp.update_draft(db, actor, report_id, owner_note=owner_note, refresh=True)  # noqa: E731
+    else:
+        call = lambda: rp.update_draft(db, actor, report_id, text=text)  # noqa: E731
+    return cases.run(f"/reports/{report_id}#draft", call)
+
+
+@router.post("/{report_id}/publish")
+def publish(
+    request: Request, report_id: int, user: User = Depends(may_open), db: Session = Depends(get_db)
+):
+    return cases.run(
+        f"/reports/{report_id}#draft",
+        lambda: rp.publish(db, cases.actor(request, user), report_id),
+    )
+
+
+@router.post("/{report_id}/visibility")
+def set_visibility(
+    request: Request,
+    report_id: int,
+    visibility: str = Form(""),
+    user: User = Depends(may_open),
+    db: Session = Depends(get_db),
+):
+    return cases.run(
+        f"/reports/{report_id}#draft",
+        lambda: rp.set_visibility(db, cases.actor(request, user), report_id, visibility),
+    )
+
+
+@router.post("/{report_id}/share")
+def share(
+    request: Request,
+    report_id: int,
+    group: str = Form(""),
+    user: User = Depends(may_open),
+    db: Session = Depends(get_db),
+):
+    return cases.run(
+        f"/reports/{report_id}#draft",
+        lambda: rp.share(db, cases.actor(request, user), report_id, group),
     )

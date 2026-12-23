@@ -510,7 +510,13 @@ def test_the_board_can_let_an_app_start_polls_with_a_separate_tick(client, clien
     assert hints["update_poll"]["destructiveHint"] is True  # it replaces what was there
     assert tools["create_poll"]["inputSchema"]["required"] == ["question", "options", "closes_on"]
     writes = changes | {"mark_duty_done", "close_action_item"}  # the board keeps duties too
-    writes |= {"decide_finding"}  # and works through the reports kept for it
+    writes |= {
+        "decide_finding",
+        "update_report_draft",
+        "publish_report",
+        "set_report_visibility",
+        "share_report",
+    }  # and works through and publishes the reports kept for it
     assert "mark duties and action items done" in page
     assert all(t["annotations"]["readOnlyHint"] for n, t in tools.items() if n not in writes)
     assert not any(tools[n]["annotations"]["readOnlyHint"] for n in writes)

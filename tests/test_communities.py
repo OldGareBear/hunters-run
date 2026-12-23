@@ -221,6 +221,7 @@ SECURED_BY = (
     "0050_occurrence_files",
     "0051_finance_review",
     "0057_reports_and_findings",
+    "0060_report_publishing",
 )
 
 
