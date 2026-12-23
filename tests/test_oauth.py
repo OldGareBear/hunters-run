@@ -517,7 +517,7 @@ def test_the_board_can_let_an_app_start_polls_with_a_separate_tick(client, clien
         "set_report_visibility",
         "share_report",
     }  # and works through and publishes the reports kept for it
-    writes |= {"check_mail_now", "run_automation_now"}  # and runs automations on demand
+    writes |= {"check_mail_now", "run_automation_now", "accept_held_mail"}  # and the inbox
     assert "run a scheduled automation now" in page
     assert "mark duties and action items done" in page
     assert all(t["annotations"]["readOnlyHint"] for n, t in tools.items() if n not in writes)

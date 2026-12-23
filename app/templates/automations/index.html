@@ -17,6 +17,18 @@
   <form method="post" action="/automations/check-now" class="inline">{{ csrf_input(request) }}<button class="link">Check mail now</button></form>
   <span class="muted small">The portal reads the board's inbox every hour, then runs what's due. This does it now.</span>
 </section>
+{% if held %}
+<section class="card">
+  <h2>Mail the portal couldn't verify</h2>
+  <p class="muted small">From people on the People page, but the email didn't prove it came from them, so the portal didn't read it. Accept one you know is real and the portal reads it now.</p>
+  <ul class="plain">
+  {% for m in held %}
+    <li><strong>{{ m.from_name or m.from_email }}</strong> <span class="muted small">{{ m.from_email }}, {{ m.when }}</span><br>{{ m.subject or "(no subject)" }}
+      {% if m.accepted %}<span class="muted small">Accepted, being read</span>{% else %}<form method="post" action="/automations/held/{{ m.id }}/accept" class="inline">{{ csrf_input(request) }}<button class="link">Accept</button></form>{% endif %}</li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% if waiting %}
 <section class="card">
   <h2>Waiting for approval</h2>
