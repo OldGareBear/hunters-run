@@ -310,3 +310,75 @@ def test_management_may_not_write_one_that_reaches_the_board(db, fake, client_fo
     assert not db.scalars(select(Automation)).all()
     fake(card=_card(to=["management"]))
     assert c.post_form("/automations", {"wrote": WEEKLY}).status_code == 303
+
+
+# --- On demand ----------------------------------------------------------------------------
+
+
+def _answer_one_line(prompt):
+    k = _key(prompt, "Duties on the calendar")
+    return {"nothing_to_say": False, "subject": "This week: 1 todo", "todos": [],
+            "lines": [{"text": "Pay the landscaper this week.", "sources": [k]}]}  # fmt: skip
+
+
+def test_run_now_runs_once_outside_the_schedule_and_leaves_the_schedule_alone(db, fake):
+    fake(answer=_answer_one_line)
+    _duty(db, "Pay the landscaper", TODAY + timedelta(days=3))
+    a = _make(db, WEEKLY)
+    sched.run_due(db, now=MONDAY)
+    assert len(_runs(db)) == 1
+    status = sched.run_now(db, a.id, now=MONDAY + timedelta(hours=2))
+    runs = _runs(db)
+    assert len(runs) == 2 and runs[1].message_key.startswith(sched.MANUAL)
+    assert status == auto.SENT and runs[1].status == auto.SENT
+    assert sched.asked_lately(db, a.id)
+    # The next due time still runs.
+    sched.run_due(db, now=MONDAY + timedelta(days=7))
+    assert len(_runs(db)) == 3 and not _runs(db)[2].message_key.startswith(sched.MANUAL)
+
+
+def test_run_now_needs_a_scheduled_automation_that_is_on_or_paused(db, fake):
+    fake()
+    a = _make(db, WEEKLY)
+    auto.set_status(a, auto.OFF)
+    db.commit()
+    assert sched.run_now(db, a.id).startswith("not run")
+    assert not _runs(db)
+
+
+def test_catch_up_reads_mail_runs_what_is_due_and_does_not_run_twice(db, fake, monkeypatch):
+    from app import worker
+
+    fake(answer=_answer_one_line)
+    _duty(db, "Pay the landscaper", TODAY + timedelta(days=3))
+    a = _make(db, WEEKLY)
+    fetched = []
+    monkeypatch.setattr("app.services.inbound_email.fetch", lambda db: fetched.append(1))
+    real = sched.run_due
+    monkeypatch.setattr(sched, "run_due", lambda db: real(db, now=MONDAY))
+    summary = worker.catch_up(db, a.id)
+    assert fetched == [1]
+    assert "ran on its own" in summary and len(_runs(db)) == 1  # due, so it ran once
+    summary = worker.catch_up(db, a.id)
+    assert len(_runs(db)) == 2 and _runs(db)[1].message_key.startswith(sched.MANUAL)
+
+
+def test_the_board_presses_run_now_and_check_mail_now(db, fake, client_for, monkeypatch):
+    from app import background
+
+    fake()
+    started = []
+    monkeypatch.setattr(
+        background, "start", lambda task, local, **kw: started.append((task, kw)) or True
+    )
+    a = _make(db, WEEKLY)
+    c = client_for(Role.BOARD, "b2@example.com")
+    page = c.get(f"/automations/{a.id}").text
+    assert "Run now" in page
+    resp = c.post_form(f"/automations/{a.id}/run-now")
+    assert resp.status_code == 303 and started == [("catch-up", {"automation_id": a.id})]
+    assert "Check mail now" in c.get("/automations").text
+    assert c.post_form("/automations/check-now").status_code == 303
+    assert started[-1] == ("catch-up", {})
+    m = client_for(Role.MANAGEMENT, "m3@example.com")
+    assert m.post_form(f"/automations/{a.id}/run-now").status_code in (403, 404)

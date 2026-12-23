@@ -53,6 +53,7 @@
     {% if a.status == "on" %}<form method="post" action="/automations/{{ a.id }}/paused" class="inline">{{ csrf_input(request) }}<button>Pause</button></form>{% endif %}
     {% if a.status != "off" %}<form method="post" action="/automations/{{ a.id }}/off" class="inline" data-confirm="Turn this automation off? It stops running.">{{ csrf_input(request) }}<button class="link danger">Turn off</button></form>{% endif %}
     <form method="post" action="/automations/{{ a.id }}/try" class="inline">{{ csrf_input(request) }}<button class="link">Try it now</button></form>
+    {% if a.status in ("on", "paused") %}<form method="post" action="/automations/{{ a.id }}/run-now" class="inline" data-confirm="Run it now? It reads the inbox first, then sends its email for real.">{{ csrf_input(request) }}<button class="link">Run now</button></form>{% endif %}
   </div>
   {% else %}<p class="muted small">It reaches the board, so only the board can change it.</p>{% endif %}
   {% else %}

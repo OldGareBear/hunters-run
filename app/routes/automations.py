@@ -122,6 +122,29 @@ def rewrite(
     return redirect(f"/automations/{automation_id}", done.message)
 
 
+@router.post("/check-now")
+def check_now(request: Request, user: User = Depends(manage), db: Session = Depends(get_db)):
+    try:
+        done = uc.check_now(db, cases.actor(request, user))
+    except UseCaseError as exc:
+        db.rollback()
+        return redirect("/automations", exc.message, "error")
+    return redirect("/automations", done.message)
+
+
+@router.post("/{automation_id}/run-now")
+def run_now(
+    request: Request, automation_id: int, user: User = Depends(manage),
+    db: Session = Depends(get_db),
+):  # fmt: skip
+    try:
+        done = _or_404(uc.run_now, db, cases.actor(request, user), automation_id)
+    except UseCaseError as exc:
+        db.rollback()
+        return redirect(f"/automations/{automation_id}", exc.message, "error")
+    return redirect(f"/automations/{automation_id}", done.message)
+
+
 @router.post("/{automation_id}/try")
 def try_it(
     request: Request, automation_id: int, user: User = Depends(manage),

@@ -329,6 +329,38 @@ def community_ids() -> list[int]:
         return list(conn.scalars(select(Community.id).order_by(Community.id)))
 
 
+def catch_up(db, automation_id: int | None = None) -> str:
+    """What the hourly pass does with mail, now: read the inbox whether or not it's due,
+    keep and read the reports that came with it, run the automations that are due, and
+    send what they wrote. With automation_id, that scheduled automation then runs once
+    more, outside its schedule (scheduled_automations.run_now). For a board member's
+    "Check mail now" and "Run now", so nobody waits for the hour."""
+    from app.services import automations, inbound_email, scheduled_automations
+    from app.services.finances import reports
+
+    done = []
+    fetched = inbound_email.fetch(db)
+    if fetched is not None:
+        done.append(f"inbox: {fetched}")
+    if scheduled_automations.needs_reports(db):
+        done.append(f"reports: {reports.run(db, background=False)}")
+    before = scheduled_automations.last_run_id(db, automation_id) if automation_id else None
+    for name, step in (
+        ("mail", automations.run_pending),
+        ("scheduled", scheduled_automations.run_due),
+    ):
+        result = step(db)
+        if result.checked or result.left:
+            done.append(f"{name}: {result}")
+    if automation_id is not None:
+        if scheduled_automations.last_run_id(db, automation_id) != before:
+            done.append("run now: it was due and ran on its own")  # once is enough
+        else:
+            done.append(f"run now: {scheduled_automations.run_now(db, automation_id)}")
+    done.append(f"sent {deliver_pending(db)}")
+    return "; ".join(done)
+
+
 def run_once(*, force_sync: bool = False) -> int:
     """One pass over every community. force_sync syncs the stores now, e.g. from a schedule
     that runs hourly. One community's failure doesn't stop the others'."""

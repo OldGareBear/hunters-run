@@ -43,7 +43,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -752,6 +752,66 @@ def needs_reports(db: Session) -> bool:
         if (auto.schedule or {}).get("every") == "report" or reads.needs_reports(auto.reads or []):
             return True
     return False
+
+
+MANUAL = "manual:"  # the key of a run someone asked for, outside the schedule
+
+
+def _slot_now(db: Session, s: dict, now: datetime) -> Slot | None:
+    """The time it was last due, however long ago: what a run asked for now is about."""
+    every = s.get("every")
+    if every == "report":
+        return _report_slot(db, s)
+    if every == "meeting":
+        return _meeting_slot(db, s, now)
+    return _time_slot(s, now)
+
+
+def run_now(db: Session, automation_id: int, *, now: datetime | None = None) -> str:
+    """Run a scheduled automation once now, outside its schedule, as if it were due:
+    what it reads as of now, to the people it reaches. Its schedule is untouched: the run
+    has a key of its own, so the next due time still runs. For a board member's Run now
+    (usecases/automations.run_now checks who may ask)."""
+    auto = db.get(Automation, automation_id)
+    if (
+        auto is None
+        or auto.action != SCHEDULED
+        or auto.status not in (auto_svc.ON, auto_svc.PAUSED)
+    ):
+        return "not run: it isn't a scheduled automation that's on or paused"
+    now = (now or datetime.now(tz())).astimezone(tz())
+    slot = _slot_now(db, auto.schedule or {}, now)
+    run = AutomationRun(
+        automation_id=auto.id, message_key=f"{MANUAL}{now.isoformat(timespec='seconds')}",
+        subject=auto.name, from_email="", status=auto_svc.WAITING_CHECK,
+        reason=slot.context if slot is not None else "",
+    )  # fmt: skip
+    db.add(run)
+    db.commit()
+    result = auto_svc.PassResult()
+    run_one(db, run, result, now)
+    db.refresh(run)
+    return run.status if not result.note else f"{run.status} ({result.note})"
+
+
+def last_run_id(db: Session, automation_id: int) -> int | None:
+    return db.scalar(
+        select(func.max(AutomationRun.id)).where(AutomationRun.automation_id == automation_id)
+    )
+
+
+def asked_lately(db: Session, automation_id: int, minutes: int = 3) -> bool:
+    """Whether someone asked it to run in the last few minutes (one Run now at a time)."""
+    since = utcnow() - timedelta(minutes=minutes)
+    return any(
+        as_utc(r.created_at) >= since
+        for r in db.scalars(
+            select(AutomationRun).where(
+                AutomationRun.automation_id == automation_id,
+                AutomationRun.message_key.like(f"{MANUAL}%"),
+            )
+        )
+    )
 
 
 def run_due(db: Session, *, now: datetime | None = None) -> auto_svc.PassResult:
