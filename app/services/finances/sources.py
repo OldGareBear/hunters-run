@@ -230,14 +230,25 @@ def _cash(figures: dict, flags: list[dict]) -> Read:
             + "."
         )
         rows.append([c["name"], money(c["book"]), bank, low, "yes" if c["reconciled"] else "no"])
-    if figures.get("runway_months") is not None:
-        lines.append(
+    if figures.get("operating_after_approved") is not None:
+        avg, avg_in = figures.get("average_month_spending"), figures.get("average_month_income")
+        text = (
             f"Operating cash on the books {money(figures.get('operating_book'))}, less "
             f"{money(figures.get('approved_not_paid_total') or 0)} approved with no payment in "
-            f"the reports through {figures.get('month')} (paid since, or still to pay), "
-            f"covers about {figures['runway_months']} months at the average month's spending of "
-            f"{money(figures.get('average_month_spending'))}."
+            f"the reports through {figures.get('month')}, leaves "
+            f"{money(figures['operating_after_approved'])}. An average month spends "
+            f"{money(avg)}" + (f" and brings in {money(avg_in)}" if avg_in else "")
         )
+        if figures.get("runway_months") is not None:
+            text += (
+                f", so at this pace operating cash lasts about {figures['runway_months']} months."
+            )
+        else:
+            text += (
+                ", so income covers spending on average; cash after approved bills is about "
+                f"{figures.get('cushion_months')} months of spending."
+            )
+        lines.append(text)
     cross = figures.get("bank_against_books") or {}
     if cross.get("unrecorded"):
         why = (
