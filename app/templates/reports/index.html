@@ -7,7 +7,7 @@
   {% for r in reports %}
   <div class="note">
     <a href="/reports/{{ r.id }}"><strong>{{ r.title }}</strong></a>
-    <div class="muted small">{{ r.made_on.strftime("%b") }} {{ r.made_on.day }}, {{ r.made_on.year }} · for {{ r.owner }} · {{ r.open }} open{% if r.decided %}, {{ r.decided }} decided{% endif %}</div>
+    <div class="muted small">{{ r.made_on.strftime("%b") }} {{ r.made_on.day }}, {{ r.made_on.year }} · for {{ r.owner }}{% if r.may_edit %} · {{ r.open }} open{% if r.decided %}, {{ r.decided }} decided{% endif %}{% endif %}{% if r.versions %} · version {{ r.versions }} published{% endif %}</div>
   </div>
   {% else %}
   <p class="muted">No reports for you yet. An automation that keeps a report, like the monthly finance review, makes one each time it runs.</p>

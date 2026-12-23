@@ -1,0 +1,16 @@
+{% extends "_layout.html" %}
+{% block body %}
+{% if number == 1 %}
+<div style="white-space:pre-wrap">{{ text }}</div>
+{% for t in tables or [] %}<p style="margin:18px 0 6px;font-weight:600">{{ t.title }}</p>
+<table role="presentation" cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;font-size:13px">
+{% if t.headers and t.headers|select|list %}<tr>{% for h in t.headers %}<th align="left" style="padding:4px 6px;border-bottom:1px solid #d5d9e0;color:#5b6475;font-weight:600">{{ h }}</th>{% endfor %}</tr>{% endif %}
+{% for row in t.rows %}<tr>{% for c in row %}<td style="padding:4px 6px;border-bottom:1px solid #eef0f3">{{ c }}</td>{% endfor %}</tr>{% endfor %}
+</table>{% endfor %}
+{% else %}
+<p>{{ title }} has a new version ({{ number }}). What changed:</p>
+<ul>{% for c in changes %}<li>{{ c }}</li>{% endfor %}</ul>
+{% endif %}
+{% if url %}<p><a href="{{ url }}">Read it on the portal</a></p>{% endif %}
+<p style="font-size:13px;color:#5b6475">{% if sender %}{{ sender }} shared this from the {{ hoa_name }} portal.{% else %}Shared from the {{ hoa_name }} portal.{% endif %}</p>
+{% endblock %}

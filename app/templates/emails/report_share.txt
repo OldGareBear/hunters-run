@@ -1,0 +1,10 @@
+{% if number == 1 %}{{ text }}
+{% for t in tables or [] %}
+{{ t.title }}
+{% for row in t.rows %}- {{ row|select|join(" | ") }}
+{% endfor %}{% endfor %}{% else %}{{ title }} has a new version ({{ number }}). What changed:
+{% for c in changes %}- {{ c }}
+{% endfor %}{% endif %}{% if url %}
+Read it on the portal: {{ url }}
+{% endif %}
+{% if sender %}{{ sender }} shared this from the {{ hoa_name }} portal.{% else %}Shared from the {{ hoa_name }} portal.{% endif %}

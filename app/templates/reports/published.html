@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ v.title }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/reports">Reports</a></p>
+<h1>{{ v.title }}</h1>
+<p class="muted">Version {{ v.number }}, published {{ v.published_on.strftime("%b") }} {{ v.published_on.day }}, {{ v.published_on.year }}.</p>
+<section class="card">
+  <div class="pre">{{ v.text }}</div>
+  {% for t in v.tables %}
+  <h3>{{ t.title }}</h3>
+  <div class="table-scroll"><table>
+    {% if t.headers %}<tr>{% for h in t.headers %}<th>{{ h }}</th>{% endfor %}</tr>{% endif %}
+    {% for row in t.rows %}<tr>{% for c in row %}<td>{{ c }}</td>{% endfor %}</tr>{% endfor %}
+  </table></div>
+  {% endfor %}
+</section>
+{% endblock %}

@@ -89,6 +89,48 @@
   </details>
 </section>
 {% endif %}
+<section class="card" id="draft">
+  <h2>The report for the board</h2>
+  <p class="muted small">Written from the findings as you've left them: what needs the board, what's being done, FYI, then {{ r.owner_name }}'s own note. Rejected findings are left out. Publishing saves a version and sends nothing; {{ r.owner_name }} then chooses who can read it and can email it.</p>
+  <form method="post" action="/reports/{{ r.id }}/draft">
+    {{ csrf_input(request) }}
+    <label>The words <textarea name="text" rows="14">{{ r.draft }}</textarea></label>
+    {% if r.draft_edited %}<p class="muted small">Changed by hand. Refreshing from the findings replaces those changes.</p>{% endif %}
+    <button name="action" value="save">Save the words</button>
+  </form>
+  <form method="post" action="/reports/{{ r.id }}/draft" class="inline"{% if r.draft_edited %} data-confirm="Replace your changes with words built from the findings?"{% endif %}>{{ csrf_input(request) }}<input type="hidden" name="action" value="{{ 'force' if r.draft_edited else 'refresh' }}"><button class="link">Refresh from the findings</button></form>
+  {% if r.may_set_editors %}
+  <form method="post" action="/reports/{{ r.id }}/draft">
+    {{ csrf_input(request) }}<input type="hidden" name="action" value="note">
+    <label>Your note <span class="muted small">(optional, goes at the end word for word)</span> <textarea name="owner_note" rows="3" maxlength="2000">{{ r.owner_note }}</textarea></label>
+    <button>Save the note</button>
+  </form>
+  <div class="page-actions">
+    <form method="post" action="/reports/{{ r.id }}/publish" class="inline">{{ csrf_input(request) }}<button class="primary" {% if not r.unpublished_changes %}disabled{% endif %}>{{ "Publish version %d" % (r.versions | length + 1) if r.versions else "Publish it" }}</button></form>
+  </div>
+  <form method="post" action="/reports/{{ r.id }}/visibility">
+    {{ csrf_input(request) }}
+    <label>Who can read the published version <select name="visibility">{% for value, label in r.visibility_choices %}<option value="{{ value }}" {% if value == r.visibility %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <button>Save</button>
+  </form>
+  {% if r.versions %}
+  <form method="post" action="/reports/{{ r.id }}/share" data-confirm="Email the newest version to this group?">
+    {{ csrf_input(request) }}
+    <label>Email version {{ r.versions[0].number }} to <select name="group">{% for value, label in r.share_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+    <span class="muted small">{{ "The whole report goes." if r.versions[0].number == 1 else "What changed since the version before goes, with a link." }}</span>
+    <button>Email it</button>
+  </form>
+  {% endif %}
+  {% endif %}
+  {% if r.versions %}
+  <h3>Versions</h3>
+  {% for v in r.versions %}
+  <div class="note small">Version {{ v.number }}, {{ v.published_on.strftime("%b") }} {{ v.published_on.day }}{% if v.published_by %} by {{ v.published_by }}{% endif %}{% if v.shared_with %} · emailed to {{ v.shared_with | join(", ") }}{% endif %}
+    {% if v.changes %}<ul>{% for c in v.changes %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% endfor %}
+  {% endif %}
+</section>
 <p class="small"><a href="/reports/notes">What the board has told this review</a></p>
 {% if r.may_set_editors %}
 <section class="card" id="editors">

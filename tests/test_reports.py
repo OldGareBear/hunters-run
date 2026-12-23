@@ -516,3 +516,133 @@ def test_the_explanation_step_reads_the_board_s_note_first_and_checks_it(db, tre
     assert "The insurance renewal was paid early." in model.prompts[0]
     assert found_now["over-Insurance"]["status"] == "explained"
     assert found_now["over-Insurance"]["source"].startswith("The board's note")
+
+
+# --- Publishing and sharing ---------------------------------------------------------------
+
+
+def test_the_draft_is_written_from_the_findings_as_the_editors_left_them(db, treasurer):
+    from app.services import report_publishing as publishing
+
+    auto = _automation(db)
+    report = _keep(db, auto, OCTOBER)
+    found = _by_key(report)
+    actor = Actor(treasurer)
+    cases.decide(db, actor, found["norec-Reserve"].id, cases.TODO,
+                 title="Ask for the reserve reconciliation")  # fmt: skip
+    cases.decide(db, actor, found["transfer-unseen"].id, cases.REJECT, reason="not_worth")
+    cases.update_draft(db, actor, report.id, owner_note="A quiet month.", refresh=True)
+    text = db.get(Report, report.id).draft
+    assert "## What needs the board\n- Insurance is $4,210.00 over its budget" in text
+    assert "## What's being done\n- Ask for the reserve reconciliation: for Management, due" in text
+    assert "## FYI\n- Accounting is $900.00 over budget: the audit cost more (minutes)." in text
+    assert "## A note from the Treasurer\nA quiet month." in text
+    assert "transfer" not in text.lower()  # rejected: left out, and nothing says so
+    # Hand edits stay until someone refreshes on purpose.
+    cases.update_draft(db, actor, report.id, text="My own words.")
+    with pytest.raises(UseCaseError, match="changed by hand"):
+        cases.update_draft(db, actor, report.id, refresh=True)
+    cases.update_draft(db, actor, report.id, refresh=True, force=True)
+    assert db.get(Report, report.id).draft.startswith("Monthly finance review")
+    assert publishing.build_draft(db, db.get(Report, report.id)) == db.get(Report, report.id).draft
+
+
+def test_publishing_keeps_a_version_sends_nothing_and_marks_the_reminder_done(db, treasurer, other):
+    from app.models import EmailMessage
+
+    report = _keep(db, _automation(db), OCTOBER)
+    duty = db.get(Duty, report.publish_duty_id)
+    assert duty.title == "Publish Monthly finance review: October 2026"
+    assert duty.owners == ["office:treasurer"] and duty.first_due == TODAY + timedelta(days=7)
+    actor = Actor(treasurer)
+    with pytest.raises(NotFound):
+        cases.publish(db, Actor(other), report.id)
+    done = cases.publish(db, actor, report.id)
+    assert "Nothing was sent" in done.message
+    assert db.scalar(select(EmailMessage)) is None
+    assert db.scalar(select(DutyInstance).where(DutyInstance.duty_id == duty.id)) is not None
+    with pytest.raises(UseCaseError, match="Nothing has changed"):
+        cases.publish(db, actor, report.id)
+    # Editors only, until the owner says otherwise.
+    with pytest.raises(NotFound):
+        cases.get_published(db, Actor(other), report.id)
+    cases.set_visibility(db, actor, report.id, "board")
+    assert cases.get_published(db, Actor(other), report.id).number == 1
+    with pytest.raises(UseCaseError):
+        cases.set_visibility(db, actor, report.id, "board_management")  # board-only reads
+    # A decision after publishing makes version 2, with what changed.
+    f = _by_key(db.get(Report, report.id))["over-Insurance"]
+    cases.decide(db, actor, f.id, cases.TODO)
+    cases.update_draft(db, actor, report.id, refresh=True)
+    cases.publish(db, actor, report.id)
+    view = cases.get_report(db, actor, report.id)
+    assert [v.number for v in view.versions] == [2, 1]
+    assert view.versions[0].changes == ("Insurance is $4,210.00 over its budget for the year: "
+                                        "now made a todo.",)  # fmt: skip
+
+
+def test_sharing_emails_a_group_on_the_portal_whole_then_what_changed(
+    db, treasurer, other, make_user
+):
+    from app.models import EmailMessage
+
+    make_user(Role.MANAGEMENT, "pm@manager.example")
+    report = _keep(db, _automation(db), OCTOBER)
+    actor = Actor(treasurer)
+    with pytest.raises(UseCaseError, match="Publish a version first"):
+        cases.share(db, actor, report.id, "board")
+    cases.publish(db, actor, report.id)
+    with pytest.raises(UseCaseError, match="Pick a group"):
+        cases.share(db, actor, report.id, "management")  # it reads the board's finances
+    with pytest.raises(UseCaseError, match="Pick a group"):
+        cases.share(db, actor, report.id, "someone@outside.example")
+    done = cases.share(db, actor, report.id, "board")
+    assert done.message == "Emailed version 1 to All board members (2)."
+    mail = db.scalar(select(EmailMessage).where(EmailMessage.kind == "report_share"))
+    assert set(mail.to_email.split(", ")) == {"treasurer@example.com", "other@example.com"}
+    assert mail.subject.endswith(": Monthly finance review: October 2026")
+    assert "## What needs the board" in mail.text_body
+    assert f"/reports/{report.id}" not in mail.text_body  # the board can't open it yet
+    cases.set_visibility(db, actor, report.id, "board")
+    f = _by_key(db.get(Report, report.id))["over-Insurance"]
+    cases.decide(db, actor, f.id, cases.REJECT, reason="not_worth")
+    cases.update_draft(db, actor, report.id, refresh=True)
+    cases.publish(db, actor, report.id)
+    cases.share(db, actor, report.id, "board")
+    second = db.scalars(
+        select(EmailMessage).where(EmailMessage.kind == "report_share").order_by(EmailMessage.id)
+    ).all()[-1]
+    assert second.subject.endswith("(version 2)")
+    assert "now set aside" in second.text_body and "## What needs the board" not in second.text_body
+    assert f"/reports/{report.id}" in second.text_body
+    assert cases.get_report(db, actor, report.id).versions[0].shared_with == ("All board members",)
+
+
+def test_a_reader_sees_only_the_published_version_on_the_page(db, treasurer, other, client):
+    report = _keep(db, _automation(db), OCTOBER)
+    actor = Actor(treasurer)
+    cases.publish(db, actor, report.id)
+    cases.set_visibility(db, actor, report.id, "board")
+    client.login(other.email)
+    page = client.get(f"/reports/{report.id}")
+    assert page.status_code == 200 and "Version 1, published" in page.text
+    assert "Make it a todo" not in page.text
+    assert any(r.id == report.id and not r.may_edit for r in cases.list_reports(db, Actor(other)))
+
+
+def test_the_owner_publishes_and_shares_from_the_page_and_the_tools(db, treasurer, client):
+    report = _keep(db, _automation(db), OCTOBER)
+    client.login(treasurer.email)
+    page = client.get(f"/reports/{report.id}")
+    assert "The report for the board" in page.text and "Publish it" in page.text
+    assert client.post_form(f"/reports/{report.id}/publish").status_code == 303
+    assert (
+        client.post_form(f"/reports/{report.id}/visibility", {"visibility": "board"}).status_code
+        == 303
+    )
+    db.expire_all()
+    assert db.get(Report, report.id).visibility == "board"
+    token = _token(db, treasurer, "read write")
+    call = {"name": "share_report", "arguments": {"report_id": report.id, "group": "board"}}
+    answer = _mcp(client, token, "tools/call", call)
+    assert answer["result"]["structuredContent"]["message"].startswith("Emailed version 1")

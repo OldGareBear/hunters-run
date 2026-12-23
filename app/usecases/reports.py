@@ -18,9 +18,10 @@ from app.models import Duty, Finding, Report
 from app.permissions import Perm
 from app.services import duties as duty_service
 from app.services import findings as finding_service
+from app.services import report_publishing as publishing
 from app.services import reports as report_service
 from app.services.duties import local_today
-from app.usecases.base import Actor, Done, NotAllowed, NotFound, UseCaseError
+from app.usecases.base import Actor, Done, NotAllowed, NotFound, UseCaseError, plain
 
 TODO, DUTY, REJECT, EDIT, STILL_RAISE, UNDO = (
     "todo",
@@ -93,6 +94,29 @@ class ReportSummary:
     owner: str  # in words
     open: int
     decided: int
+    may_edit: bool  # else: only a published version to read
+    versions: int
+
+
+@dataclass(frozen=True)
+class VersionView:
+    number: int
+    published_on: date
+    published_by: str
+    changes: tuple[str, ...]
+    shared_with: tuple[str, ...]  # the groups it was emailed to, in words
+
+
+@dataclass(frozen=True)
+class PublishedView:
+    """The newest published version, as someone who reads it (not an editor) sees it."""
+
+    id: int
+    title: str
+    number: int
+    published_on: date
+    text: str
+    tables: tuple[dict, ...]
 
 
 @dataclass(frozen=True)
@@ -110,6 +134,15 @@ class ReportView:
     owner_choices: tuple[tuple[str, str], ...]  # whom a todo can be for
     repeats: tuple[tuple[str, str], ...]
     reasons: tuple[tuple[str, str], ...]
+    status: str  # draft | published
+    draft: str
+    draft_edited: bool
+    owner_note: str
+    visibility: str
+    visibility_choices: tuple[tuple[str, str], ...]
+    share_choices: tuple[tuple[str, str], ...]
+    versions: tuple[VersionView, ...]
+    unpublished_changes: bool  # the draft differs from the newest version
 
 
 def _actor_may_open(actor: Actor) -> None:
@@ -182,7 +215,7 @@ def list_reports(db: Session, actor: Actor) -> list[ReportSummary]:
     """The reports this person may open, newest first."""
     _actor_may_open(actor)
     out = []
-    for r in report_service.visible_to(db, actor.user):
+    for r in report_service.readable_by(db, actor.user):
         open_ = sum(f.state in finding_service.UNDECIDED for f in r.findings)
         decided = sum(
             f.state not in (*finding_service.UNDECIDED, finding_service.RESOLVED)
@@ -196,6 +229,8 @@ def list_reports(db: Session, actor: Actor) -> list[ReportSummary]:
                 owner=report_service.group_name(db, r.owner),
                 open=open_,
                 decided=decided,
+                may_edit=report_service.may_edit(actor.user, r),
+                versions=len(r.versions),
             )  # fmt: skip
         )
     return out
@@ -227,7 +262,143 @@ def get_report(db: Session, actor: Actor, report_id: int) -> ReportView:
         owner_choices=tuple(owners),
         repeats=tuple((r, duty_service.repeat_label(r)) for r in duty_service.REPEATS),
         reasons=tuple(finding_service.REASONS.items()),
+        status=report.status,
+        draft=publishing.draft_text(db, report),
+        draft_edited=report.draft_edited,
+        owner_note=report.owner_note,
+        visibility=report.visibility,
+        visibility_choices=tuple(publishing.visibility_choices(report)),
+        share_choices=tuple(publishing.share_choices(db, report)),
+        versions=tuple(_version(db, v) for v in reversed(report.versions)),
+        unpublished_changes=_unpublished(db, report),
     )
+
+
+def _unpublished(db: Session, report: Report) -> bool:
+    if not report.versions:
+        return True
+    last = report.versions[-1]
+    return last.text != publishing.draft_text(db, report).strip()
+
+
+def _version(db: Session, v) -> VersionView:
+    who = v.published_by
+    return VersionView(
+        number=v.number,
+        published_on=v.published_at.date(),
+        published_by=(who.full_name or who.email) if who else "",
+        changes=tuple(v.changes or []),
+        shared_with=tuple(report_service.group_name(db, s["group"]) for s in v.shared or []),
+    )
+
+
+def get_published(db: Session, actor: Actor, report_id: int) -> PublishedView:
+    """The newest published version, for someone allowed to read it."""
+    _actor_may_open(actor)
+    report = db.get(Report, report_id)
+    if report is None or not report.versions or not publishing.may_view(actor.user, report):
+        raise NotFound("That report isn't one you can open.")
+    v = report.versions[-1]
+    return PublishedView(
+        id=report.id, title=report.title, number=v.number, published_on=v.published_at.date(),
+        text=v.text, tables=tuple(plain(v.tables or [])),
+    )  # fmt: skip
+
+
+def may_edit(db: Session, actor: Actor, report_id: int) -> bool:
+    report = db.get(Report, report_id)
+    return report is not None and report_service.may_edit(actor.user, report)
+
+
+def _owned(db: Session, actor: Actor, report_id: int) -> Report:
+    report = _report(db, actor, report_id)
+    if not report_service.is_owner(actor.user, report):
+        raise NotAllowed("Only the report's owner can do that.")
+    return report
+
+
+def _publishing(call) -> None:
+    try:
+        call()
+    except publishing.PublishError as exc:
+        raise UseCaseError(str(exc)) from None
+
+
+def update_draft(
+    db: Session,
+    actor: Actor,
+    report_id: int,
+    *,
+    refresh: bool = False,
+    force: bool = False,
+    text: str | None = None,
+    owner_note: str | None = None,
+) -> Done:
+    """Refresh the draft from the findings, or change its words or the owner's note.
+    Editors may change the words; only the owner writes the owner's note."""
+    report = _report(db, actor, report_id)
+    if owner_note is not None and not report_service.is_owner(actor.user, report):
+        raise NotAllowed("Only the report's owner writes its note.")
+    _publishing(lambda: publishing.save_draft(report, text, owner_note))
+    if refresh:
+        _publishing(lambda: publishing.refresh_draft(db, report, force=force))
+    audit(
+        db, "report.draft", actor=actor.user, target_type="report", target_id=report.id,
+        ip=actor.ip, refreshed=refresh, edited=text is not None,
+    )  # fmt: skip
+    db.commit()
+    return Done("Refreshed the draft." if refresh else "Saved the draft.", report.id)
+
+
+def publish(db: Session, actor: Actor, report_id: int) -> Done:
+    """Publish the draft as the next version. Sends nothing."""
+    report = _owned(db, actor, report_id)
+    version = None
+
+    def call():
+        nonlocal version
+        version = publishing.publish(db, report, actor.user)
+
+    _publishing(call)
+    audit(
+        db, "report.published", actor=actor.user, target_type="report", target_id=report.id,
+        ip=actor.ip, version=version.number,
+    )  # fmt: skip
+    db.commit()
+    who = dict(publishing.VISIBILITY)[report.visibility].lower()
+    return Done(
+        f"Published version {version.number}. Nothing was sent; {who} can read it.", report.id
+    )
+
+
+def set_visibility(db: Session, actor: Actor, report_id: int, visibility: str) -> Done:
+    report = _owned(db, actor, report_id)
+    _publishing(lambda: publishing.set_visibility(report, visibility))
+    audit(
+        db, "report.visibility", actor=actor.user, target_type="report", target_id=report.id,
+        ip=actor.ip, visibility=visibility,
+    )  # fmt: skip
+    db.commit()
+    return Done(f"{publishing.VISIBILITY[visibility]} can read it now.", report.id)
+
+
+def share(db: Session, actor: Actor, report_id: int, group: str) -> Done:
+    """Email the newest version to a group on the portal."""
+    report = _owned(db, actor, report_id)
+    sent = 0
+
+    def call():
+        nonlocal sent
+        sent = publishing.share(db, report, actor.user, group)
+
+    _publishing(call)
+    audit(
+        db, "report.shared", actor=actor.user, target_type="report", target_id=report.id,
+        ip=actor.ip, group=group, version=report.versions[-1].number, recipients=sent,
+    )  # fmt: skip
+    db.commit()
+    name = report_service.group_name(db, group)
+    return Done(f"Emailed version {report.versions[-1].number} to {name} ({sent}).", report.id)
 
 
 def latest_report(db: Session, actor: Actor) -> int:

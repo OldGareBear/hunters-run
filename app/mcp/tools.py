@@ -321,7 +321,36 @@ def _reports(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
 
 def _report(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     report_id = _int(args, "report_id", 0) or reports.latest_report(db, actor)
+    if not reports.may_edit(db, actor, report_id):
+        return {"published": plain(reports.get_published(db, actor, report_id))}
     return plain(reports.get_report(db, actor, report_id))
+
+
+def _report_draft(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    done = reports.update_draft(
+        db, actor, _int(args, "report_id"), refresh=_bool(args, "refresh"),
+        force=_bool(args, "force"), text=_maybe_str(args, "text"),
+        owner_note=_maybe_str(args, "owner_note"),
+    )  # fmt: skip
+    return {"message": done.message, "report_id": done.id}
+
+
+def _publish_report(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    report_id = _int(args, "report_id")
+    if "visibility" in args:
+        reports.set_visibility(db, actor, report_id, _str(args, "visibility"))
+    done = reports.publish(db, actor, report_id)
+    return {"message": done.message, "report_id": done.id}
+
+
+def _report_visibility(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    done = reports.set_visibility(db, actor, _int(args, "report_id"), _str(args, "visibility"))
+    return {"message": done.message, "report_id": done.id}
+
+
+def _share_report(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    done = reports.share(db, actor, _int(args, "report_id"), _str(args, "group"))
+    return {"message": done.message, "report_id": done.id}
 
 
 def _decide_finding(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
@@ -731,6 +760,81 @@ TOOLS: tuple[Tool, ...] = (
         consent="decide the findings of reports you work through: make them todos or "
         "duties, reject them, or reword them",
         hints={"destructiveHint": True},
+    ),
+    Tool(
+        name="update_report_draft",
+        title="Change a report's draft",
+        description=(
+            "Change the draft of a report the person edits: refresh true rebuilds its words "
+            "from the findings as they stand (force true replaces changes made by hand), "
+            "text replaces its words, owner_note (the report's owner only) is the note "
+            "that ends it, word for word. Nothing is sent or published."
+        ),
+        run=_report_draft,
+        properties={
+            "report_id": {"type": "integer"},
+            "refresh": {"type": "boolean", "default": False},
+            "force": {"type": "boolean", "default": False},
+            "text": {"type": "string", "maxLength": 20000},
+            "owner_note": {"type": "string", "maxLength": 2000},
+        },
+        required=("report_id",),
+        allowed=_can(Perm.REPORTS),
+        scope=WRITE,
+        consent="change, publish and share the reports you own or edit",
+        hints={"destructiveHint": True},
+    ),
+    Tool(
+        name="publish_report",
+        title="Publish a report",
+        description=(
+            "Publish the draft of a report the person owns as its next version, kept as it "
+            "is. It sends nothing. visibility, if given first, sets who besides its editors "
+            "can read it on the portal (editors, board, or board_management where allowed). "
+            "Show the person the draft and who will see it, and get their yes, first."
+        ),
+        run=_publish_report,
+        properties={
+            "report_id": {"type": "integer"},
+            "visibility": {"type": "string", "enum": ["editors", "board", "board_management"]},
+        },
+        required=("report_id",),
+        allowed=_can(Perm.REPORTS),
+        scope=WRITE,
+    ),
+    Tool(
+        name="set_report_visibility",
+        title="Who can read a report",
+        description=(
+            "Set who besides its owner and editors can read a report's published version: "
+            "editors (nobody else), board, or board_management (only for a report with "
+            "nothing board-only in it). The person must own the report. Sends nothing."
+        ),
+        run=_report_visibility,
+        properties={
+            "report_id": {"type": "integer"},
+            "visibility": {"type": "string", "enum": ["editors", "board", "board_management"]},
+        },
+        required=("report_id", "visibility"),
+        allowed=_can(Perm.REPORTS),
+        scope=WRITE,
+    ),
+    Tool(
+        name="share_report",
+        title="Email a report",
+        description=(
+            "Email the newest published version of a report the person owns to a group on "
+            "the portal: board, an office (like office:treasurer) or management where "
+            "allowed (the report's share_choices). Version 1 goes whole; a later version "
+            "goes as what changed. It reaches everyone in that group: name the group and "
+            "how many people it reaches, and get the person's yes, first."
+        ),
+        run=_share_report,
+        properties={"report_id": {"type": "integer"}, "group": {"type": "string"}},
+        required=("report_id", "group"),
+        allowed=_can(Perm.REPORTS),
+        scope=WRITE,
+        hints={"openWorldHint": True},
     ),
     Tool(
         name="list_automations",

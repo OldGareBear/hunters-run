@@ -8,8 +8,8 @@ the board. The owner can let more roles edit: the board as a whole, another offi
 management when nothing it reads is board-only.
 
 Who sees a draft: only its owner and editors. Nothing here sends anything; the email the
-automation sends links to the report, which needs signing in. (Publishing a version,
-choosing who sees it and sharing it by email come in a later slice.)
+automation sends links to the report, which needs signing in. Publishing a version,
+choosing who sees it and sharing it by email: app/services/report_publishing.py.
 """
 
 from __future__ import annotations
@@ -99,9 +99,17 @@ def set_editors(db: Session, report: Report, groups: list[str]) -> None:
 
 
 def visible_to(db: Session, user: User | None) -> list[Report]:
-    """The reports this person may open, newest first."""
+    """The reports this person may edit, newest first."""
     rows = db.scalars(select(Report).order_by(Report.created_at.desc(), Report.id.desc()))
     return [r for r in rows if may_edit(user, r)]
+
+
+def readable_by(db: Session, user: User | None) -> list[Report]:
+    """The reports this person may edit or read a published version of, newest first."""
+    from app.services import report_publishing
+
+    rows = db.scalars(select(Report).order_by(Report.created_at.desc(), Report.id.desc()))
+    return [r for r in rows if report_publishing.may_view(user, r)]
 
 
 def url(report: Report) -> str:
@@ -132,4 +140,7 @@ def keep_for_run(
         report.run_id = run.id
         report.owner = owner
     findings.raise_for(db, report, flags)
+    from app.services import report_publishing  # builds on this module
+
+    report_publishing.ensure_publish_duty(db, report)
     return report
