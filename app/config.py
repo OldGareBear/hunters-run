@@ -407,6 +407,9 @@ class Settings(BaseSettings):
     # pace for the year is raised.
     finance_review_over_percent: int = Field(default=10, ge=1, le=100)
     finance_review_over_floor: int = Field(default=1000, ge=0, le=1_000_000)
+    # How urgent a budget line over, ahead of or behind its budget is: the budget is a
+    # projection made a year before, so by default it's for information (now, ask or info).
+    finance_review_budget_level: Literal["now", "ask", "info"] = "info"
     # How far back the inbox is looked at for reports, and the biggest message read.
     finance_review_lookback_days: int = Field(default=14, ge=1, le=60)
     finance_review_max_mb: int = Field(default=25, ge=1, le=50)
@@ -770,6 +773,7 @@ COMMUNITY_FIELDS = frozenset(
         "finance_review_threshold",
         "finance_review_over_percent",
         "finance_review_over_floor",
+        "finance_review_budget_level",
         "fiscal_year_start_month",
     }
 )

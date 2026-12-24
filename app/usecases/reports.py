@@ -369,6 +369,12 @@ def get_published(db: Session, actor: Actor, report_id: int) -> PublishedView:
     )  # fmt: skip
 
 
+def current_id(db: Session, report_id: int) -> int:
+    """The report to show for this id: the one that replaced it, if one did."""
+    report = db.get(Report, report_id)
+    return report_service.current(db, report).id if report is not None else report_id
+
+
 def may_edit(db: Session, actor: Actor, report_id: int) -> bool:
     report = db.get(Report, report_id)
     return report is not None and report_service.may_edit(actor.user, report)

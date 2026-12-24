@@ -1635,6 +1635,10 @@ class Report(CommunityOwned, Base):
     # The owner's own note, word for word at the end of each version.
     owner_note: Mapped[str] = mapped_column(Text, default="", server_default="")
     # The one-time duty that reminds its owner to publish it, marked done on publishing.
+    # A report made before runs for one occurrence shared one: the one that took its place.
+    replaced_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
+    )
     publish_duty_id: Mapped[int | None] = mapped_column(
         ForeignKey("duties.id", ondelete="SET NULL")
     )

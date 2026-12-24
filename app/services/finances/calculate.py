@@ -19,7 +19,6 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.db import utcnow
 from app.models import (
     Document,
@@ -36,17 +35,10 @@ log = logging.getLogger(__name__)
 APPROVAL_DAYS = 200
 # Raise when the calculations change, so a month already worked out is worked out again
 # (its next run reads the new figures; a run already sent isn't sent again by this).
-CALC_VERSION = 4
+CALC_VERSION = 5
 
 
-def knobs() -> checks.Knobs:
-    s = get_settings()
-    return checks.Knobs(
-        threshold=s.finance_review_threshold,
-        over_percent=s.finance_review_over_percent,
-        over_floor=s.finance_review_over_floor,
-        fiscal_start=s.fiscal_year_start_month,
-    )
+knobs = reports.knobs  # one place reads the review's settings
 
 
 def adopted_budget(db: Session) -> tuple[str, str] | None:
