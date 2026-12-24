@@ -1410,3 +1410,19 @@ def test_the_review_runs_once_more_when_the_month_before_arrives_late(db):
     second = sched._report_slot(db, {"report": "financial"})
     assert first.key != second.key and second.key.startswith(first.key)
     assert sched._report_slot(db, {"report": "financial"}).key == second.key  # only once
+
+
+def test_a_report_from_someone_not_on_the_people_page_counts_once_the_inbox_kept_it(
+    db, treasurer, inbox_on
+):
+    """As when the manager's assistant replies to the treasurer with the missing month:
+    they aren't on the People page, but a board member is on the email and the inbox read
+    kept it, so the finance review takes the report. Mail the read didn't keep doesn't."""
+    from app.models import InboundEmail
+
+    raw = _message("assistant@manager.example", _pdf(), mid="<reply@x>")
+    assert intake.scan(db, mailbox=FakeMailbox([raw])) == 0
+    db.query(FinanceScan).delete()
+    db.add(InboundEmail(message_id="<reply@x>", from_email="assistant@manager.example"))
+    db.commit()
+    assert intake.scan(db, mailbox=FakeMailbox([raw])) == 1
