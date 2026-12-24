@@ -40,6 +40,7 @@ def knobs() -> checks.Knobs:
         over_percent=s.finance_review_over_percent,
         over_floor=s.finance_review_over_floor,
         fiscal_start=s.fiscal_year_start_month,
+        budget_level=s.finance_review_budget_level,
     )
 
 

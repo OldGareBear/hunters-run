@@ -100,7 +100,11 @@ def set_editors(db: Session, report: Report, groups: list[str]) -> None:
 
 def visible_to(db: Session, user: User | None) -> list[Report]:
     """The reports this person may edit, newest first."""
-    rows = db.scalars(select(Report).order_by(Report.created_at.desc(), Report.id.desc()))
+    rows = db.scalars(
+        select(Report)
+        .where(Report.replaced_by_id.is_(None))
+        .order_by(Report.created_at.desc(), Report.id.desc())
+    )
     return [r for r in rows if may_edit(user, r)]
 
 
@@ -108,12 +112,33 @@ def readable_by(db: Session, user: User | None) -> list[Report]:
     """The reports this person may edit or read a published version of, newest first."""
     from app.services import report_publishing
 
-    rows = db.scalars(select(Report).order_by(Report.created_at.desc(), Report.id.desc()))
+    rows = db.scalars(
+        select(Report)
+        .where(Report.replaced_by_id.is_(None))
+        .order_by(Report.created_at.desc(), Report.id.desc())
+    )
     return [r for r in rows if report_publishing.may_view(user, r)]
 
 
 def url(report: Report) -> str:
     return f"{get_settings().base_url.rstrip('/')}/reports/{report.id}"
+
+
+def period_of(run: AutomationRun, context: str = "") -> str:
+    """What a report is about: the occurrence its run was for, as the schedule names it
+    ("the monthly financial report for October 2026"), so a run again for the same
+    occurrence (Run now, or a late report changing the month) refreshes the same report
+    rather than making another. A run with no such name has a report of its own."""
+    return (f"for:{context}" if context else run.message_key)[:500]
+
+
+def current(db: Session, report: Report) -> Report:
+    """The report that replaced this one, if any (one hop is all there is)."""
+    if report.replaced_by_id:
+        newer = db.get(Report, report.replaced_by_id)
+        if newer is not None:
+            return newer
+    return report
 
 
 def keep_for_run(
@@ -125,13 +150,14 @@ def keep_for_run(
     if owner is None:
         return None
     flags = [f for s in reading.sources for f in s.findings]
+    period = period_of(run, context)
     report = db.scalar(
-        select(Report).where(Report.automation_id == auto.id, Report.period == run.message_key)
+        select(Report).where(Report.automation_id == auto.id, Report.period == period)
     )
     if report is None:
         title = f"{auto.name}: {context}" if context else auto.name
         report = Report(
-            automation_id=auto.id, run_id=run.id, period=run.message_key[:500],
+            automation_id=auto.id, run_id=run.id, period=period,
             title=title[:MAX_TITLE], owner=owner, editors=[], status="draft",
         )  # fmt: skip
         db.add(report)

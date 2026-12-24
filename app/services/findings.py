@@ -198,6 +198,7 @@ def raise_for(db: Session, report: Report, flags: list[dict]) -> None:
         .where(
             Report.automation_id == report.automation_id,
             Report.id != report.id,
+            Report.replaced_by_id.is_(None),
             Report.created_at <= (report.created_at or utcnow()),
         )
         .order_by(Report.created_at.desc(), Report.id.desc())
@@ -234,6 +235,10 @@ def raise_for(db: Session, report: Report, flags: list[dict]) -> None:
         if key not in keys and prev.state in UNDECIDED:
             prev.state = RESOLVED
             prev.history = f"Not raised in {report.title}."
+    for key, mine in held.items():  # run again for the same occurrence: what's gone resolves
+        if key not in keys and mine.state in UNDECIDED:
+            mine.state = RESOLVED
+            mine.history = "Not raised when the report was run again."
     db.flush()
 
 

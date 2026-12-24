@@ -5,6 +5,7 @@ what should change and have it rewritten. See app/usecases/reports.py."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -39,6 +40,9 @@ def show(
     request: Request, report_id: int, user: User = Depends(may_open), db: Session = Depends(get_db)
 ):
     actor = cases.actor(request, user)
+    newer = rp.current_id(db, report_id)
+    if newer != report_id:
+        return RedirectResponse(f"/reports/{newer}", status_code=303)
     try:
         if not rp.may_edit(db, actor, report_id):
             version = rp.get_published(db, actor, report_id)

@@ -267,7 +267,11 @@ def test_the_books_start_when_the_manager_took_over_and_pace_follows():
     insurance = next(r for r in figures["budget_lines"] if r["name"] == "Insurance")
     assert insurance["ytd_actual"] == 19_000.0 * 8
     assert insurance["status"] == "over"  # 152,000 against 75,000 for the year
-    assert any(f["id"] == "over-Insurance" and f["level"] == "now" for f in flags)
+    # The budget is a projection made a year before: a line over it is for information,
+    # unless the board says it needs the treasurer.
+    assert any(f["id"] == "over-Insurance" and f["level"] == "info" for f in flags)
+    _, urgent = checks.review(year, BUDGET, [], checks.Knobs(budget_level="now"))
+    assert any(f["id"] == "over-Insurance" and f["level"] == "now" for f in urgent)
     # September and April to July are missing; September's figures come from the year to date.
     assert "September 2026" in figures["missing_months"]
     gap = figures["inferred_gaps"][-1]
@@ -1426,3 +1430,12 @@ def test_a_report_from_someone_not_on_the_people_page_counts_once_the_inbox_kept
     db.add(InboundEmail(message_id="<reply@x>", from_email="assistant@manager.example"))
     db.commit()
     assert intake.scan(db, mailbox=FakeMailbox([raw])) == 1
+
+
+def test_account_codes_in_a_finding_stay_and_phone_numbers_go():
+    """The cash finding names accounts by their codes, which look a little like phone
+    numbers; only a run long enough to be one is cut."""
+    text = wr.clean("Five accounts (1050-0000, 1050-0018, 1060-0132) have no statement; "
+                    "call 914-963-7400 about check 143.", 300)  # fmt: skip
+    assert "(1050-0000, 1050-0018, 1060-0132)" in text and "914" not in text
+    assert "check 143" in text

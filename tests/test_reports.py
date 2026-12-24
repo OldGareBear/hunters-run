@@ -193,7 +193,8 @@ def test_a_todo_marked_done_that_didn_t_fix_it_is_raised_again_saying_so(db, tre
     )  # fmt: skip
     db.add(DutyInstance(duty_id=duty.id, due=TODAY, completed_by_id=treasurer.id))
     db.commit()
-    nov = _by_key(_keep(db, auto, OCTOBER[1:2], key="report:financial:2026-11-30"))
+    nov = _by_key(_keep(db, auto, OCTOBER[1:2], key="report:financial:2026-11-30",
+                        context="November 2026"))  # fmt: skip
     assert nov["norec-Reserve"].state == "open" and nov["norec-Reserve"].duty_id is None
     assert "was marked done" in nov["norec-Reserve"].history
 
@@ -445,7 +446,7 @@ def test_a_rejection_runs_out_and_retiring_it_ends_it_now(db, treasurer):
     assert found["over-Insurance"].hold_until == TODAY + timedelta(days=1)
     actor = Actor(treasurer)
     cases.decide(db, actor, found["over-Insurance"].id, cases.RETIRE)
-    nov = _by_key(_keep(db, auto, OCTOBER, key=NOV))
+    nov = _by_key(_keep(db, auto, OCTOBER, key=NOV, context="November 2026"))
     assert nov["over-Insurance"].state == "open" and "ran out" in nov["over-Insurance"].history
 
 
@@ -775,5 +776,39 @@ def test_kept_to_this_report_a_rejection_lets_next_month_raise_it(db, treasurer)
     cases.decide(db, Actor(treasurer), f.id, cases.REJECT, reason="not_worth",
                  remember=False)  # fmt: skip
     assert db.get(Finding, f.id).hold_until == local_today() - timedelta(days=1)
-    nov = _by_key(_keep(db, auto, OCTOBER[:1], key="report:financial:2026-11-30"))
+    nov = _by_key(_keep(db, auto, OCTOBER[:1], key="report:financial:2026-11-30",
+                        context="November 2026"))  # fmt: skip
     assert nov["over-Insurance"].held is False
+
+
+# --- One report per occurrence -------------------------------------------------------------
+
+
+def test_a_run_again_for_the_same_month_refreshes_the_one_report(db, treasurer):
+    """Run now, or the month before arriving late, runs October again under another key:
+    it's still October's report, and what's no longer raised resolves."""
+    auto = _automation(db)
+    first = _keep(db, auto, OCTOBER)
+    again = _keep(db, auto, [_flag("norec-Reserve", "ask", "Still no reconciliation")],
+                  key="manual:2026-12-24T15:49:00+00:00")  # fmt: skip
+    late = _keep(db, auto, [_flag("norec-Reserve", "ask", "Still no reconciliation")],
+                 key="report:financial:2026-10-31+2026-09-30")  # fmt: skip
+    assert first.id == again.id == late.id
+    assert len(db.scalars(select(Report)).all()) == 1
+    found = _by_key(late)
+    assert found["norec-Reserve"].state == "open"
+    assert found["over-Insurance"].state == "resolved"
+    assert "run again" in found["over-Insurance"].history
+    assert first.publish_duty_id is not None
+
+
+def test_a_replaced_report_opens_the_one_that_took_its_place(db, treasurer, client_for):
+    auto = _automation(db)
+    old = _keep(db, auto, OCTOBER, key="report:financial:2026-10-31", context="")
+    new = _keep(db, auto, OCTOBER, key="manual:2026-12-24T15:49:00+00:00", context="")
+    old.replaced_by_id = new.id
+    db.commit()
+    assert [r.id for r in report_service.visible_to(db, treasurer)] == [new.id]
+    c = client_for(Role.BOARD, "b9@example.com")
+    resp = c.get(f"/reports/{old.id}", follow_redirects=False)
+    assert resp.status_code == 303 and resp.headers["location"] == f"/reports/{new.id}"

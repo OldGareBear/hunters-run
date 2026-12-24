@@ -44,6 +44,7 @@ class Knobs:
     over_percent: int = 10
     over_floor: int = 1000
     fiscal_start: int = 1
+    budget_level: str = "info"  # a line over, ahead of or behind the year's projection
 
 
 def money(v: float | None) -> str:
@@ -733,7 +734,7 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             _flag(
                 flags,
                 f"over-{r['name']}",
-                "now",
+                knobs.budget_level,
                 f"{r['name']} is over its budget for the year",
                 f"{money(r['ytd_actual'])} spent against {money(r['annual'])} budgeted.",
             )
@@ -741,7 +742,7 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             _flag(
                 flags,
                 f"ahead-{r['name']}",
-                "ask",
+                knobs.budget_level,
                 f"{r['name']} is ahead of its budget",
                 f"{money(r['ytd_actual'])} so far against {money(r['expected'])} expected by now "
                 f"({r['used']}% of {money(r['annual'])}).",
@@ -750,7 +751,7 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             _flag(
                 flags,
                 f"behind-{r['name']}",
-                "ask",
+                knobs.budget_level,
                 f"{r['name']} is behind its budget",
                 f"{money(r['ytd_actual'])} so far against {money(r['expected'])} expected by now.",
             )
@@ -758,7 +759,7 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             _flag(
                 flags,
                 f"unbudgeted-{r['name']}",
-                "ask",
+                knobs.budget_level,
                 f"{money(r['ytd_actual'])} spent on {r['name']}, which has no budget",
             )
     prepaid = abs((latest.get("receivables") or {}).get("prepayments") or 0)
@@ -770,7 +771,7 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
         _flag(
             flags,
             "unmapped",
-            "ask",
+            knobs.budget_level,
             "Spending that fits no line of the adopted budget",
             "; ".join(f"{u['name']} {money(u['ytd_actual'])}" for u in big_unmapped[:6]),
         )

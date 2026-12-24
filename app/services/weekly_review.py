@@ -785,6 +785,16 @@ def get_reviewer() -> Reviewer | None:
 
 
 _LINK = re.compile(r"(https?://|www\.)\S+|\S+@\S+\.\S+|\+?\d[\d ().-]{7,}\d", re.I)
+PHONE_DIGITS = 10  # a phone number has at least this many digits; a code like 1050-0018 doesn't
+
+
+def _cut_contact(m: re.Match) -> str:
+    """A link or address goes; a run of digits goes only if it's long enough to be a phone
+    number, so account codes, check numbers and amounts stay."""
+    text = m.group(0)
+    if m.group(1) or "@" in text:
+        return ""
+    return "" if sum(ch.isdigit() for ch in text) >= PHONE_DIGITS else text
 
 
 _ISO_DATE = re.compile(r"(?<![\d-])(\d{4})-(\d{1,2})-(\d{1,2})(?![\d-])")
@@ -809,7 +819,7 @@ def clean(text: str, limit: int) -> str:
     phone number filter."""
     text = _ISO_DATE.sub(lambda m: _in_words(m, iso=True), str(text))
     text = _US_DATE.sub(lambda m: _in_words(m, iso=False), text)
-    return " ".join(_LINK.sub("", text).split())[:limit].strip()
+    return " ".join(_LINK.sub(_cut_contact, text).split())[:limit].strip()
 
 
 _YEAR = re.compile(r"(?<![\d.,$])(?:19|20)\d{2}(?![\d%])")
