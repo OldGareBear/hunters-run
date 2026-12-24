@@ -65,8 +65,10 @@ def sender_of(
     raw: bytes, senders: dict[str, User], vouched: frozenset[str] = frozenset()
 ) -> tuple[str, str, str]:
     """(from address, Message-ID, subject) when the message is from an active board
-    member, admin or management and its sender checks out, by its own headers or because
-    the inbox read already kept it (vouched); ("", ...) otherwise."""
+    member, admin or management and its sender checks out by its own headers, or when the
+    inbox read already kept it (vouched: its sender checked out and a board member is on
+    it, or a board member accepted it), such as a manager's reply to the treasurer who
+    isn't on the People page; ("", ...) otherwise."""
     from app.services.inbound_email import checks_out
 
     msg = BytesParser(policy=policy.default).parsebytes(raw)
@@ -76,7 +78,7 @@ def sender_of(
     if len(froms) != 1:
         return "", message_id, subject
     address = froms[0][1].strip().lower()
-    if address not in senders or not (message_id in vouched or checks_out(msg, address)):
+    if message_id not in vouched and (address not in senders or not checks_out(msg, address)):
         return "", message_id, subject
     return address, message_id, subject
 
