@@ -196,9 +196,15 @@ def _report_slot(db: Session, s: dict) -> Slot | None:
         return None
     days = get_settings().finance_review_lookback_days
     month = f"{report.period_end:%B %Y}"
+    key = f"report:{s.get('report', 'financial')}:{report.period_end.isoformat()}"
+    before = reports.month_before(db, report)
+    if before is not None and as_utc(before.received_at) > as_utc(report.received_at):
+        # The month before came after this one: the newest month's checks against it
+        # change, so it runs once more (once).
+        key += f"+{before.period_end.isoformat()}"
     return Slot(
         as_utc(report.received_at).astimezone(tz()),
-        f"report:{s.get('report', 'financial')}:{report.period_end.isoformat()}",
+        key,
         f"{REPORTS.get(s.get('report', ''), 'the report')} for {month}",
         grace=timedelta(days=days),
     )

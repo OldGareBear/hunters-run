@@ -61,10 +61,13 @@ def report_files(raw: bytes) -> list[tuple[str, bytes]]:
     return out
 
 
-def sender_of(raw: bytes, senders: dict[str, User]) -> tuple[str, str, str]:
+def sender_of(
+    raw: bytes, senders: dict[str, User], vouched: frozenset[str] = frozenset()
+) -> tuple[str, str, str]:
     """(from address, Message-ID, subject) when the message is from an active board
-    member, admin or management and its sender checks out; ("", ...) otherwise."""
-    from app.services.inbound_email import authenticated
+    member, admin or management and its sender checks out, by its own headers or because
+    the inbox read already kept it (vouched); ("", ...) otherwise."""
+    from app.services.inbound_email import checks_out
 
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     message_id = (msg.get("Message-ID") or "").strip()[:500]
@@ -73,7 +76,7 @@ def sender_of(raw: bytes, senders: dict[str, User]) -> tuple[str, str, str]:
     if len(froms) != 1:
         return "", message_id, subject
     address = froms[0][1].strip().lower()
-    if address not in senders or not authenticated(msg, address):
+    if address not in senders or not (message_id in vouched or checks_out(msg, address)):
         return "", message_id, subject
     return address, message_id, subject
 
@@ -121,7 +124,7 @@ def _scanned(db: Session, key: str, outcome: str) -> None:
 def scan(db: Session, *, mailbox=None) -> int:
     """Look at the inbox's messages from the last FINANCE_REVIEW_LOOKBACK_DAYS not looked
     at before, and keep the reports in them. Returns how many reports were kept."""
-    from app.services.inbound_email import GmailMailbox, InboxError
+    from app.services.inbound_email import GmailMailbox, InboxError, kept_ids
 
     s = get_settings()
     if not s.inbox_enabled:
@@ -148,7 +151,8 @@ def scan(db: Session, *, mailbox=None) -> int:
                 _scanned(db, key, "no report")
                 continue
             raw = box.fetch(uid)
-            sender, msg_id, subject = sender_of(raw, senders)
+            vouched = frozenset(kept_ids(db, {message_id})) if message_id else frozenset()
+            sender, msg_id, subject = sender_of(raw, senders, vouched)
             if not sender:
                 _scanned(db, key, "not from the board or management")
                 continue
