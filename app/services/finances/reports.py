@@ -206,6 +206,18 @@ def latest(db: Session) -> FinanceReport | None:
     return held[-1][0] if held else None
 
 
+def month_before(db: Session, report: FinanceReport) -> FinanceReport | None:
+    """The read report for the month before this one, if the portal has it."""
+    if report.period_end is None:
+        return None
+    first = report.period_end.replace(day=1)
+    prior = (first - timedelta(days=1)).isoformat()[:7]
+    for r, _ in statements(db):
+        if r.period_end.isoformat()[:7] == prior:
+            return r
+    return None
+
+
 def fresh(report: FinanceReport) -> bool:
     """Whether it arrived recently enough to act on (a year's old reports forwarded at
     once are read for the trend, but only a recent one starts anything)."""

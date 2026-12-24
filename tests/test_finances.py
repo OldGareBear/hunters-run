@@ -1380,3 +1380,33 @@ def test_a_month_that_arrives_late_is_worked_into_the_figures(db, treasurer, mon
     assert again.id == first.id and again.period_end == first.period_end
     assert again.figures["reports_this_year"] == ["2026-08-31", "2026-10-31"]
     assert calculate.for_latest(db, model=model).figures == again.figures
+
+
+def test_a_report_the_inbox_read_already_vouched_for_is_kept(db, treasurer, inbox_on):
+    """As when a manager's report reaches the inbox through a board member's auto-forward:
+    its own headers don't prove the sender, but the inbox read checked its ARC chain (or a
+    board member accepted it) and kept it, and the finance review takes that word."""
+    from app.models import InboundEmail
+
+    raw = _message("treasurer@example.com", _pdf(), auth=False, mid="<fwd@x>")
+    assert intake.scan(db, mailbox=FakeMailbox([raw])) == 0  # unproven, and not kept
+    db.query(FinanceScan).delete()
+    db.add(InboundEmail(message_id="<fwd@x>", from_email="treasurer@example.com"))
+    db.commit()
+    assert intake.scan(db, mailbox=FakeMailbox([raw])) == 1
+
+
+def test_the_review_runs_once_more_when_the_month_before_arrives_late(db):
+    october = FinanceReport(filename="o.pdf", sha256="o", data=b"", size=0, statement={},
+                            status="read", period_end=date(2026, 10, 31))  # fmt: skip
+    db.add(october)
+    db.commit()
+    first = sched._report_slot(db, {"report": "financial"})
+    september = FinanceReport(filename="s.pdf", sha256="s", data=b"", size=0, statement={},
+                              status="read", period_end=date(2026, 9, 30),
+                              received_at=utcnow() + timedelta(minutes=5))  # fmt: skip
+    db.add(september)
+    db.commit()
+    second = sched._report_slot(db, {"report": "financial"})
+    assert first.key != second.key and second.key.startswith(first.key)
+    assert sched._report_slot(db, {"report": "financial"}).key == second.key  # only once

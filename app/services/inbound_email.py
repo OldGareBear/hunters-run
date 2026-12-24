@@ -284,6 +284,22 @@ def arc_vouched(msg: Mime, from_address: str, authserv: str | None = None) -> bo
     return False
 
 
+def checks_out(msg: Mime, from_address: str, authserv: str | None = None) -> bool:
+    """Whether the From address is proven: by the inbox's own verdict on the message, or,
+    for mail that was forwarded or passed through a filter on the way, by its ARC chain.
+    Everything that reads the inbox decides who sent a message with this."""
+    return authenticated(msg, from_address, authserv) or arc_vouched(msg, from_address, authserv)
+
+
+def kept_ids(db: Session, message_ids: set[str] | None = None) -> set[str]:
+    """Message-IDs the inbox read kept: their senders checked out, or a board member
+    accepted them. Other readers of the inbox can take the read's word for these."""
+    q = select(InboundEmail.message_id)
+    if message_ids is not None:
+        q = q.where(InboundEmail.message_id.in_(message_ids))
+    return set(db.scalars(q))
+
+
 def _sealers(msg: Mime) -> str:
     """The ARC hops' sealing domains, newest first, for the log when mail is turned away."""
     hops = sorted((_instance(str(h)) for h in msg.get_all("ARC-Seal") or []), reverse=True)
@@ -541,11 +557,7 @@ def check(
             return Checked(False, "a mailing list or newsletter", message_id)
         if not any(staff[a].role in BOARD_ROLES for a in on_chain if a in staff):
             return Checked(False, "no board member on it", message_id)
-    if (
-        not verified
-        and not authenticated(msg, address, authserv)
-        and not arc_vouched(msg, address, authserv)
-    ):
+    if not verified and not checks_out(msg, address, authserv):
         log.info("inbox: couldn't verify a message from %s; sealed by %s",
                  _domain(address), _sealers(msg) or "nobody")  # fmt: skip
         return Checked(False, UNVERIFIED, message_id, from_email=address, from_name=name,
