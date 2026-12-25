@@ -318,7 +318,8 @@ def test_a_reconciliation_that_doesnt_balance_and_an_account_with_none():
     _, flags = checks.review([_statement(10, recs=recs)], BUDGET, [], checks.Knobs())
     ids = {f["id"]: f for f in flags}
     assert ids["rec-OPERATING"]["level"] == "now" and "$100.00" in ids["rec-OPERATING"]["title"]
-    assert ids["norec-CASH RESERVE"]["level"] == "ask"
+    assert ids["norec"]["level"] == "ask" and "CASH RESERVE" in ids["norec"]["title"]
+    assert not any(i.startswith("note-") for i in ids)  # the reader's notes aren't findings
 
 
 def test_payments_are_matched_to_approvals_and_unpaid_approvals_count_against_cash():
