@@ -88,6 +88,19 @@ def _owner_label(db: Session, duty: Duty) -> str:
     return ", ".join(duty_service.owner_label(o, names) for o in duty.owners or [])
 
 
+DRAFT_SECTIONS = (
+    ("now", "What needs the board now"),
+    ("ask", "Questions for management"),
+    ("info", "For information"),
+)
+
+
+def _sentence(text: str) -> str:
+    """The words as a sentence: one full stop, never two."""
+    text = text.strip()
+    return text if text[-1:] in ".!?" else text + "."
+
+
 def build_draft(db: Session, report: Report) -> str:
     """Plain words from the findings as the editors left them, for when the model can't
     write the report (report_writing writes it otherwise)."""
@@ -98,21 +111,23 @@ def build_draft(db: Session, report: Report) -> str:
 
     def line(f: Finding) -> str:
         detail = finding_service.shown_detail(f)
-        out = f"- {finding_service.shown_title(f)}." + (f" {detail}" if detail else "")
+        out = f"- {_sentence(finding_service.shown_title(f))}" + (f" {detail}" if detail else "")
         return out + (f" {f.context}" if f.context else "")
 
     parts = [report.title]
     run = db.get(AutomationRun, report.run_id) if report.run_id else None
     if run and run.facts:
         parts.append(str(run.facts[0]))
-    if open_:
-        parts.append("## What needs the board\n" + "\n".join(line(f) for f in open_))
+    for level, heading in DRAFT_SECTIONS:  # the most pressing first, each under its own head
+        mine = sorted((f for f in open_ if f.level == level), key=lambda f: f.position)
+        if mine:
+            parts.append(f"## {heading}\n" + "\n".join(line(f) for f in mine))
     if doing:
         rows = []
         for f in doing:
             duty = db.get(Duty, f.duty_id) if f.duty_id else None
             if duty is None:
-                rows.append(f"- {finding_service.shown_title(f)}.")
+                rows.append(f"- {_sentence(finding_service.shown_title(f))}")
                 continue
             how = (
                 "repeats " + duty.repeat
@@ -126,7 +141,7 @@ def build_draft(db: Session, report: Report) -> str:
         for f in explained:
             e = f.explanation or {}
             why = f": {e['reason']}" if e.get("reason") else ""
-            rows.append(f"- {finding_service.shown_title(f)}{why}.")
+            rows.append(f"- {_sentence(finding_service.shown_title(f).rstrip('.') + why)}")
         parts.append("## Worth knowing\n" + "\n".join(rows))
     if report.owner_note.strip():
         name = report_service.group_name(db, report.owner)

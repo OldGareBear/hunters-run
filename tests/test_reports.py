@@ -538,7 +538,7 @@ def test_the_draft_is_written_from_the_findings_as_the_editors_left_them(db, tre
     cases.decide(db, actor, found["transfer-unseen"].id, cases.REJECT, reason="not_worth")
     cases.update_draft(db, actor, report.id, owner_note="A quiet month.", refresh=True)
     text = db.get(Report, report.id).draft
-    assert "## What needs the board\n- Insurance is $4,210.00 over its budget" in text
+    assert "## What needs the board now\n- Insurance is $4,210.00 over its budget" in text
     assert "## What's being done\n- Ask for the reserve reconciliation: for Treasurer, due" in text
     assert "## Worth knowing\n- Accounting is $900.00 over budget: the audit cost more." in text
     assert "## A note from the Treasurer\nA quiet month." in text
@@ -812,3 +812,18 @@ def test_a_replaced_report_opens_the_one_that_took_its_place(db, treasurer, clie
     c = client_for(Role.BOARD, "b9@example.com")
     resp = c.get(f"/reports/{old.id}", follow_redirects=False)
     assert resp.status_code == 303 and resp.headers["location"] == f"/reports/{new.id}"
+
+
+def test_the_draft_puts_each_level_under_its_own_heading_with_one_full_stop(db, treasurer):
+    from app.services import report_publishing as publishing
+
+    report = _keep(db, _automation(db), [
+        _flag("fyi", "info", "Two budget versions agree."),
+        _flag("ask-1", "ask", "No bank reconciliation for 2 accounts", "Operating; Reserve."),
+        _flag("now-1", "now", "The bank charged an overdraft fee"),
+    ])  # fmt: skip
+    text = publishing.build_draft(db, report)
+    heads = ("## What needs the board now", "## Questions for management", "## For information")
+    now, ask, fyi = (text.index(h) for h in heads)
+    assert now < ask < fyi
+    assert "- Two budget versions agree." in text and ".." not in text

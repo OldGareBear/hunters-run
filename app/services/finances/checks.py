@@ -570,20 +570,27 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
                 f"The {r['account']} reconciliation is off by {money(diff)}",
                 "The bank and the books should agree once outstanding checks are counted.",
             )
+    unreconciled = [
+        c
+        for c in cash
+        if c["kind"] in ("operating", "reserve", "petty_cash")
+        and not c["reconciled"]
+        and (c["book"] or 0) > 0
+    ]
+    if unreconciled:  # one ask of management, naming each account
+        n = len(unreconciled)
+        _flag(
+            flags,
+            "norec",
+            "ask",
+            f"No bank reconciliation for {n} account{'s' if n != 1 else ''}"
+            if n > 1
+            else f"No bank reconciliation for {unreconciled[0]['name']}",
+            "The report shows book balances but no reconciliation against the bank: "
+            + "; ".join(f"{c['name']} {money(c['book'])}" for c in unreconciled)
+            + ".",
+        )
     for c in cash:
-        if (
-            c["kind"] in ("operating", "reserve", "petty_cash")
-            and not c["reconciled"]
-            and (c["book"] or 0) > 0
-        ):
-            _flag(
-                flags,
-                f"norec-{c['name']}",
-                "ask",
-                f"No bank reconciliation for {c['name']}",
-                f"The report shows its book balance ({money(c['book'])}) "
-                "but no reconciliation against the bank.",
-            )
         if (c["days_below_zero"] or 0) > 0 or (c["lowest"] is not None and c["lowest"] < 0):
             _flag(
                 flags,
@@ -933,8 +940,8 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             "Some of the report's lines don't add up to its totals",
             ", ".join(problems) + ". Those totals are taken from the report as printed.",
         )
-    for n, note in enumerate(latest.get("notes", [])[:6]):
-        _flag(flags, f"note-{n}", "info", note)
+    # The reader's own notes on the pages go to the automation as part of what it reads
+    # (sources.py), not here: a finding is something the portal checked itself.
     order = {"now": 0, "ask": 1, "info": 2}
     flags.sort(key=lambda x: order[x["level"]])
     return f, flags
