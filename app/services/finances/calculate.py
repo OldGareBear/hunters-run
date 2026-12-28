@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 APPROVAL_DAYS = 200
 # Raise when the calculations change, so a month already worked out is worked out again
 # (its next run reads the new figures; a run already sent isn't sent again by this).
-CALC_VERSION = 6
+CALC_VERSION = 7
 
 
 knobs = reports.knobs  # one place reads the review's settings

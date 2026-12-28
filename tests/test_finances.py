@@ -424,6 +424,20 @@ def test_a_budget_figure_not_printed_in_the_budget_is_marked():
     assert b["map"] == {"INSURANCE": "Insurance"}
 
 
+def test_a_budget_s_printed_totals_are_kept_only_where_printed_and_capital_is_its_own_kind():
+    text = "TOTAL EXPENSES 471,511.00 539,552.70\nChase covers and chimney caps 30,000.00"
+    data = {
+        "lines": [
+            {"name": "Chase covers", "section": "Capital", "kind": "capital", "annual": 30000}
+        ],
+        "map": [],
+        "totals": {"total_expenses": 471_511, "reserve": 99_999, "operating": None},
+    }
+    b = assistant.clean_budget(data, text, 2026, [])
+    assert b["lines"][0]["kind"] == "capital"
+    assert b["totals"] == {"total_expenses": 471_511.0}  # 99,999 isn't printed
+
+
 # --- End to end: the finance review as an automation -------------------------------------
 
 REVIEW_WROTE = (
@@ -1475,3 +1489,76 @@ def test_a_reconciliation_in_the_bank_s_words_counts_for_its_account():
         assert by_name["1050-0018 - CHASE BANK - CHECKING"] is False
         norec = next(f for f in flags if f["id"] == "norec")
         assert "CASH OPERATING" not in norec["detail"] and "CHASE" in norec["detail"]
+
+
+def _budget_like_novembers(capital_kind="capital", totals=None):
+    """The 2026 column of the adopted budget: $346,511 of operating spending, a $125,000
+    reserve contribution, and $40,000 of capital projects funded from reserves."""
+    lines = [
+        {"name": "Grounds Contract", "kind": "expense", "annual": 246_511.0},
+        {"name": "Insurance", "kind": "expense", "annual": 100_000.0},
+        {"name": "Contribution to Reserve Fund", "kind": "reserve", "annual": 125_000.0},
+        {"name": "Chase covers and chimney caps", "kind": capital_kind, "annual": 30_000.0},
+        {"name": "Playground next to tennis court", "kind": capital_kind, "annual": 10_000.0},
+    ]
+    return {
+        "year": 2026,
+        "title": "2027 Final Budget",
+        "lines": [{**ln, "section": "", "found": True} for ln in lines],
+        "map": {
+            "CONTRACT LANDSCAPING": "Grounds Contract",
+            "INSURANCE": "Insurance",
+            "RESERVE FUND CONTRIBUTION": "Contribution to Reserve Fund",
+        },
+        "totals": totals or {},
+    }
+
+
+def _novembers_lines():
+    def line(name, annual):
+        return {"name": name, "kind": "expense", "ytd_actual": 0.0, "annual_budget": annual}
+
+    return [
+        line("CONTRACT LANDSCAPING", 246_511.0),
+        line("INSURANCE", 100_000.0),
+        line("RESERVE FUND CONTRIBUTION", 125_000.0),
+    ]
+
+
+def test_the_managers_budget_is_compared_like_for_like_with_the_adopted_one():
+    """The manager's $471,511 counts the reserve contribution as an expense; the adopted
+    budget's operating spending is $346,511, and its capital projects are paid from
+    reserves. Read like for like, they agree."""
+    st = _statement(11, lines=_novembers_lines())
+    figures, flags = checks.review([st], _budget_like_novembers(), [], checks.Knobs())
+    assert figures["budget_compare"]["adopted"]["operating"] == 346_511.0
+    assert figures["budget_compare"]["theirs_reserve"] == 125_000.0
+    assert not [f for f in flags if f["id"] in ("their-budget", "budget-read")]
+
+
+def test_a_budget_read_that_doesnt_add_up_to_its_printed_totals_is_said():
+    """If capital projects are read as operating spending, the lines total $386,511 while
+    the budget prints $471,511 of total expenses with a $125,000 reserve contribution:
+    the review says its reading is off rather than blaming the manager."""
+    budget = _budget_like_novembers(
+        capital_kind="expense", totals={"total_expenses": 471_511.0, "reserve": 125_000.0}
+    )
+    st = _statement(11, lines=_novembers_lines())
+    _, flags = checks.review([st], budget, [], checks.Knobs())
+    ids = {f["id"]: f for f in flags}
+    assert "their-budget" not in ids
+    assert (
+        "$386,511.00" in ids["budget-read"]["detail"]
+        and "$346,511.00" in ids["budget-read"]["detail"]
+    )
+
+
+def test_a_manager_budget_that_really_differs_is_asked_about_in_like_terms():
+    lines = _novembers_lines()
+    lines[0]["annual_budget"] = 296_511.0  # $50,000 more for grounds than adopted
+    _, flags = checks.review(
+        [_statement(11, lines=lines)], _budget_like_novembers(), [], checks.Knobs()
+    )
+    flag = next(f for f in flags if f["id"] == "their-budget")
+    assert "$396,511.00 for operating spending" in flag["detail"]
+    assert "$346,511.00" in flag["detail"] and "$125,000.00 of it the reserve" in flag["detail"]

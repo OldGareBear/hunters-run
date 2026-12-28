@@ -47,7 +47,10 @@ KIND_NAMES = {"operating": "Operating", "reserve": "Reserve", "petty_cash": "Pet
 # Which read each finding belongs to, by the start of its id (checks.review).
 _FLAG_READS = (
     (CASH, ("rec-", "norec", "neg-", "fees-", "runway", "bank-", "deposits-")),
-    (BUDGET, ("over-", "ahead-", "behind-", "unbudgeted-", "unmapped", "their-budget")),
+    (
+        BUDGET,
+        ("over-", "ahead-", "behind-", "unbudgeted-", "unmapped", "their-budget", "budget-read"),
+    ),
     (PAYMENTS, ("approvals", "dup-", "missing-")),
     (RESERVES, ("reserve-", "arrears", "stuck-", "transfer-")),
     (REPORT, ("missing", "adds-up", "note-")),
