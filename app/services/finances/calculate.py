@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 APPROVAL_DAYS = 200
 # Raise when the calculations change, so a month already worked out is worked out again
 # (its next run reads the new figures; a run already sent isn't sent again by this).
-CALC_VERSION = 7
+CALC_VERSION = 8
 
 
 knobs = reports.knobs  # one place reads the review's settings
@@ -54,25 +54,38 @@ def adopted_budget(db: Session) -> tuple[str, str] | None:
 
 
 def map_budget(db: Session, latest: dict, year: int, model) -> tuple[dict | None, int]:
+    """The adopted budget's lines for the year, mapped to the report's lines. A reading
+    that comes back with no lines is tried once more; if it's still empty the budget is
+    returned marked unread, so the review says it couldn't compare rather than that there
+    is no budget."""
     found = adopted_budget(db)
     if found is None or not latest.get("lines"):
         return None, 0
     title, text = found
-    reply = model.ask(
-        model=reports._model_name(),
-        system=assistant.BUDGET_PROMPT.format(year=year),
-        prompt=assistant.budget_prompt(text, title, latest["lines"]),
-        schema=assistant.budget_schema(),
-        max_tokens=16_000,
-    )
-    cost = reports._record(db, reply, reports._model_name())
-    budget = assistant.clean_budget(
-        reply.data if isinstance(reply.data, dict) else {}, text, year, latest["lines"]
-    )
-    if not budget["lines"]:
-        return None, cost
-    budget["title"] = title
-    return budget, cost
+    cost = 0
+    for attempt in (1, 2):
+        reply = model.ask(
+            model=reports._model_name(),
+            system=assistant.BUDGET_PROMPT.format(year=year),
+            prompt=assistant.budget_prompt(text, title, latest["lines"]),
+            schema=assistant.budget_schema(),
+            max_tokens=16_000,
+        )
+        cost += reports._record(db, reply, reports._model_name())
+        data = reply.data if isinstance(reply.data, dict) else {}
+        budget = assistant.clean_budget(data, text, year, latest["lines"])
+        log.info(
+            "budget map %s: %d of %d lines kept, %d report lines mapped, totals %s",
+            attempt,
+            len(budget["lines"]),
+            len(data.get("lines") or []),
+            sum(1 for v in budget["map"].values() if v),
+            sorted(budget.get("totals", {})),
+        )
+        if budget["lines"]:
+            budget["title"] = title
+            return budget, cost
+    return {"year": year, "title": title, "lines": [], "map": {}, "unread": True}, cost
 
 
 # An approval is a message that asks the board to approve a bill or says it's approved:
@@ -221,6 +234,7 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
         done is not None
         and (done.figures or {}).get("version") == CALC_VERSION
         and (done.figures or {}).get("reports_held") == reports_held
+        and not (done.figures or {}).get("budget_unread")  # an empty reading is tried again
     ):
         return done  # worked out on the same reports with the same calculations
     model = model or reports._model()

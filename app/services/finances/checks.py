@@ -801,6 +801,17 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             )
 
     # The budget, mapped by us.
+    if budget and budget.get("unread"):
+        f["budget_unread"] = True
+        _flag(
+            flags,
+            "budget-read",
+            "info",
+            "The portal couldn't read the adopted budget this month",
+            f"It found {budget.get('title') or 'the adopted budget'} but read no lines from it "
+            "for the year, twice, so nothing was compared against it. Run the review again "
+            "to try once more.",
+        )
     rows, unmapped = budget_lines(latest, budget, months, knobs)
     reserve_rows(rows, year, knobs)
     f["budget_year"] = budget.get("year") if budget else None

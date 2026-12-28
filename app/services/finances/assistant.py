@@ -16,7 +16,9 @@ its management company's monthly report, and do two things.
 1. List the budget's lines for fiscal year {year}: each income line, each expense line and
    each contribution to reserves, by its name in the budget, under its section, with its
    amount for {year} (a budget often shows two years side by side: take the {year}
-   column, which may be called "approved", "adopted", "final" or "budget {year}"). Leave
+   column, which may be called "approved", "adopted", "final" or "budget {year}", even
+   when the document is titled for another year, as next year's budget often shows this
+   year's approved figures beside its own). Leave
    out subtotal and total lines. kind is income, expense (operating spending), reserve
    (the contribution that sets money aside in the reserve fund) or capital (projects paid
    for out of reserves, such as a capital improvements section, often marked as not part
