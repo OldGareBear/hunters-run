@@ -1440,3 +1440,38 @@ def test_account_codes_in_a_finding_stay_and_phone_numbers_go():
                     "call 914-963-7400 about check 143.", 300)  # fmt: skip
     assert "(1050-0000, 1050-0018, 1060-0132)" in text and "914" not in text
     assert "check 143" in text
+
+
+def test_a_reconciliation_in_the_bank_s_words_counts_for_its_account():
+    """The books call it 1050-0000 - CASH OPERATING and the bank's reconciliation calls
+    it HUNTERS RUN HOA - OPERATING: with other operating accounts beside it, the
+    reconciliation still belongs to it, by its words or its book balance."""
+    accounts = [
+        {"name": "1050-0000 - CASH OPERATING", "kind": "operating", "book_balance": 24_055.39},
+        {"name": "1050-0018 - CHASE BANK - CHECKING", "kind": "operating", "book_balance": 460.83},
+        {
+            "name": "1060-0132 - CASH RESERVE AXOS BANK",
+            "kind": "reserve",
+            "book_balance": 399_237.7,
+        },
+    ]
+    rec = {
+        "account": "HUNTERS RUN HOA - OPERATING",
+        "kind": "operating",
+        "as_of": "2026-11-30",
+        "bank_balance": 25_816.08,
+        "outstanding_checks": 1_760.69,
+        "other_items": 0.0,
+        "reconciled_bank_balance": 24_055.39,
+        "book_balance": 24_055.39,
+        "difference": 0.0,
+    }
+    for r in (rec, {**rec, "account": "8996417"}):  # by its words, then by its balance
+        figures, flags = checks.review(
+            [_statement(11, accounts=accounts, recs=[r])], BUDGET, [], checks.Knobs()
+        )
+        by_name = {c["name"]: c["reconciled"] for c in figures["cash"]}
+        assert by_name["1050-0000 - CASH OPERATING"] is True
+        assert by_name["1050-0018 - CHASE BANK - CHECKING"] is False
+        norec = next(f for f in flags if f["id"] == "norec")
+        assert "CASH OPERATING" not in norec["detail"] and "CHASE" in norec["detail"]

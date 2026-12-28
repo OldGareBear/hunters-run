@@ -17,6 +17,7 @@ treasurer), "ask" (a question for management) or "info".
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -77,6 +78,22 @@ def months_between(a: date, b: date) -> int:
 
 def _close(a: float | None, b: float | None, tol: float = 1.0) -> bool:
     return a is not None and b is not None and abs(a - b) <= tol
+
+
+# Words that say what kind of account it is, not which one: a reconciliation or a bank
+# statement names its account in the bank's words ("HUNTERS RUN HOA - OPERATING"), the
+# books in their own ("1050-0000 - CASH OPERATING"), so only the other words can match.
+_GENERIC = {"cash", "bank", "checking", "account", "acct", "the", "and", "hoa", "fund"}
+
+
+def _words(name: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z]{3,}", name.lower()) if w not in _GENERIC}
+
+
+def _same_account(book_name: str, bank_name: str) -> bool:
+    """Whether a statement or reconciliation names this account of the books: a word
+    they share beyond the generic ones."""
+    return bool(_words(book_name) & _words(bank_name))
 
 
 def _flag(flags: list, fid: str, level: str, title: str, detail: str = "") -> None:
@@ -513,14 +530,16 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
     banks = latest.get("bank", [])
     cash = []
     for a in latest.get("accounts", []):
+        alike = [x for x in latest["accounts"] if x["kind"] == a["kind"]]
         rec = next(
             (
                 r
                 for r in recs
                 if r["kind"] == a["kind"]
                 and (
-                    len([x for x in latest["accounts"] if x["kind"] == a["kind"]]) == 1
-                    or a["name"].lower()[:6] in r["account"].lower()
+                    len(alike) == 1
+                    or _close(r.get("book_balance"), a.get("book_balance"), 0.01)
+                    or _same_account(a["name"], r["account"])
                 )
             ),
             None,
@@ -530,10 +549,7 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
                 b
                 for b in banks
                 if b["kind"] == a["kind"]
-                and (
-                    len([x for x in latest["accounts"] if x["kind"] == a["kind"]]) == 1
-                    or a["name"].lower()[:6] in (b["matches"] + b["account"]).lower()
-                )
+                and (len(alike) == 1 or _same_account(a["name"], b["matches"] + " " + b["account"]))
             ),
             None,
         )
