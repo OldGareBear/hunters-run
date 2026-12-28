@@ -16,9 +16,10 @@ its management company's monthly report, and do two things.
 1. List the budget's lines for fiscal year {year}: each income line, each expense line and
    each contribution to reserves, by its name in the budget, under its section, with its
    amount for {year} (a budget often shows two years side by side: take the {year}
-   column, which may be called "approved", "adopted", "final" or "budget {year}", even
-   when the document is titled for another year, as next year's budget often shows this
-   year's approved figures beside its own). Leave
+   column, which may be called "approved", "adopted", "final" or "budget {year}"; a
+   budget for the next year often prints this year's approved figures beside its own, and
+   only the {year} column counts). Copy that column's heading as printed into column.
+   Leave
    out subtotal and total lines. kind is income, expense (operating spending), reserve
    (the contribution that sets money aside in the reserve fund) or capital (projects paid
    for out of reserves, such as a capital improvements section, often marked as not part
@@ -61,8 +62,9 @@ def budget_schema() -> dict:
     return {
         "type": "object",
         "additionalProperties": False,
-        "required": ["lines", "map", "totals"],
+        "required": ["column", "lines", "map", "totals"],
         "properties": {
+            "column": {"type": "string"},
             "lines": {"type": "array", "items": line},
             "map": {"type": "array", "items": pair},
             "totals": {
@@ -123,4 +125,8 @@ def clean_budget(data: dict, budget_text: str, year: int, report_lines: list[dic
             continue
         if v and round(v * 100) in printed:
             totals[k] = v
-    return {"year": year, "lines": lines, "map": mapping, "totals": totals}
+    column = " ".join(str(data.get("column") or "").split())[:120]
+    if re.search(r"\b(19|20)\d\d\b", column) and str(year) not in column:
+        # the heading names a year, and not this one: another year's column was read
+        return {"year": year, "lines": [], "map": {}, "totals": {}, "column": column}
+    return {"year": year, "lines": lines, "map": mapping, "totals": totals, "column": column}

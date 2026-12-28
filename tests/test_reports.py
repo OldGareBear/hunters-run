@@ -802,6 +802,28 @@ def test_a_run_again_for_the_same_month_refreshes_the_one_report(db, treasurer):
     assert first.publish_duty_id is not None
 
 
+def test_a_finding_a_run_missed_reopens_when_a_later_run_raises_it_again(db, treasurer):
+    """A run that misses findings (say, the budget couldn't be read) resolves them; the
+    next run that raises them again opens them again, so they aren't lost."""
+    auto = _automation(db)
+    _keep(db, auto, OCTOBER)
+    _keep(db, auto, [_flag("norec-Reserve", "ask", "Still no reconciliation")],
+          key="manual:2026-12-24T15:49:00+00:00")  # fmt: skip
+    back = _by_key(_keep(db, auto, OCTOBER, key="manual:2026-12-24T16:30:00+00:00"))
+    assert back["over-Insurance"].state == "open" and not back["over-Insurance"].history
+
+
+def test_last_month_s_finding_a_missed_run_resolved_reopens_too(db, treasurer):
+    auto = _automation(db)
+    oct_ = _keep(db, auto, OCTOBER)
+    nov_key, ctx = "report:financial:2026-11-30", "November 2026"
+    _keep(db, auto, [_flag("norec-Reserve", "ask", "x")], key=nov_key, context=ctx)
+    assert _by_key(oct_)["over-Insurance"].state == "resolved"
+    _keep(db, auto, OCTOBER, key="manual:2026-12-28T21:00:00+00:00", context=ctx)
+    db.refresh(oct_)
+    assert _by_key(oct_)["over-Insurance"].state == "open"
+
+
 def test_a_replaced_report_opens_the_one_that_took_its_place(db, treasurer, client_for):
     auto = _automation(db)
     old = _keep(db, auto, OCTOBER, key="report:financial:2026-10-31", context="")

@@ -187,6 +187,13 @@ def settled(db: Session, flags: list[dict]) -> dict[str, str]:
     return out
 
 
+def _auto_resolved(f: Finding) -> bool:
+    """Resolved by a run that didn't raise it, not by anyone's decision."""
+    return (
+        f.state == RESOLVED and f.decided_at is None and (f.history or "").startswith("Not raised")
+    )
+
+
 def raise_for(db: Session, report: Report, flags: list[dict]) -> None:
     """Put code's findings (each {id, level, title, detail, explanation?}) on the report.
     A finding it already holds keeps its decision and takes the new words; a new one
@@ -219,7 +226,9 @@ def raise_for(db: Session, report: Report, flags: list[dict]) -> None:
                 report=report, automation_id=report.automation_id, key=key,
                 state=_undecided_state(explanation),
             )  # fmt: skip
-        elif f.state in UNDECIDED and f.decided_at is None:
+        elif f.decided_at is None and (f.state in UNDECIDED or _auto_resolved(f)):
+            if _auto_resolved(f):  # a run that missed it resolved it; raised again, it reopens
+                f.history = ""
             f.state = _undecided_state(explanation)
         f.position = i
         f.level = flag.get("level") if flag.get("level") in LEVELS else "info"
@@ -235,6 +244,12 @@ def raise_for(db: Session, report: Report, flags: list[dict]) -> None:
         if key not in keys and prev.state in UNDECIDED:
             prev.state = RESOLVED
             prev.history = f"Not raised in {report.title}."
+        elif (
+            key in keys
+            and prev.history == f"Not raised in {report.title}."
+            and _auto_resolved(prev)
+        ):  # an earlier run of this report missed it; raised now, it's open again there too
+            prev.state, prev.history = _undecided_state(dict(prev.explanation or {})), ""
     for key, mine in held.items():  # run again for the same occurrence: what's gone resolves
         if key not in keys and mine.state in UNDECIDED:
             mine.state = RESOLVED
