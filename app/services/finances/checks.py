@@ -495,6 +495,68 @@ def reserve_rows(rows: list[dict], year_statements: list[dict], knobs: Knobs) ->
         )
 
 
+def budget_compare(latest: dict, budget: dict | None) -> dict | None:
+    """The adopted budget's totals by kind (its printed totals where it prints them), the
+    manager's budget split the same way by the budget line each report line maps to, and
+    whether the two agree on operating spending. unread lists where the lines read from
+    the budget don't add up to the totals it prints."""
+    if not budget or not budget.get("lines"):
+        return None
+    sums: dict[str, float] = defaultdict(float)
+    kinds: dict[str, str] = {}
+    for b in budget["lines"]:
+        sums[b["kind"]] += b.get("annual") or 0.0
+        kinds[b["name"]] = b["kind"]
+    printed = dict(budget.get("totals") or {})
+    if "operating" not in printed and {"total_expenses", "reserve"} <= printed.keys():
+        printed["operating"] = round(printed["total_expenses"] - printed["reserve"], 2)
+    adopted = {
+        "operating": printed.get("operating", round(sums["expense"], 2)),
+        "reserve": printed.get("reserve", round(sums["reserve"], 2)),
+        "capital": printed.get("capital", round(sums["capital"], 2)),
+    }
+    unread = []
+    for key, kind, words in (
+        ("operating", "expense", "operating expenses"),
+        ("reserve", "reserve", "the reserve contribution"),
+        ("capital", "capital", "capital improvements"),
+        ("income", "income", "income"),
+    ):
+        if key in printed and not _close(printed[key], sums[kind], 1.0):
+            unread.append(
+                f"its lines for {words} total {money(sums[kind])}, "
+                f"but it prints {money(printed[key])}"
+            )
+    mapping = budget.get("map") or {}
+    split: dict[str, float] = defaultdict(float)
+    for ln in latest.get("lines", []):
+        if ln["kind"] == "expense":
+            split[kinds.get(mapping.get(ln["name"], ""), "expense")] += ln.get("annual_budget") or 0
+    theirs_operating = round(split["expense"] + split["income"], 2)
+    tol = max(1000, adopted["operating"] * 0.02)
+    whole = sum(split.values())
+    matches = (
+        abs(theirs_operating - adopted["operating"]) <= tol
+        or any(
+            abs(whole - (adopted["operating"] + extra)) <= tol
+            for extra in (
+                adopted["reserve"],
+                adopted["capital"],
+                adopted["reserve"] + adopted["capital"],
+            )
+        )
+        or ("total_expenses" in printed and abs(whole - printed["total_expenses"]) <= tol)
+    )
+    return {
+        "adopted": adopted,
+        "theirs_operating": theirs_operating,
+        "theirs_reserve": round(split["reserve"], 2),
+        "theirs_capital": round(split["capital"], 2),
+        "matches": matches,
+        "unread": unread,
+    }
+
+
 def _reserve_monthly(budget: dict | None) -> float | None:
     if not budget:
         return None
@@ -799,25 +861,46 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             "; ".join(f"{u['name']} {money(u['ytd_actual'])}" for u in big_unmapped[:6]),
         )
 
-    # The manager's own budget against the adopted one.
+    # The manager's own budget against the adopted one, like for like: a manager's report
+    # often books the reserve contribution (and sometimes capital projects) as expense
+    # lines, where the adopted budget lists them apart from operating spending.
     theirs = sum(
         (ln.get("annual_budget") or 0) for ln in latest.get("lines", []) if ln["kind"] == "expense"
     )
     f["manager_expense_budget"] = round(theirs, 2) if theirs else 0.0
-    if (
-        "expense" in f
-        and theirs
-        and abs(theirs - f["expense"]["annual"]) > max(1000, f["expense"]["annual"] * 0.02)
-    ):
+    compare = budget_compare(latest, budget)
+    f["budget_compare"] = compare
+    if compare and theirs and not compare["matches"]:
         _flag(
             flags,
             "their-budget",
             "ask",
             "The manager's expense budget doesn't match the adopted budget",
-            f"Their report budgets {money(theirs)} for the year; "
-            f"the adopted budget has {money(f['expense']['annual'])}.",
+            f"Their report budgets {money(compare['theirs_operating'])} for operating "
+            f"spending; the adopted budget has {money(compare['adopted']['operating'])}"
+            + (
+                f" (their expense lines total {money(theirs)}, "
+                f"{money(compare['theirs_reserve'])} of it the reserve contribution"
+                + (
+                    f" and {money(compare['theirs_capital'])} capital projects"
+                    if compare["theirs_capital"]
+                    else ""
+                )
+                + ")"
+                if compare["theirs_reserve"] or compare["theirs_capital"]
+                else ""
+            )
+            + ".",
         )
-    elif "expense" in f and not theirs:
+    if compare and compare["unread"]:
+        _flag(
+            flags,
+            "budget-read",
+            "info",
+            "The portal's reading of the adopted budget doesn't add up to its totals",
+            "; ".join(compare["unread"]) + ". Budget comparisons this month may be off.",
+        )
+    if "expense" in f and not theirs:
         _flag(
             flags,
             "their-budget",
