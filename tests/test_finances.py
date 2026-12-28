@@ -1562,3 +1562,38 @@ def test_a_manager_budget_that_really_differs_is_asked_about_in_like_terms():
     flag = next(f for f in flags if f["id"] == "their-budget")
     assert "$396,511.00 for operating spending" in flag["detail"]
     assert "$346,511.00" in flag["detail"] and "$125,000.00 of it the reserve" in flag["detail"]
+
+
+class _BudgetReader:
+    """Reads the budget: empty the first `empty` times, then the test budget's lines."""
+
+    def __init__(self, empty: int):
+        self.empty, self.calls = empty, 0
+
+    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None):
+        self.calls += 1
+        lines = (
+            []
+            if self.calls <= self.empty
+            else [{k: v for k, v in b.items() if k != "found"} for b in BUDGET["lines"]]
+        )
+        return ModelReply({"lines": lines, "map": [], "totals": {}}, model=model)
+
+
+def test_an_empty_budget_reading_is_tried_again_then_said_not_skipped(db, monkeypatch):
+    text = "\n".join(f"{b['name']} {b['annual']:,.2f}" for b in BUDGET["lines"])
+    monkeypatch.setattr(calculate, "adopted_budget", lambda db: ("2027 Final Budget", text))
+    latest = _statement(11)
+    latest["lines"] = [{"name": "INSURANCE", "kind": "expense", "ytd_actual": 1.0}]
+
+    once = _BudgetReader(empty=1)
+    budget, _ = calculate.map_budget(db, latest, 2026, once)
+    assert once.calls == 2 and budget["lines"] and not budget.get("unread")
+
+    never = _BudgetReader(empty=5)
+    budget, _ = calculate.map_budget(db, latest, 2026, never)
+    assert never.calls == 2 and budget["unread"] and budget["title"] == "2027 Final Budget"
+    figures, flags = checks.review([_statement(11)], budget, [], checks.Knobs())
+    flag = next(f for f in flags if f["id"] == "budget-read")
+    assert "couldn't read the adopted budget" in flag["title"] and figures["budget_unread"]
+    assert not any(f["id"] == "their-budget" for f in flags)

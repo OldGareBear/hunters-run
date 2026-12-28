@@ -176,7 +176,12 @@ def _report(statement: dict, figures: dict, flags: list[dict]) -> Read:
 def _budget(figures: dict, flags: list[dict]) -> Read:
     title = figures.get("budget_title") or ""
     if not figures.get("budget_lines"):
-        text = "No adopted budget was found among the board's documents, so nothing was compared."
+        text = (
+            f"The portal couldn't read the adopted budget ({title}) this month, so nothing "
+            "was compared against it. Say so, and that running the review again tries once more."
+            if figures.get("budget_unread")
+            else "No adopted budget was found among the board's documents, so nothing was compared."
+        )
         return Read(
             BUDGET,
             "Against the adopted budget",
