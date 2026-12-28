@@ -438,6 +438,20 @@ def test_a_budget_s_printed_totals_are_kept_only_where_printed_and_capital_is_it
     assert b["totals"] == {"total_expenses": 471_511.0}  # 99,999 isn't printed
 
 
+def test_a_budget_read_from_another_year_s_column_counts_as_unread():
+    text = "Accounting 3,000.00 7,500.00"
+    data = {
+        "column": "Final Budget 2027 (4% Inc.)",
+        "lines": [{"name": "Accounting", "section": "Admin", "kind": "expense", "annual": 7500}],
+        "map": [],
+        "totals": {},
+    }
+    assert assistant.clean_budget(data, text, 2026, [])["lines"] == []
+    data["column"] = "Approved Budget 2026"
+    data["lines"][0]["annual"] = 3000
+    assert assistant.clean_budget(data, text, 2026, [])["lines"][0]["annual"] == 3000.0
+
+
 # --- End to end: the finance review as an automation -------------------------------------
 
 REVIEW_WROTE = (

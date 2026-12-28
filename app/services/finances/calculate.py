@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 APPROVAL_DAYS = 200
 # Raise when the calculations change, so a month already worked out is worked out again
 # (its next run reads the new figures; a run already sent isn't sent again by this).
-CALC_VERSION = 8
+CALC_VERSION = 9
 
 
 knobs = reports.knobs  # one place reads the review's settings
@@ -75,8 +75,9 @@ def map_budget(db: Session, latest: dict, year: int, model) -> tuple[dict | None
         data = reply.data if isinstance(reply.data, dict) else {}
         budget = assistant.clean_budget(data, text, year, latest["lines"])
         log.info(
-            "budget map %s: %d of %d lines kept, %d report lines mapped, totals %s",
+            "budget map %s: column %r, %d of %d lines kept, %d report lines mapped, totals %s",
             attempt,
+            budget.get("column", ""),
             len(budget["lines"]),
             len(data.get("lines") or []),
             sum(1 for v in budget["map"].values() if v),
