@@ -142,14 +142,20 @@ def current(db: Session, report: Report) -> Report:
 
 
 def keep_for_run(
-    db: Session, auto: Automation, run: AutomationRun, reading: reads.Reading, context: str = ""
+    db: Session,
+    auto: Automation,
+    run: AutomationRun,
+    reading: reads.Reading,
+    context: str = "",
+    raised: list[dict] | None = None,
 ) -> Report | None:
-    """The report for this run, made or refreshed with what code found in what it read.
-    None when the automation reaches no one a report can belong to."""
+    """The report for this run, made or refreshed with what code found in what it read,
+    then the matters the run's email raised of its own (`raised`), after code's. None
+    when the automation reaches no one a report can belong to."""
     owner = owner_for(auto.recipients or [])
     if owner is None:
         return None
-    flags = [f for s in reading.sources for f in s.findings]
+    flags = [f for s in reading.sources for f in s.findings] + list(raised or [])
     period = period_of(run, context)
     report = db.scalar(
         select(Report).where(Report.automation_id == auto.id, Report.period == period)

@@ -3,7 +3,7 @@ editors left them and from what the editors said along the way.
 
 Any report gets this, whatever automation keeps it: the finance review's is the first.
 
-- What it's written from (`outline`): the run's opening facts, every finding still in
+- What it's written from (`outline`): the run's headline, every finding still in
   the report with what's been decided about it, its explanation and any context an
   editor added, and how the report's owner has said they like it written. Rejected
   findings are left out. The outline also works without the model, as a plain draft.
@@ -45,7 +45,8 @@ portal worked out and what the report's editors told you. Write it the way a car
 treasurer would for neighbors who volunteer on the board: plain words, short paragraphs,
 the figures exactly as given, no jargon.
 
-- Open with a few sentences on where things stand. Then say what needs the board, then
+- Open with one sentence that sums up the month, the most important thing first, with no
+  label before it. Then a few sentences on where things stand, then what needs the board, then
   what's being done (todos, with who and when), then anything else worth knowing.
   Headings with "## " and lists with "- " are fine; nothing else.
 - Use only the outline and the editors' words. Never add a figure, a date or a fact
@@ -138,8 +139,8 @@ def outline(db: Session, report: Report) -> str:
     """What the write-up is written from, as plain text with each finding's id."""
     parts = [f"Report: {report.title}"]
     run = db.get(AutomationRun, report.run_id) if report.run_id else None
-    if run and run.facts:
-        parts.append("Where things stand:\n" + "\n".join(f"- {x}" for x in run.facts[:6]))
+    if run and run.headline:
+        parts.append(f"Headline: {run.headline}")
     rows = []
     for f in _live(report):
         line = f"- [{tag(f)}] {finding_service.shown_title(f)}."
