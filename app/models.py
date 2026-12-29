@@ -1519,6 +1519,8 @@ class AutomationRun(CommunityOwned, Base):
     reason: Mapped[str] = mapped_column(Text, default="")  # why skipped or failed
     quote: Mapped[str] = mapped_column(Text, default="")  # the email's words that fit the test
     facts: Mapped[list[str]] = mapped_column(JSON, default=list)  # its dates and details
+    # A scheduled run's one sentence that sums up its email, shown above the lines.
+    headline: Mapped[str] = mapped_column(Text, default="", server_default="")
     # The tables of any calculation it read ({"title", "headers", "rows"}), sent as is.
     tables: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     note: Mapped[str] = mapped_column(Text, default="")  # the note to management

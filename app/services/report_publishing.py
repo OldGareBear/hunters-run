@@ -116,8 +116,8 @@ def build_draft(db: Session, report: Report) -> str:
 
     parts = [report.title]
     run = db.get(AutomationRun, report.run_id) if report.run_id else None
-    if run and run.facts:
-        parts.append(str(run.facts[0]))
+    if run and (run.headline or run.facts):
+        parts.append(run.headline or str(run.facts[0]))
     for level, heading in DRAFT_SECTIONS:  # the most pressing first, each under its own head
         mine = sorted((f for f in open_ if f.level == level), key=lambda f: f.position)
         if mine:
