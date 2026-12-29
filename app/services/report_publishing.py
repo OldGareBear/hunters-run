@@ -22,6 +22,7 @@ a report (app/services/reports.py) gets it.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -99,6 +100,45 @@ def _sentence(text: str) -> str:
     """The words as a sentence: one full stop, never two."""
     text = text.strip()
     return text if text[-1:] in ".!?" else text + "."
+
+
+@dataclass(frozen=True)
+class Block:
+    """One piece of a report's words laid out: a heading, a paragraph or a list."""
+
+    kind: str  # heading | paragraph | list
+    text: str = ""
+    items: tuple[str, ...] = ()
+
+
+def blocks(text: str) -> list[Block]:
+    """A report's words (paragraphs, "## " headings and "- " lists, the only markup a
+    write-up uses) as blocks to lay out, for a page or for paper."""
+    out: list[Block] = []
+    kind, held = "", []  # the block being gathered: paragraph lines, or list items
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if line.startswith("#"):
+            this, words = "heading", line.lstrip("#").strip()
+        elif line.startswith(("- ", "* ")):
+            this, words = "list", line[2:].strip()
+        else:
+            this, words = ("paragraph" if line else ""), line
+        if this != kind or this in ("", "heading"):
+            if held:
+                out.append(_block(kind, held))
+            kind, held = this, []
+        if words:
+            held.append(words)
+    if held:
+        out.append(_block(kind, held))
+    return out
+
+
+def _block(kind: str, held: list[str]) -> Block:
+    if kind == "list":
+        return Block("list", items=tuple(held))
+    return Block(kind, " ".join(held))
 
 
 def build_draft(db: Session, report: Report) -> str:

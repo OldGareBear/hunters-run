@@ -1,0 +1,39 @@
+/* A report's printable version: a page of paper, light whatever the device's theme. */
+@page { size: letter; margin: 0.6in 0.65in; }
+:root { --ink: #1b1f27; --muted: #4f5766; --rule: #c9ced6; --accent: #1f4f80; }
+* { box-sizing: border-box; }
+html { color-scheme: light; }
+body { margin: 0; background: #e9ebef; color: var(--ink);
+  font: 11pt/1.45 Georgia, "Times New Roman", serif; }
+a { color: var(--accent); }
+
+.rp-toolbar { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; justify-content: center;
+  padding: .75rem 1rem; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.rp-toolbar button { font: inherit; font-weight: 600; padding: .45rem 1.4rem; border-radius: 6px;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+.rp-hint { color: var(--muted); font-size: 13px; }
+
+.rp { max-width: 8.5in; margin: 0 auto 2rem; background: #fff; padding: 0.6in 0.65in;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .18); }
+.rp-head { border-bottom: 2px solid var(--ink); padding-bottom: 8pt; margin-bottom: 12pt; }
+.rp-community { margin: 0; font: 600 8.5pt/1.2 system-ui, sans-serif; text-transform: uppercase;
+  letter-spacing: .16em; color: var(--muted); }
+.rp-head h1 { margin: 4pt 0 2pt; font-size: 18pt; line-height: 1.2; color: var(--accent); }
+.rp-version { margin: 0; color: var(--muted); font-size: 10pt; }
+.rp h2 { margin: 14pt 0 4pt; font: 700 10pt/1.2 system-ui, sans-serif; text-transform: uppercase;
+  letter-spacing: .1em; color: var(--accent); break-after: avoid; }
+.rp p { margin: 0 0 8pt; }
+.rp ul { margin: 0 0 8pt; padding-left: 16pt; }
+.rp li { margin: 0 0 3pt; }
+.rp-table { break-inside: avoid; }
+.table-scroll { overflow-x: auto; }
+@media print { .table-scroll { overflow: visible; } }
+.rp table { width: 100%; border-collapse: collapse; font: 9.5pt/1.3 system-ui, sans-serif; }
+.rp th { text-align: left; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--rule); padding: 3pt 4pt; }
+.rp td { border-bottom: 1px solid #eef0f3; padding: 3pt 4pt; }
+
+@media print {
+  body { background: #fff; }
+  .rp-toolbar { display: none; }
+  .rp { max-width: none; margin: 0; padding: 0; box-shadow: none; }
+}

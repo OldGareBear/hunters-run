@@ -35,6 +35,25 @@ def notes(request: Request, user: User = Depends(may_open), db: Session = Depend
     return render(request, "reports/notes.html", automations=views)
 
 
+@router.get("/{report_id}/print")
+def printable(
+    request: Request,
+    report_id: int,
+    version: int | None = None,
+    user: User = Depends(may_open),
+    db: Session = Depends(get_db),
+):
+    """A published version on its own page for paper: the browser prints it, or saves
+    it as a PDF."""
+    try:
+        view = rp.get_printable(db, cases.actor(request, user), report_id, version)
+    except NotFound:
+        raise HTTPException(404) from None
+    except NotAllowed:
+        raise HTTPException(403) from None
+    return render(request, "reports/print.html", v=view)
+
+
 @router.get("/{report_id}")
 def show(
     request: Request, report_id: int, user: User = Depends(may_open), db: Session = Depends(get_db)

@@ -3,7 +3,7 @@
 {% block content %}
 <p class="small"><a href="/reports">Reports</a></p>
 <h1>{{ v.title }}</h1>
-<p class="muted">Version {{ v.number }}, published {{ v.published_on.strftime("%b") }} {{ v.published_on.day }}, {{ v.published_on.year }}.</p>
+<p class="muted">Version {{ v.number }}, published {{ v.published_on.strftime("%b") }} {{ v.published_on.day }}, {{ v.published_on.year }}. <a href="/reports/{{ v.id }}/print">Printable version or PDF</a></p>
 <section class="card">
   <div class="pre">{{ v.text }}</div>
   {% for t in v.tables %}

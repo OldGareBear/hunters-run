@@ -216,7 +216,7 @@
     </form>
     <ul class="versions">
       {% for v in r.versions %}
-      <li>Version {{ v.number }}, {{ day(v.published_on) }}{% if v.published_by %}, by {{ v.published_by }}{% endif %}{% if v.shared_with %}. Emailed to {{ v.shared_with | join(", ") }}{% endif %}.</li>
+      <li>Version {{ v.number }}, {{ day(v.published_on) }}{% if v.published_by %}, by {{ v.published_by }}{% endif %}{% if v.shared_with %}. Emailed to {{ v.shared_with | join(", ") }}{% endif %}. <a href="/reports/{{ r.id }}/print?version={{ v.number }}">Printable version or PDF</a></li>
       {% endfor %}
     </ul>
     {% endif %}
