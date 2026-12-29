@@ -5,6 +5,8 @@ budget throughout."""
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 from sqlalchemy import select
 
@@ -467,3 +469,34 @@ def test_the_account_map_page_edits_and_confirms(client_for, db, budget_doc, mon
     c.post_form(f"/reading-guides/{gid}/confirm")
     db.expire_all()
     assert db.get(ReadingGuide, gid).status == svc.CONFIRMED
+
+
+def test_the_email_writer_is_told_how_the_map_files_each_line(db, board, budget_doc, monkeypatch):
+    from app.services import automation_reads as reads
+    from app.services import scheduled_automations as sched
+    from app.services.finances import sources
+
+    latest = _statements(monkeypatch)
+    _confirmed_budget(db, board, budget_doc)
+    guide = _mapped(db, board)
+    rg.confirm(db, board, guide.id)
+    budget, _ = calculate.map_budget(db, latest, 2026, None)
+    figures, flags = checks.review([latest], budget, [], checks.Knobs())
+    figures["account_map"] = budget["account_map"]
+    assert figures["outside_by_map"] == [{"name": "PRIOR YEAR ADJUSTMENT", "ytd_actual": 50.0}]
+    text = sources._budget(figures, flags).text
+    assert "go by this comparison and the board's filing, not the report" in text
+    assert (
+        "Gas & Electric: $8,500.00 of $9,000.00" in text and "from UTILITIES E&G, ELECTRIC" in text
+    )
+    assert "has no line for these report lines" in text and "PRIOR YEAR ADJUSTMENT $50.00" in text
+
+    worked = reads.Source(key="b", kind="finance", title="Against the budget", text="x",
+                          calculated=True)  # fmt: skip
+    plain = reads.Source(key="r", kind="finance", title="The report", text="y")
+    prompt = sched.build_prompt(
+        reads.Reading(role=reads.Role.BOARD, sources=[worked, plain]), date(2026, 12, 29)
+    )
+    assert 'key="b" kind="finance" title="Against the budget" worked_out="portal">' in prompt
+    assert 'key="r" kind="finance" title="The report">' in prompt
+    assert 'worked_out="portal" was worked out by the portal' in sched.SYSTEM

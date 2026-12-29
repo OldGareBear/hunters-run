@@ -233,6 +233,19 @@ def budget_lines(latest: dict, budget: dict | None, months: int, knobs: Knobs) -
     return rows, unmapped
 
 
+def outside_by_map(latest: dict, budget: dict | None) -> list[dict]:
+    """The report lines with money on them that the board's confirmed account map files
+    under no budget line: {name, ytd_actual}."""
+    mapping = (budget or {}).get("map") or {}
+    out = []
+    for ln in latest.get("lines", []):
+        ytd = ln.get("ytd_actual")
+        if isinstance(mapping.get(ln["name"]), list) and not mapping[ln["name"]] and ytd:
+            if abs(ytd) >= 0.5:
+                out.append({"name": ln["name"], "ytd_actual": round(ytd, 2)})
+    return out
+
+
 def _targets(value) -> list[str]:
     if not value:
         return []
@@ -901,6 +914,7 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             "to try once more.",
         )
     rows, unmapped = budget_lines(latest, budget, months, knobs)
+    f["outside_by_map"] = outside_by_map(latest, budget)
     reserve_rows(rows, year, knobs)
     f["budget_year"] = budget.get("year") if budget else None
     f["budget_lines"] = rows
