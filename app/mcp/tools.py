@@ -412,14 +412,17 @@ def _reading_guide(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str,
 
 
 def _draft_reading_guide(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
-    done = reading_guides.draft(db, actor, _int(args, "document_id"))
+    if args.get("kind") == "account_map":
+        done = reading_guides.draft_account_map(db, actor)
+    else:
+        done = reading_guides.draft(db, actor, _int(args, "document_id"))
     return {"message": done.message, "guide_id": done.id}
 
 
 def _guide_change(raw: Any) -> reading_guides.Change:
     if not isinstance(raw, dict):
         raise UseCaseError("Each change is an object.")
-    amount, notes = raw.get("amount"), raw.get("notes")
+    amount, notes, lines = raw.get("amount"), raw.get("notes"), raw.get("lines")
     try:
         return reading_guides.Change(
             what=str(raw.get("what", "")),
@@ -434,6 +437,8 @@ def _guide_change(raw: Any) -> reading_guides.Change:
             amount=float(amount) if amount is not None else None,
             remove=bool(raw.get("remove", False)),
             notes=tuple(str(n) for n in notes) if isinstance(notes, list) else None,
+            lines=tuple(str(n) for n in lines) if isinstance(lines, list) else None,
+            note=str(raw["note"]) if raw.get("note") is not None else None,
         )
     except (TypeError, ValueError):
         raise UseCaseError("A change has a value of the wrong type.") from None
@@ -1067,7 +1072,10 @@ TOOLS: tuple[Tool, ...] = (
             "or capital, amounts by column heading, the page and row it came from), the "
             "totals the budget prints (id, kind, amounts), the notes on how to read it, and "
             "the problems the portal's checks found: a figure the document doesn't print, "
-            "or lines that don't add up to a printed total."
+            "or lines that don't add up to a printed total. An account map instead has "
+            "entries (id, report_line, the manager's annual budget for it, budget_lines, "
+            "note) and groups: the budget lines compared together, their annual total, "
+            "the report lines against them and whether the manager's budget agrees."
         ),
         run=_reading_guide,
         properties={"guide_id": {"type": "integer"}},
@@ -1078,15 +1086,19 @@ TOOLS: tuple[Tool, ...] = (
         name="draft_reading_guide",
         title="Draft a reading guide",
         description=(
-            "Have the portal draft how to read one of the board's budget documents "
-            "(document_id from list_reading_guides). A stronger model drafts it in the "
-            "background in a minute or two; it stays a draft until the board confirms it, "
-            "and nothing reads it before then. Tell the person which document, and get "
-            "their yes, first."
+            "Have the portal draft a reading guide. kind budget (the default): how to read "
+            "one of the board's budget documents (document_id from list_reading_guides). "
+            "kind account_map: which of the manager's report lines go with which budget "
+            "lines, against the confirmed budget guide and the reports read so far (no "
+            "document_id). A stronger model drafts it in the background in a minute or "
+            "two; it stays a draft until the board confirms it, and nothing reads it "
+            "before then. Tell the person what it drafts, and get their yes, first."
         ),
         run=_draft_reading_guide,
-        properties={"document_id": {"type": "integer"}},
-        required=("document_id",),
+        properties={
+            "document_id": {"type": "integer"},
+            "kind": {"type": "string", "enum": ["budget", "account_map"], "default": "budget"},
+        },
         allowed=_can(Perm.READING_GUIDES),
         scope=WRITE,
         consent="draft how the portal reads the HOA's budget documents",
@@ -1098,7 +1110,10 @@ TOOLS: tuple[Tool, ...] = (
             "Change a reading guide. Each change: what column (heading; year, role), line "
             "(id; name, section, kind, column + amount, remove), total (id; kind, section, "
             "column + amount, remove), add_line (name, section, kind, column + amount) or "
-            "notes (notes, the whole list). A confirmed guide's change becomes its next "
+            "notes (notes, the whole list); on an account map, entry (id; lines, the "
+            "budget line names it's compared against, empty for none; note; remove) or "
+            "add_entry (name, the report line; lines; note). A confirmed guide's change "
+            "becomes its next "
             "draft version, confirmed in turn. Comes back with the problems the checks "
             "still find. Show the person the change, and get their yes, first."
         ),

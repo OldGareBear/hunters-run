@@ -15,9 +15,42 @@
   <ul>{% for p in g.problems %}<li>{{ p.text }}</li>{% endfor %}</ul>
 </section>
 {% else %}
-<section class="card"><p>Every figure is printed in the budget, and the lines add up to each total it prints.</p></section>
+<section class="card"><p>{% if g.kind == "account_map" %}Every report line has a decision, each budget line named is in the budget, and nothing of different kinds is compared together.{% else %}Every figure is printed in the budget, and the lines add up to each total it prints.{% endif %}</p></section>
 {% endif %}
 <form method="post" action="/reading-guides/{{ g.id }}" data-busy="Saving…">{{ csrf_input(request) }}
+{% if g.kind == "account_map" %}
+<section class="card">
+  <h2>Compared together</h2>
+  <p class="muted small">Each budget line or group of lines, the report lines compared against it, and the manager's own annual budget for those report lines, as a check on the match.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Budget lines</th><th>Annual budget</th><th>Report lines</th><th>Manager's budget</th></tr>
+    {% for grp in g.groups %}
+    <tr><td>{{ grp.budget_lines|join(" + ") }}</td><td>{{ "%.2f"|format(grp.annual) }}</td><td>{{ grp.report_lines|join(", ") }}</td>
+      <td>{% if grp.manager_budget is none %}not printed{% else %}{{ "%.2f"|format(grp.manager_budget) }}{% if not grp.agrees %} (differs){% endif %}{% endif %}</td></tr>
+    {% endfor %}
+  </table></div>
+  {% if g.uncovered %}<p class="muted small">No report line is matched to: {{ g.uncovered|join(", ") }}.</p>{% endif %}
+</section>
+<section class="card">
+  <h2>Each report line</h2>
+  <p class="muted small">Its budget lines, joined with +, exactly as the budget names them. Leave it empty, with a note, when the budget has no line for it.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Report line</th><th>Budget lines</th><th>Note</th><th>Take out</th></tr>
+    {% for e in g.entries %}
+    <tr>
+      <td>{{ e.report_line }}</td>
+      <td><input name="entry-{{ e.id }}-lines" value="{{ e.budget_lines|join(' + ') }}" size="30" list="budget-lines" aria-label="Budget lines for {{ e.report_line }}"></td>
+      <td><input name="entry-{{ e.id }}-note" value="{{ e.note }}" size="24" aria-label="Note on {{ e.report_line }}"></td>
+      <td><input type="checkbox" name="entry-{{ e.id }}-remove" value="1" aria-label="Take out {{ e.report_line }}"></td>
+    </tr>
+    {% endfor %}
+    <tr><td><input name="new-entry-name" placeholder="Add a report line" size="20" aria-label="Name of the new report line"></td>
+      <td><input name="new-entry-lines" size="30" list="budget-lines" aria-label="Budget lines for the new report line"></td>
+      <td><input name="new-entry-note" size="24" aria-label="Note on the new report line"></td><td></td></tr>
+  </table></div>
+  <datalist id="budget-lines">{% for n in g.budget_line_names %}<option value="{{ n }}">{% endfor %}</datalist>
+</section>
+{% else %}
 <section class="card">
   <h2>Columns</h2>
   <p class="muted small">Which year each column is for, and which columns hold the budget.</p>
@@ -63,6 +96,7 @@
     {% endfor %}
   </table></div>
 </section>
+{% endif %}
 <section class="card">
   <h2>How to read it</h2>
   <p class="muted small">One note a line: what a treasurer needs to read this budget the same way every time.</p>
@@ -76,7 +110,7 @@
     {% if g.problems %}<label><input type="checkbox" name="anyway" value="1"> Confirm though {{ g.problems|length }} thing(s) don't check out</label>{% endif %}
     <button class="big-primary">Confirm this reading</button>
   </form>
-  <p class="muted small">From then on the monthly finance review reads the budget this way, for each year marked above.</p>
+  <p class="muted small">{% if g.kind == "account_map" %}From then on the monthly finance review matches the report's lines this way.{% else %}From then on the monthly finance review reads the budget this way, for each year marked above.{% endif %}</p>
 </section>
 {% endif %}
 {% endif %}

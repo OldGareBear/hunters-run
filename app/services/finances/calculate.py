@@ -28,7 +28,7 @@ from app.models import (
     InboundEmail,
     as_utc,
 )
-from app.services import reading_guides
+from app.services import account_maps, reading_guides
 from app.services.finances import assistant, checks, reports
 
 log = logging.getLogger(__name__)
@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 APPROVAL_DAYS = 200
 # Raise when the calculations change, so a month already worked out is worked out again
 # (its next run reads the new figures; a run already sent isn't sent again by this).
-CALC_VERSION = 10
+CALC_VERSION = 11
 
 
 knobs = reports.knobs  # one place reads the review's settings
@@ -99,6 +99,17 @@ def _map_to_guide(db: Session, latest: dict, guided: dict, model) -> tuple[dict,
     """The confirmed budget's lines, as the board confirmed them, with the manager's
     report lines matched to them. Only the matching is the model's: it reads the
     confirmed lines, never the budget document."""
+    confirmed_map = account_maps.confirmed(db)
+    if confirmed_map is not None:
+        names = {ln["name"] for ln in guided["lines"]}
+        mapping, new = account_maps.mapping_for(confirmed_map, latest["lines"], names)
+        log.info(
+            "budget map: confirmed guide %s and account map %s, %d report lines new",
+            guided["guide_id"],
+            confirmed_map.id,
+            len(new),
+        )
+        return {**guided, "map": mapping, "account_map": confirmed_map.id, "new_lines": new}, 0
     text = reading_guides.as_text(guided)
     year = guided["year"]
     reply = model.ask(
@@ -275,11 +286,14 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
         year += 1  # a fiscal year is named for the year it ends in
     guide = reading_guides.confirmed_for(db, year)
     guide_id = guide.id if guide is not None else None
+    confirmed_map = account_maps.confirmed(db) if guide is not None else None
+    map_id = confirmed_map.id if confirmed_map is not None else None
     if (
         done is not None
         and (done.figures or {}).get("version") == CALC_VERSION
         and (done.figures or {}).get("reports_held") == reports_held
         and (done.figures or {}).get("budget_guide") == guide_id  # a newly confirmed guide
+        and (done.figures or {}).get("account_map") == map_id
         and not (done.figures or {}).get("budget_unread")  # an empty reading is tried again
     ):
         return done  # worked out on the same reports with the same calculations
@@ -294,6 +308,7 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
     figures["flags"] = flags
     figures["version"] = CALC_VERSION
     figures["budget_guide"] = guide_id
+    figures["account_map"] = map_id
     figures["reports_held"] = reports_held  # a month that arrives late is worked in
     if done is not None:  # worked out by older calculations: replaced in place
         done.report_id, done.figures = report.id, figures

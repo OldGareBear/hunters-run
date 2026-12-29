@@ -58,6 +58,7 @@ _FLAG_READS = (
             "their-budget",
             "budget-read",
             "budget-guide",
+            "account-map",
         ),
     ),
     (PAYMENTS, ("approvals", "dup-", "missing-")),
