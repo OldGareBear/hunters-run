@@ -301,3 +301,169 @@ def test_the_reading_guides_pages_draft_edit_and_confirm(client_for, db, budget_
 def test_onboarding_asks_for_the_budget_and_links_the_reading_guides():
     step = next(s for s in setup.STEPS if s.key == "budget")
     assert step.link == "/reading-guides" and "board member" in step.hint
+
+
+# --- The account map ------------------------------------------------------------------
+
+REPORT_LINES = [
+    {"name": "COMMON CHARGES", "kind": "income", "ytd_actual": 100_000.0, "annual_budget": 120_000},
+    {"name": "LATE CHARGES", "kind": "expense", "ytd_actual": 300.0, "annual_budget": 500},
+    {"name": "LANDSCAPING", "kind": "expense", "ytd_actual": 30_000.0, "annual_budget": 40_000},
+    {"name": "UTILITIES E&G", "kind": "expense", "ytd_actual": 9_500.0, "annual_budget": 9_000},
+    {"name": "ELECTRIC", "kind": "expense", "ytd_actual": -1_000.0, "annual_budget": None},
+    {"name": "INSURANCE", "kind": "expense", "ytd_actual": 20_000.0, "annual_budget": 21_500},
+    {"name": "PRIOR YEAR ADJUSTMENT", "kind": "expense", "ytd_actual": 50.0, "annual_budget": None},
+]
+GE = ["Gas & Electric"]
+MAP_DRAFT = {
+    "entries": [
+        {"report_line": "COMMON CHARGES", "budget_lines": ["Common Charges"], "note": ""},
+        {"report_line": "LATE CHARGES", "budget_lines": ["Late Fees"], "note": "late fees"},
+        {"report_line": "LANDSCAPING", "budget_lines": ["Landscaping"], "note": ""},
+        {"report_line": "UTILITIES E&G", "budget_lines": GE, "note": "gas and electric"},
+        {"report_line": "ELECTRIC", "budget_lines": GE, "note": "a credit on the same bill"},
+        {"report_line": "INSURANCE", "budget_lines": ["Insurance"], "note": ""},
+        {"report_line": "PRIOR YEAR ADJUSTMENT", "budget_lines": [], "note": "not budgeted"},
+    ],
+    "notes": ["The report prints gas and electric together, with credits on their own line."],
+}
+
+
+def _statements(monkeypatch, lines=REPORT_LINES):
+    from app.services.finances import reports as finance_reports
+
+    st = {**_statement(11), "lines": lines}
+    monkeypatch.setattr(finance_reports, "statements", lambda db: [(None, st)])
+    return st
+
+
+def _confirmed_budget(db, board, budget_doc):
+    guide = _drafted(db, board, budget_doc)
+    rg.confirm(db, board, guide.id)
+    return guide
+
+
+def _mapped(db, board, data=None) -> ReadingGuide:
+    done = rg.draft_account_map(db, board, start=lambda *a, **k: True)
+    drafter = Drafter(data or MAP_DRAFT)
+    svc.run_draft(db, done.id, model=drafter)
+    return db.get(ReadingGuide, done.id)
+
+
+def test_the_account_map_needs_a_confirmed_budget_and_a_report(db, board, budget_doc, monkeypatch):
+    _statements(monkeypatch)
+    with pytest.raises(UseCaseError, match="Confirm how to read the adopted budget first"):
+        rg.draft_account_map(db, board, start=lambda *a, **k: True)
+    _confirmed_budget(db, board, budget_doc)
+    _statements(monkeypatch, lines=[])
+    with pytest.raises(UseCaseError, match="No management report"):
+        rg.draft_account_map(db, board, start=lambda *a, **k: True)
+
+
+def test_an_account_map_groups_what_the_report_combines_and_is_checked(
+    db, board, budget_doc, monkeypatch
+):
+    _statements(monkeypatch)
+    _confirmed_budget(db, board, budget_doc)
+    guide = _mapped(db, board)
+    assert guide.status == svc.DRAFT and guide.problems == []
+    view = rg.get_guide(db, board, guide.id)
+    ge = next(g for g in view.groups if g["budget_lines"] == GE)
+    assert ge["report_lines"] == ["UTILITIES E&G", "ELECTRIC"] and ge["annual"] == 9_000
+    assert ge["manager_budget"] == 9_000 and ge["agrees"]
+    assert "Reserve Contribution" in view.uncovered and "Paving" in view.uncovered
+
+    wrong = {
+        **MAP_DRAFT,
+        "entries": [
+            {
+                "report_line": "INSURANCE",
+                "budget_lines": ["Insurance", "Reserve Contribution"],
+                "note": "",
+            },  # fmt: skip
+            {"report_line": "LANDSCAPING", "budget_lines": ["Lawn"], "note": ""},
+        ],
+    }
+    guide = _mapped(db, board, wrong)
+    texts = [p["text"] for p in guide.problems]
+    assert any('the budget has no line "Lawn"' in t for t in texts)
+    assert any("different kinds (expense, reserve)" in t for t in texts)
+    assert any("COMMON CHARGES: give its budget line" in t for t in texts)  # left out
+
+
+def test_a_match_the_managers_own_budget_disagrees_with_is_a_problem(
+    db, board, budget_doc, monkeypatch
+):
+    _statements(monkeypatch)
+    _confirmed_budget(db, board, budget_doc)
+    entries = [
+        {**e, "budget_lines": ["Insurance"]} if e["report_line"] == "LANDSCAPING" else e
+        for e in MAP_DRAFT["entries"]
+    ]
+    guide = _mapped(db, board, {**MAP_DRAFT, "entries": entries})
+    text = next(p["text"] for p in guide.problems if p["text"].startswith("Insurance:"))
+    assert "the budget has $21,500.00 a year" in text and "budgets $61,500.00" in text
+    with pytest.raises(UseCaseError):
+        rg.confirm(db, board, guide.id)
+    rg.confirm(db, board, guide.id, anyway=True)  # the board can say the manager differs
+
+
+def test_the_review_compares_by_the_confirmed_map_without_the_model(
+    db, board, budget_doc, monkeypatch
+):
+    latest = _statements(monkeypatch)
+    _confirmed_budget(db, board, budget_doc)
+    guide = _mapped(db, board)
+    rg.confirm(db, board, guide.id)
+
+    class NoModel:
+        def ask(self, **kw):
+            raise AssertionError("the confirmed map needs no model")
+
+    budget, cost = calculate.map_budget(db, latest, 2026, NoModel())
+    assert cost == 0 and budget["account_map"] == guide.id
+    assert budget["map"]["UTILITIES E&G"] == GE and budget["map"]["PRIOR YEAR ADJUSTMENT"] == []
+    figures, flags = checks.review([latest], budget, [], checks.Knobs())
+    rows = {r["name"]: r for r in figures["budget_lines"]}
+    assert rows["Gas & Electric"]["ytd_actual"] == 8_500  # 9,500 less the 1,000 credit
+    assert rows["Late Fees"]["ytd_actual"] == 300  # income, though the report says expense
+    assert not any(u["name"] == "PRIOR YEAR ADJUSTMENT" for u in figures.get("unmapped", []))
+    assert not any(f["id"] == "account-map" for f in flags)
+
+    latest["lines"] = [*REPORT_LINES, {"name": "SNOW REMOVAL", "kind": "expense",
+                                       "ytd_actual": 2_000.0, "annual_budget": None}]  # fmt: skip
+    budget, _ = calculate.map_budget(db, latest, 2026, NoModel())
+    _, flags = checks.review([latest], budget, [], checks.Knobs())
+    flag = next(f for f in flags if f["id"] == "account-map")
+    assert "1 line(s)" in flag["title"] and "SNOW REMOVAL" in flag["detail"]
+
+
+def test_report_lines_compared_together_without_a_map_are_one_line():
+    group = checks.budget_groups({"A": ["Gas", "Electric"], "B": "Electric", "C": "Water"})
+    assert group == {"Gas": "Gas + Electric", "Electric": "Gas + Electric"}
+
+
+def test_the_account_map_page_edits_and_confirms(client_for, db, budget_doc, monkeypatch):
+    started = []
+    monkeypatch.setattr(rg.bg, "start", lambda task, fn, **kw: started.append(kw) or True)
+    _statements(monkeypatch)
+    c = client_for(Role.BOARD)
+    board = Actor(c.user, "")
+    _confirmed_budget(db, board, budget_doc)
+    assert "Match the report&#39;s lines to the budget" in c.get("/reading-guides").text or (
+        "Match the report's lines to the budget" in c.get("/reading-guides").text
+    )
+    resp = c.post_form("/reading-guides/account-map/draft")
+    assert resp.status_code == 303
+    gid = started[-1]["guide_id"]
+    svc.run_draft(db, gid, model=Drafter(MAP_DRAFT))
+    page = c.get(f"/reading-guides/{gid}")
+    assert page.status_code == 200 and "Compared together" in page.text
+    entry = next(e["id"] for e in db.get(ReadingGuide, gid).data["entries"]
+                 if e["report_line"] == "ELECTRIC")  # fmt: skip
+    c.post_form(f"/reading-guides/{gid}", {f"entry-{entry}-lines": "Gas & Electric + Insurance"})
+    db.expire_all()
+    assert db.get(ReadingGuide, gid).data["entries"][4]["budget_lines"] == [*GE, "Insurance"]
+    c.post_form(f"/reading-guides/{gid}/confirm")
+    db.expire_all()
+    assert db.get(ReadingGuide, gid).status == svc.CONFIRMED

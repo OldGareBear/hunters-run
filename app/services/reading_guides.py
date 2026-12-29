@@ -35,7 +35,8 @@ from app.models import Document, DocumentChunk, ReadingGuide, User
 log = logging.getLogger(__name__)
 
 BUDGET = "budget"
-KINDS = {BUDGET: "Adopted budget"}
+ACCOUNT_MAP = "account_map"
+KINDS = {BUDGET: "Adopted budget", ACCOUNT_MAP: "Report lines to budget lines"}
 
 DRAFTING, DRAFT, CONFIRMED, REPLACED, FAILED = (
     "drafting",
@@ -236,6 +237,8 @@ def run_draft(db: Session, guide_id: int, *, model=None) -> ReadingGuide | None:
     guide = db.get(ReadingGuide, guide_id)
     if guide is None or guide.status != DRAFTING:
         return guide
+    if guide.kind == ACCOUNT_MAP:
+        return _run_other(db, guide, model or runs.get_model())
     pages = pages_of(db, guide.document_id) if guide.document_id else {}
     if not any(t.strip() for t in pages.values()):
         guide.status, guide.error = FAILED, "The document has no text the portal can read."
@@ -274,6 +277,24 @@ def run_draft(db: Session, guide_id: int, *, model=None) -> ReadingGuide | None:
         len(guide.problems),
     )
     db.commit()
+    return guide
+
+
+def _run_other(db: Session, guide: ReadingGuide, model) -> ReadingGuide:
+    from app.services import account_maps
+
+    if model is None:
+        guide.status, guide.error = FAILED, "The assistant is off, so nothing could draft it."
+        db.commit()
+        return guide
+    try:
+        account_maps.run_draft(db, guide, model)
+    except Exception as exc:  # noqa: BLE001 - kept on the guide, for the board to see
+        log.exception("reading guide %s: draft failed", guide.id)
+        db.rollback()
+        guide = db.get(ReadingGuide, guide.id)
+        guide.status, guide.error = FAILED, f"The draft didn't finish: {exc}"[:500]
+        db.commit()
     return guide
 
 
@@ -473,6 +494,8 @@ class Change:
     amount: float | None = None
     remove: bool = False
     notes: tuple[str, ...] | None = None
+    lines: tuple[str, ...] | None = None  # an account map entry's budget lines
+    note: str | None = None  # an account map entry's note
 
 
 def editable(db: Session, guide: ReadingGuide, user: User) -> ReadingGuide:
@@ -510,6 +533,10 @@ def editable(db: Session, guide: ReadingGuide, user: User) -> ReadingGuide:
 
 
 def apply(db: Session, guide: ReadingGuide, changes: list[Change]) -> None:
+    if guide.kind == ACCOUNT_MAP:
+        from app.services import account_maps
+
+        return account_maps.apply(db, guide, changes)
     data = copy.deepcopy(guide.data or {})
     data.setdefault("columns", [])
     data.setdefault("lines", [])
@@ -594,7 +621,7 @@ def confirm(db: Session, guide: ReadingGuide, user: User, *, anyway: bool = Fals
             f"{len(guide.problems)} thing(s) don't hold up yet. Fix them, or confirm anyway."
         )
     years = {c["year"] for c in budget_columns(guide.data) if c["year"]}
-    if not years:
+    if guide.kind == BUDGET and not years:
         raise GuideError("Mark which year each budget column is for first.")
     for old in db.scalars(
         select(ReadingGuide).where(
@@ -603,7 +630,9 @@ def confirm(db: Session, guide: ReadingGuide, user: User, *, anyway: bool = Fals
             ReadingGuide.id != guide.id,
         )
     ):
-        if years & {c["year"] for c in budget_columns(old.data) if c["year"]}:
+        if guide.kind != BUDGET or years & {
+            c["year"] for c in budget_columns(old.data) if c["year"]
+        }:
             old.status, old.replaced_by_id = REPLACED, guide.id
     guide.status = CONFIRMED
     guide.confirmed_by_id, guide.confirmed_at = user.id, utcnow()

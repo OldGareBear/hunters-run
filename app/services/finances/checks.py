@@ -177,6 +177,7 @@ def budget_lines(latest: dict, budget: dict | None, months: int, knobs: Knobs) -
     if not budget:
         return [], []
     mapping = budget.get("map") or {}
+    group = budget_groups(mapping)
     actual: dict[str, float] = defaultdict(float)
     sources: dict[str, list] = defaultdict(list)
     unmapped = []
@@ -184,14 +185,17 @@ def budget_lines(latest: dict, budget: dict | None, months: int, knobs: Knobs) -
         ytd = ln.get("ytd_actual")
         if ytd is None:
             continue
-        target = mapping.get(ln["name"], "")
-        if target:
-            actual[target] += ytd
-            sources[target].append(ln["name"])
+        targets = _targets(mapping.get(ln["name"]))
+        if targets:
+            name = group.get(targets[0], targets[0])
+            actual[name] += ytd
+            sources[name].append(ln["name"])
+        elif isinstance(mapping.get(ln["name"]), list):
+            continue  # the confirmed account map says the budget has no line for it
         elif abs(ytd) >= 0.5:
             unmapped.append({"name": ln["name"], "kind": ln["kind"], "ytd_actual": round(ytd, 2)})
     rows = []
-    for b in budget.get("lines", []):
+    for b in _grouped(budget.get("lines", []), group):
         annual = b.get("annual") or 0.0
         ytd = round(actual.get(b["name"], 0.0), 2)
         expected = round(annual * months / 12, 2)
@@ -227,6 +231,55 @@ def budget_lines(latest: dict, budget: dict | None, months: int, knobs: Knobs) -
             }
         )
     return rows, unmapped
+
+
+def _targets(value) -> list[str]:
+    if not value:
+        return []
+    return [value] if isinstance(value, str) else [v for v in value if v]
+
+
+def budget_groups(mapping: dict) -> dict[str, str]:
+    """Budget lines that one report line is matched to together, or that share a report
+    line's match, are compared as one: each such budget line's group name, its lines
+    joined with " + " in the order first seen. A line compared alone isn't listed."""
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.setdefault(x, x) != x:
+            x = parent[x]
+        return x
+
+    order: list[str] = []
+    for value in mapping.values():
+        names = _targets(value)
+        for n in names:
+            if n not in parent:
+                order.append(n)
+            find(n)
+        for n in names[1:]:
+            a, b = find(names[0]), find(n)
+            if a != b:
+                parent[b] = a
+    members: dict[str, list[str]] = defaultdict(list)
+    for n in order:
+        members[find(n)].append(n)
+    return {n: " + ".join(m) for m in members.values() if len(m) > 1 for n in m}
+
+
+def _grouped(lines: list[dict], group: dict[str, str]) -> list[dict]:
+    """The budget's lines with each group joined into one line where its first member is."""
+    out, done = [], {}
+    for b in lines:
+        name = group.get(b["name"])
+        if name is None:
+            out.append(b)
+        elif name in done:
+            done[name]["annual"] = round(done[name]["annual"] + (b.get("annual") or 0.0), 2)
+        else:
+            done[name] = {**b, "name": name, "annual": b.get("annual") or 0.0}
+            out.append(done[name])
+    return out
 
 
 def payments_over(year_statements: list[dict], latest: dict, approvals: list[dict], knobs: Knobs):
@@ -531,7 +584,8 @@ def budget_compare(latest: dict, budget: dict | None) -> dict | None:
     split: dict[str, float] = defaultdict(float)
     for ln in latest.get("lines", []):
         if ln["kind"] == "expense":
-            split[kinds.get(mapping.get(ln["name"], ""), "expense")] += ln.get("annual_budget") or 0
+            first = (_targets(mapping.get(ln["name"])) or [""])[0]
+            split[kinds.get(first, "expense")] += ln.get("annual_budget") or 0
     theirs_operating = round(split["expense"] + split["income"], 2)
     tol = max(1000, adopted["operating"] * 0.02)
     whole = sum(split.values())
@@ -814,6 +868,27 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
         )
     elif budget and budget.get("source") == "guide":
         f["budget_source"] = "guide"
+        new = [n for n in budget.get("new_lines") or [] if n]
+        if not budget.get("account_map"):
+            _flag(
+                flags,
+                "account-map",
+                "info",
+                "The report's lines were matched to the budget by a reading the board hasn't "
+                "confirmed",
+                "Confirm which of the manager's report lines go with which budget lines on "
+                "the Reading guides page, and every month will compare them the same way.",
+            )
+        elif new:
+            _flag(
+                flags,
+                "account-map",
+                "info",
+                f"{len(new)} line(s) in this month's report aren't in the account map yet",
+                f"{', '.join(new[:8])}. Until the account map says which budget line each "
+                "goes with, they're listed as outside the budget. Add them on the Reading "
+                "guides page.",
+            )
     if budget and budget.get("unread"):
         f["budget_unread"] = True
         _flag(

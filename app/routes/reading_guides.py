@@ -22,12 +22,23 @@ may_open = require_perm(Perm.READING_GUIDES)
 @router.get("")
 def index(request: Request, user: User = Depends(may_open), db: Session = Depends(get_db)):
     actor = cases.actor(request, user)
+    guides = rg.list_guides(db, actor)
     return render(
         request,
         "reading_guides/index.html",
-        guides=rg.list_guides(db, actor),
+        guides=guides,
         documents=rg.budget_documents(db, actor),
+        can_map=any(g.kind == "budget" and g.status == "confirmed" for g in guides),
+        has_map=any(g.kind == "account_map" for g in guides),
     )
+
+
+@router.post("/account-map/draft")
+def draft_account_map(
+    request: Request, user: User = Depends(may_open), db: Session = Depends(get_db)
+):
+    actor = cases.actor(request, user)
+    return cases.run("/reading-guides", lambda: rg.draft_account_map(db, actor))
 
 
 @router.post("/draft")
@@ -66,8 +77,50 @@ def _amount(raw: str) -> float | None:
         raise HTTPException(400, f"{raw!r} isn't an amount.") from None
 
 
+def _notes_change(form, view: rg.GuideView) -> list[rg.Change]:
+    notes = tuple(n.strip() for n in (form.get("notes") or "").splitlines() if n.strip())
+    if "notes" in form and notes != tuple(view.notes):
+        return [rg.Change("notes", notes=notes)]
+    return []
+
+
+def _split(raw: str) -> tuple[str, ...]:
+    return tuple(p.strip() for p in (raw or "").split("+") if p.strip())
+
+
+def map_changes_from_form(form, view: rg.GuideView) -> list[rg.Change]:
+    """An account map's edits: each entry's budget lines (joined with +) and note."""
+    out: list[rg.Change] = []
+    for e in view.entries:
+        k = f"entry-{e['id']}"
+        if form.get(f"{k}-remove"):
+            out.append(rg.Change("entry", id=e["id"], remove=True))
+            continue
+        lines = _split(form[f"{k}-lines"]) if f"{k}-lines" in form else None
+        note = form.get(f"{k}-note")
+        if lines is not None and list(lines) == e["budget_lines"]:
+            lines = None
+        if note is not None and note.strip() == (e.get("note") or ""):
+            note = None
+        if lines is not None or note is not None:
+            out.append(rg.Change("entry", id=e["id"], lines=lines, note=note))
+    name = (form.get("new-entry-name") or "").strip()
+    if name:
+        out.append(
+            rg.Change(
+                "add_entry",
+                name=name,
+                lines=_split(form.get("new-entry-lines") or ""),
+                note=form.get("new-entry-note") or "",
+            )
+        )
+    return out + _notes_change(form, view)
+
+
 def changes_from_form(form, view: rg.GuideView) -> list[rg.Change]:
     """The edits a submitted review table asks for: only fields that differ from the guide."""
+    if view.kind == "account_map":
+        return map_changes_from_form(form, view)
     out: list[rg.Change] = []
     for i, c in enumerate(view.columns):
         if f"col-{i}-year" not in form and f"col-{i}-role" not in form:
@@ -105,10 +158,7 @@ def changes_from_form(form, view: rg.GuideView) -> list[rg.Change]:
                 kind=form.get("new-kind") or "expense",
             )
         )
-    notes = tuple(n.strip() for n in (form.get("notes") or "").splitlines() if n.strip())
-    if "notes" in form and notes != tuple(view.notes):
-        out.append(rg.Change("notes", notes=notes))
-    return out
+    return out + _notes_change(form, view)
 
 
 @router.post("/{guide_id}")

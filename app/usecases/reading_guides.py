@@ -62,6 +62,10 @@ class GuideView:
     confirmed_by: str
     confirmed_at: datetime | None
     replaced_by_id: int | None
+    entries: tuple[dict, ...] = ()
+    groups: tuple[dict, ...] = ()
+    uncovered: tuple[str, ...] = ()
+    budget_line_names: tuple[str, ...] = ()
     line_kinds: dict = field(default_factory=lambda: dict(svc.LINE_KIND_WORDS))
     total_kinds: dict = field(default_factory=lambda: dict(svc.TOTAL_KIND_WORDS))
     column_roles: tuple[str, ...] = svc.COLUMN_ROLES
@@ -115,9 +119,21 @@ def budget_documents(db: Session, actor: Actor) -> list[BudgetDocument]:
 
 
 def get_guide(db: Session, actor: Actor, guide_id: int) -> GuideView:
+    from app.services import account_maps
+
     actor.require(Perm.READING_GUIDES)
     g = _get(db, guide_id)
     data = g.data or {}
+    extra = {}
+    if g.kind == svc.ACCOUNT_MAP and g.status != svc.DRAFTING:
+        groups, uncovered = account_maps.view(db, data)
+        budget, _ = account_maps._budget(db, data)
+        extra = {
+            "entries": tuple(data.get("entries", [])),
+            "groups": tuple(groups),
+            "uncovered": tuple(uncovered),
+            "budget_line_names": tuple(budget),
+        }
     return GuideView(
         id=g.id,
         kind=g.kind,
@@ -136,6 +152,7 @@ def get_guide(db: Session, actor: Actor, guide_id: int) -> GuideView:
         confirmed_by=g.confirmed_by.full_name if g.confirmed_by else "",
         confirmed_at=g.confirmed_at,
         replaced_by_id=g.replaced_by_id,
+        **extra,
     )
 
 
@@ -168,6 +185,33 @@ def draft(db: Session, actor: Actor, document_id: int, *, start=None) -> Done:
     if not (start or bg.start)("reading-guide", _draft_now, guide_id=guide.id):
         raise UseCaseError("It couldn't start just now. Try again in a minute.")
     return Done("Drafting how to read it. This takes a minute or two; refresh to see it.", guide.id)
+
+
+def draft_account_map(db: Session, actor: Actor, *, start=None) -> Done:
+    """Start drafting which of the manager's report lines go with which budget lines,
+    against the confirmed budget guide and the reports read so far."""
+    from app.services import account_maps
+    from app.services.finances import reports as finance_reports
+
+    actor.require(Perm.READING_GUIDES)
+    budget = db.scalar(
+        select(ReadingGuide)
+        .where(ReadingGuide.kind == svc.BUDGET, ReadingGuide.status == svc.CONFIRMED)
+        .order_by(ReadingGuide.confirmed_at.desc(), ReadingGuide.id.desc())
+    )
+    if budget is None:
+        raise UseCaseError("Confirm how to read the adopted budget first.")
+    statements = [s for _, s in finance_reports.statements(db)]
+    try:
+        guide = account_maps.start(db, actor.user, budget, statements)
+    except svc.GuideError as exc:
+        raise UseCaseError(str(exc)) from None
+    audit(db, "reading_guide.draft", actor=actor.user, target_type="reading_guide",
+          target_id=guide.id, ip=actor.ip, kind=svc.ACCOUNT_MAP)  # fmt: skip
+    db.commit()
+    if not (start or bg.start)("reading-guide", _draft_now, guide_id=guide.id):
+        raise UseCaseError("It couldn't start just now. Try again in a minute.")
+    return Done("Matching the report's lines to the budget. This takes a minute or two.", guide.id)
 
 
 def edit(db: Session, actor: Actor, guide_id: int, changes: list[Change]) -> Done:
@@ -203,6 +247,12 @@ def confirm(db: Session, actor: Actor, guide_id: int, *, anyway: bool = False) -
     audit(db, "reading_guide.confirm", actor=actor.user, target_type="reading_guide",
           target_id=g.id, ip=actor.ip, problems=len(g.problems or []))  # fmt: skip
     db.commit()
+    if g.kind == svc.ACCOUNT_MAP:
+        return Done(
+            "Confirmed. The monthly finance review matches the report's lines this way from "
+            "now on.",
+            g.id,
+        )
     return Done(
         "Confirmed. The monthly finance review reads the budget this way from now on.", g.id
     )

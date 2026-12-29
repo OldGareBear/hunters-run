@@ -15,6 +15,17 @@
   {% endfor %}
 </section>
 <section class="card">
+  <h2>The manager's report and the budget</h2>
+  <p class="muted">Which lines of the management company's monthly report go with which budget lines, so the review compares like with like: one utilities line against the budget's gas and electric together, late charges against late fees.</p>
+  {% if can_map %}
+  <form method="post" action="/reading-guides/account-map/draft" data-busy="Starting…" class="inline">{{ csrf_input(request) }}
+    <button class="pill-button">{{ "Match them again" if has_map else "Match the report's lines to the budget" }}</button>
+  </form>
+  {% else %}
+  <p class="muted">Confirm how to read the adopted budget first.</p>
+  {% endif %}
+</section>
+<section class="card">
   <h2>Budgets on the Documents page</h2>
   {% for d in documents %}
   <div class="note">
