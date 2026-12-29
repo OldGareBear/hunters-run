@@ -208,6 +208,13 @@ def _budget(figures: dict, flags: list[dict]) -> Read:
         f"Against the adopted budget ({title}, {read}), for the "
         f"{figures.get('months_covered')} months the manager's books cover this year."
     ]
+    if figures.get("account_map"):
+        head.append(
+            "Each budget line is compared with the manager's report lines the board's "
+            'confirmed account map files under it, named after "from" below. The manager\'s '
+            "report may print its own budget for a line, or none: where it differs from "
+            "this comparison, go by this comparison and the board's filing, not the report."
+        )
     for kind, label in (("income", "Income"), ("expense", "Spending")):
         k = figures.get(kind)
         if k:
@@ -236,14 +243,24 @@ def _budget(figures: dict, flags: list[dict]) -> Read:
                 status[r["status"]],
             ]
         )
+        src = r.get("from") or []
         head.append(
             f"- {r['kind']}: {r['name']}: {money(r['ytd_actual'])} of {money(r['annual'])}, "
-            f"{money(r['expected'])} expected by now; {status[r['status']] or 'on pace'}."
+            f"{money(r['expected'])} expected by now; {status[r['status']] or 'on pace'}"
+            + (f"; from {', '.join(src)}." if src else ".")
         )
     order = {"over budget": 0, "ahead of pace": 1, "behind pace": 2, "no budget": 3, "": 4}
     rows.sort(key=lambda x: order[x[5]])
     for u in figures.get("unmapped", [])[:10]:
         head.append(f"- Not in the adopted budget: {u['name']} {money(u['ytd_actual'])} so far.")
+    outside = figures.get("outside_by_map") or []
+    if outside:
+        head.append(
+            "The board's account map says the budget has no line for these report lines, "
+            "so they aren't compared with it: "
+            + "; ".join(f"{o['name']} {money(o['ytd_actual'])}" for o in outside[:10])
+            + "."
+        )
     head.append(_findings_text(flags))
     table = {
         "title": "Against the adopted budget, year to date",
