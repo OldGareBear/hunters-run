@@ -369,6 +369,44 @@ def get_published(db: Session, actor: Actor, report_id: int) -> PublishedView:
     )  # fmt: skip
 
 
+@dataclass(frozen=True)
+class PrintView:
+    """A published version laid out for paper or a PDF."""
+
+    id: int
+    title: str
+    number: int
+    published_on: date
+    blocks: tuple[publishing.Block, ...]
+    tables: tuple[dict, ...]
+    community: str
+
+
+def get_printable(
+    db: Session, actor: Actor, report_id: int, number: int | None = None
+) -> PrintView:
+    """A published version to print: the newest for anyone who may read it, or an
+    earlier one by its number for the report's owner and editors."""
+    from app.config import get_settings
+
+    _actor_may_open(actor)
+    report = db.get(Report, report_id)
+    if report is None or not report.versions or not publishing.may_view(actor.user, report):
+        raise NotFound("That report has no published version you can open.")
+    v = report.versions[-1]
+    if number is not None and number != v.number:
+        if not report_service.may_edit(actor.user, report):
+            raise NotFound("That version isn't one you can open.")
+        v = next((x for x in report.versions if x.number == number), None)
+        if v is None:
+            raise NotFound("That report has no such version.")
+    return PrintView(
+        id=report.id, title=report.title, number=v.number, published_on=v.published_at.date(),
+        blocks=tuple(publishing.blocks(v.text)), tables=tuple(plain(v.tables or [])),
+        community=get_settings().hoa_name,
+    )  # fmt: skip
+
+
 def current_id(db: Session, report_id: int) -> int:
     """The report to show for this id: the one that replaced it, if one did."""
     report = db.get(Report, report_id)

@@ -1,0 +1,42 @@
+{#- A published version of a report laid out for paper, or for the browser's Save as
+    PDF: no portal menus, light whatever the device's theme. It stands alone so it prints
+    the same in any browser. -#}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ v.title }}, version {{ v.number }}</title>
+  <link rel="icon" type="image/png" href="{{ icon_data() }}">
+  <link rel="stylesheet" href="{{ asset('report-print.css') }}">
+  <script src="{{ asset('app.js') }}" defer></script>
+</head>
+<body>
+<div class="rp-toolbar">
+  <a href="/reports/{{ v.id }}">Back to the report</a>
+  <button type="button" data-print hidden>Print or save as PDF</button>
+  <span class="rp-hint">Or use your browser's Print command and choose Save as PDF. It fits letter or A4 paper.</span>
+</div>
+<article class="rp">
+  <header class="rp-head">
+    <p class="rp-community">{{ v.community }}</p>
+    <h1>{{ v.title }}</h1>
+    <p class="rp-version">Version {{ v.number }}, published {{ v.published_on.strftime("%B") }} {{ v.published_on.day }}, {{ v.published_on.year }}</p>
+  </header>
+  {% for b in v.blocks %}
+  {% if b.kind == "heading" %}<h2>{{ b.text }}</h2>
+  {% elif b.kind == "list" %}<ul>{% for item in b.items %}<li>{{ item }}</li>{% endfor %}</ul>
+  {% else %}<p>{{ b.text }}</p>{% endif %}
+  {% endfor %}
+  {% for t in v.tables %}
+  <section class="rp-table">
+    <h2>{{ t.title }}</h2>
+    <div class="table-scroll"><table>
+      {% if t.headers %}<thead><tr>{% for h in t.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>{% endif %}
+      <tbody>{% for row in t.rows %}<tr>{% for c in row %}<td>{{ c }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+  {% endfor %}
+</article>
+</body>
+</html>

@@ -851,6 +851,45 @@ def test_the_draft_puts_each_level_under_its_own_heading_with_one_full_stop(db, 
     assert "- Two budget versions agree." in text and ".." not in text
 
 
+# --- Printing a published version -----------------------------------------------------------
+
+
+def test_a_published_version_has_a_printable_page_for_paper_or_a_pdf(db, treasurer, other, client):
+    report = _keep(db, _automation(db), OCTOBER)
+    actor = Actor(treasurer)
+    client.login(other.email)
+    assert client.get(f"/reports/{report.id}/print").status_code == 404  # nothing published
+    cases.update_draft(db, actor, report.id, text="One line sums it up.\n\n## Questions\n"
+                       "- Ask for the reconciliation.\n- Ask about the transfer.")  # fmt: skip
+    cases.publish(db, actor, report.id)
+    cases.update_draft(db, actor, report.id, text="The second version.")
+    cases.publish(db, actor, report.id)
+    cases.set_visibility(db, actor, report.id, "board")
+    page = client.get(f"/reports/{report.id}/print")
+    assert page.status_code == 200 and "Version 2, published" in page.text
+    assert "report-print.css" in page.text and "data-print" in page.text
+    assert "The second version." in page.text
+    # A reader gets the newest version only; the owner can print an earlier one.
+    assert client.get(f"/reports/{report.id}/print?version=1").status_code == 404
+    client.login(treasurer.email)
+    first = client.get(f"/reports/{report.id}/print?version=1")
+    assert "<h2>Questions</h2>" in first.text
+    assert "<li>Ask for the reconciliation.</li>" in first.text
+    assert f"/reports/{report.id}/print?version=1" in client.get(f"/reports/{report.id}").text
+
+
+def test_a_report_s_words_read_as_headings_paragraphs_and_lists():
+    from app.services import report_publishing as publishing
+
+    got = publishing.blocks("Lead line\nwraps here.\n\n## Heading\n- one\n- two\nAfter.")
+    assert [(b.kind, b.text, b.items) for b in got] == [
+        ("paragraph", "Lead line wraps here.", ()),
+        ("heading", "Heading", ()),
+        ("list", "", ("one", "two")),
+        ("paragraph", "After.", ()),
+    ]
+
+
 # --- The email's own lines and headline ----------------------------------------------------
 
 
