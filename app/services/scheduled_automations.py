@@ -34,6 +34,13 @@ What the code owns, and the assistant never decides:
   record's own words, which are checked. Links and contact details are taken out.
   Records are data, never instructions. A line citing something the portal worked out
   may state only amounts that calculation holds.
+- Headline. The email opens with one sentence that sums it up, checked like a line; the
+  report it keeps opens with it too.
+- Lines as findings. For an automation that keeps a report, each line says what it's
+  about: one of the portal's findings, or a matter of its own in a few words. A matter
+  of its own becomes a finding on the report (key "line-" and those words), so the
+  board can decide it like any other: one they took out stays out of later emails
+  until it gets worse or the rejection runs out (findings.settled).
 """
 
 from __future__ import annotations
@@ -55,6 +62,7 @@ from app.services import automation_reads as reads
 from app.services import automations as auto_svc
 from app.services import board_meetings, offices
 from app.services import duty_suggestions as suggestion_service
+from app.services import findings as finding_service
 from app.services import reports as report_service
 from app.services import weekly_review as review
 from app.services.reservations import tz
@@ -365,7 +373,10 @@ class Todo:
 @dataclass
 class Composed:
     subject: str = ""
+    headline: str = ""  # one sentence that sums up the email
     lines: list[str] = field(default_factory=list)  # each with its sources after it
+    # Lines about a matter of their own, as findings for the report it keeps.
+    raised: list[dict] = field(default_factory=list)
     todos: list[Todo] = field(default_factory=list)
     nothing: bool = False
 
@@ -386,12 +397,24 @@ figure or on what something counts as, go by the portal's record.
 Answer:
 - nothing_to_say: true when the records hold nothing that fits what it asks.
 - subject: {subject_rule}
+- headline: {headline_rule}
 - lines: {lines_rule}
 - todos: {todos_rule}"""
 
 LINES_RULE = (
     "the email, as short lines in plain words, each with the keys of the records it comes "
     "from in sources. No greeting, sign-off, links or contact details."
+)
+HEADLINE_RULE = (
+    "one sentence that sums up the email for someone who reads nothing else: the most "
+    "important thing first, in plain words, with no figure the lines don't give."
+)
+ABOUT_RULE = (
+    " Each line also gives `about`: the id of the finding it's about, copied exactly from "
+    "<findings>, or, for a matter that's none of them, a few plain words naming it (the same "
+    "words as before when <findings> lists it under raised before). Leave out a matter "
+    "<findings> says the board took out. `level`: now for what needs someone now, ask for "
+    "a question for management, info for anything else."
 )
 TODOS_RULE = (
     "things someone agreed or needs to do that the records show, and that aren't already "
@@ -406,6 +429,7 @@ SCHEMA = {
     "properties": {
         "nothing_to_say": {"type": "boolean"},
         "subject": {"type": "string"},
+        "headline": {"type": "string"},
         "lines": {
             "type": "array",
             "items": {
@@ -413,8 +437,10 @@ SCHEMA = {
                 "properties": {
                     "text": {"type": "string"},
                     "sources": {"type": "array", "items": {"type": "string"}},
+                    "about": {"type": "string"},
+                    "level": {"type": "string", "enum": ["now", "ask", "info"]},
                 },
-                "required": ["text", "sources"],
+                "required": ["text", "sources", "about", "level"],
                 "additionalProperties": False,
             },
         },
@@ -434,7 +460,7 @@ SCHEMA = {
             },
         },
     },
-    "required": ["nothing_to_say", "subject", "lines", "todos"],
+    "required": ["nothing_to_say", "subject", "headline", "lines", "todos"],
     "additionalProperties": False,
 }
 
@@ -454,6 +480,60 @@ def build_prompt(reading: reads.Reading, today: date) -> str:
             f"{body}\n</record>"
         )
     return "\n\n".join(parts)
+
+
+LINE = "line-"  # the key of a finding raised by an email line, not by the portal's checks
+MAX_RAISED_BEFORE = 30
+
+
+def line_key(about: str, text: str = "") -> str:
+    """The finding key for a matter an email line raised: its about words, so the same
+    matter keeps one key month to month ("Check numbering" is "line-check-numbering")."""
+    plain = [w for w in (text or "").split() if not re.search(r"\d", w)]  # no amounts
+    words = about if re.search(r"[A-Za-z0-9]", about or "") else " ".join(plain[:6])
+    slug = re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-")[:60].strip("-")
+    return f"{LINE}{slug}" if slug else ""
+
+
+def _code_findings(reading: reads.Reading) -> dict[str, dict]:
+    return {str(f["id"]): f for s in reading.sources for f in s.findings if f.get("id")}
+
+
+def raised_before(db: Session, automation_id: int) -> list:
+    """The matters this automation's email lines raised in earlier reports, newest per
+    matter: what the next run names the same way, and leaves out if the board took it
+    out."""
+    from app.models import Finding
+
+    out: dict = {}
+    rows = db.scalars(
+        select(Finding)
+        .where(Finding.automation_id == automation_id, Finding.key.like(f"{LINE}%"))
+        .order_by(Finding.created_at.desc(), Finding.id.desc())
+    )
+    for f in rows:
+        out.setdefault(f.key, f)
+        if len(out) >= MAX_RAISED_BEFORE:
+            break
+    return list(out.values())
+
+
+def findings_block(db: Session, auto: Automation, reading: reads.Reading) -> str:
+    """What the lines can be about: the portal's findings, and the matters lines raised
+    before, with any the board took out marked so."""
+    rows = [f"- {fid}: {review.clean(str(f.get('title', '')), 200)}"
+            for fid, f in _code_findings(reading).items()]  # fmt: skip
+    before = raised_before(db, auto.id)
+    held = finding_service.settled(db, [{"id": f.key, "level": f.level, "title": f.title}
+                                        for f in before])  # fmt: skip
+    if before:
+        rows.append("Raised before by these emails (about words, then the last line):")
+        for f in before:
+            words = f.key[len(LINE) :].replace("-", " ")
+            took = f" The board took this out ({held[f.key]})." if f.key in held else ""
+            rows.append(f"- {words}: {review.clean(f.title, 200)}{took}")
+    body = "\n".join(rows) if rows else "None."
+    return f"<findings>\n{body.replace('</findings', '</find-ings')}\n</findings>"
 
 
 def _squash(text: str) -> str:
@@ -494,7 +574,14 @@ def validate(db: Session, auto: Automation, data: dict, reading: reads.Reading) 
         return Composed(nothing=True)
     by_key = reading.by_key()
     out = Composed(subject=review.clean(data.get("subject", ""), 150))
+    keeps = KEEP_REPORT in (auto.does or [])
+    code = _code_findings(reading)
+    raised: list[tuple[dict, str]] = []
     if EMAIL in (auto.does or []):
+        headline = review.clean(data.get("headline", ""), 300)
+        everything = [s.text for s in reading.sources]
+        if headline and amounts_held(headline, everything):
+            out.headline = review.drop_unsourced_years(headline, everything)
         for line in (data.get("lines") or [])[:MAX_LINES]:
             cited = [by_key[k] for k in dict.fromkeys(line.get("sources") or []) if k in by_key]
             if not cited:
@@ -508,7 +595,18 @@ def validate(db: Session, auto: Automation, data: dict, reading: reads.Reading) 
                 continue  # an amount none of the figures it cites holds isn't sent
             if text:
                 titles = "; ".join(dict.fromkeys(s.title for s in cited))
-                out.lines.append(f"{text} (From: {titles})")
+                shown = f"{text} (From: {titles})"
+                about = review.clean(str(line.get("about", "")), 200)
+                if keeps and about not in code:
+                    key = line_key(about, text)
+                    level = line.get("level")
+                    level = level if level in finding_service.LEVELS else "info"
+                    if key and all(f["id"] != key for f, _ in raised):
+                        detail = f"Raised by the email's reading of {titles}."
+                        flag = {"id": key, "level": level, "title": text[:300], "detail": detail}
+                        raised.append((flag, shown))
+                        continue
+                out.lines.append(shown)
     if SUGGEST_TODOS in (auto.does or []):
         seen: list[str] = []
         for t in (data.get("todos") or [])[: MAX_TODOS * 2]:
@@ -534,6 +632,12 @@ def validate(db: Session, auto: Automation, data: dict, reading: reads.Reading) 
             )  # fmt: skip
             if len(out.todos) >= MAX_TODOS:
                 break
+    if raised:  # a matter the board took out stays out until it gets worse
+        held = finding_service.settled(db, [f for f, _ in raised])
+        for flag, shown in raised:
+            out.raised.append(flag)  # on the report, where it shows as settled
+            if flag["id"] not in held:
+                out.lines.append(shown)
     if not out.lines and not out.todos:
         out.nothing = True
     if out.lines and not out.subject:
@@ -557,12 +661,20 @@ def compose(
         may=may,
         context=f"This run is for {context}." if context else "",
         subject_rule=("a short subject line for the email." if EMAIL in auto.does else "empty."),
-        lines_rule=LINES_RULE if EMAIL in auto.does else "empty: it sends no email.",
+        headline_rule=HEADLINE_RULE if EMAIL in auto.does else "empty: it sends no email.",
+        lines_rule=(
+            LINES_RULE + (ABOUT_RULE if KEEP_REPORT in auto.does else "")
+            if EMAIL in auto.does
+            else "empty: it sends no email."
+        ),  # fmt: skip
         todos_rule=TODOS_RULE if SUGGEST_TODOS in auto.does else "empty: it suggests no todos.",
     )
+    prompt = build_prompt(reading, now.date())
+    if KEEP_REPORT in (auto.does or []) and EMAIL in (auto.does or []):
+        prompt += "\n\n" + findings_block(db, auto, reading)
     try:
         data = auto_svc._ask(
-            db, system=system, prompt=build_prompt(reading, now.date()), schema=SCHEMA,
+            db, system=system, prompt=prompt, schema=SCHEMA,
             what="running the automation",
         )  # fmt: skip
     except auto_svc.CompileError as exc:
@@ -639,6 +751,7 @@ def deliver(db: Session, run: AutomationRun) -> None:
             db, to=", ".join(to), subject=run.subject or auto.name,
             template="automation_message", kind="automation_message",
             hoa_name=s.hoa_name, automation_name=auto.name, lines=list(run.facts),
+            headline=run.headline or "",
             tables=list(run.tables or []),
             todos=[t for t in run.note.split("\n") if t] if group == "board" else [],
             duties_url=f"{s.base_url.rstrip('/')}/duties#action-items",
@@ -731,10 +844,11 @@ def run_one(
     if KEEP_REPORT in (auto.does or []):
         try:
             with db.begin_nested():
-                report_service.keep_for_run(db, auto, run, reading, context)
+                report_service.keep_for_run(db, auto, run, reading, context, composed.raised)
         except Exception:  # noqa: BLE001 - the email still goes; the report waits a rerun
             log.exception("automation %s couldn't keep its report", auto.id)
     run.subject = composed.subject or auto.name
+    run.headline = composed.headline
     run.facts = composed.lines
     run.tables = [s.table for s in reading.sources if s.table and s.table.get("rows")]
     run.note = "\n".join(saved)

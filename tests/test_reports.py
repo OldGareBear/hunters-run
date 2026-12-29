@@ -888,3 +888,84 @@ def test_a_report_s_words_read_as_headings_paragraphs_and_lists():
         ("list", "", ("one", "two")),
         ("paragraph", "After.", ()),
     ]
+
+
+# --- The email's own lines and headline ----------------------------------------------------
+
+
+def _month(db, auto, data, key, context):
+    """A run's email lines checked against what it read, then its report kept."""
+    flags = [_flag("over-Insurance", "info", "Insurance is $4,210.00 over its budget")]
+    reading = reads.Reading(
+        Role.BOARD,
+        [reads.Source("r1", "budget_check", "Budget", "Insurance $4,210.00 over. "
+                      "Check 10 is out of sequence with checks 156-161.", findings=flags)],
+    )  # fmt: skip
+    composed = sched.validate(db, auto, data, reading)
+    run = AutomationRun(automation_id=auto.id, message_key=key, status="checking")
+    db.add(run)
+    db.flush()
+    run.headline, run.facts = composed.headline, composed.lines
+    report = report_service.keep_for_run(db, auto, run, reading, context, composed.raised)
+    db.commit()
+    return composed, report, reading
+
+
+def _answer(headline="Insurance is over budget, and one check is out of sequence."):
+    return {
+        "nothing_to_say": False, "subject": "November", "headline": headline, "todos": [],
+        "lines": [
+            {"text": "Insurance is $4,210.00 over its budget.", "sources": ["r1"],
+             "about": "over-Insurance", "level": "info"},
+            {"text": "Check 10 is out of sequence with checks 156-161.", "sources": ["r1"],
+             "about": "Check numbering", "level": "ask"},
+        ],
+    }  # fmt: skip
+
+
+def test_an_email_line_of_its_own_is_a_finding_the_board_can_take_out(db, treasurer):
+    auto = _automation(db)
+    composed, report, _ = _month(db, auto, _answer(), "report:financial:2026-10-31", "October")
+    assert composed.headline == "Insurance is over budget, and one check is out of sequence."
+    assert len(composed.lines) == 2
+    found = _by_key(report)
+    assert set(found) == {"over-Insurance", "line-check-numbering"}  # one each, no repeat
+    line = found["line-check-numbering"]
+    assert line.level == "ask" and "Raised by the email's reading of Budget" in line.detail
+    _reject(db, line, treasurer)
+    # Next month the email names it the same way, sees it was taken out, and leaves it out.
+    composed, november, reading = _month(db, auto, _answer(), NOV, "November")
+    assert composed.lines == ["Insurance is $4,210.00 over its budget. (From: Budget)"]
+    assert _by_key(november)["line-check-numbering"].state == "rejected"
+    block = sched.findings_block(db, auto, reading)
+    assert "- over-Insurance: Insurance is $4,210.00 over its budget" in block
+    assert "- check numbering: Check 10 is out of sequence" in block
+    assert "The board took this out (Not worth raising)." in block
+
+
+def test_the_email_and_the_report_open_with_the_headline(db, treasurer):
+    from app.models import EmailMessage
+    from app.services import report_publishing as publishing
+    from app.services import report_writing as writing
+
+    auto = _automation(db)
+    _, report, _ = _month(db, auto, _answer(), "report:financial:2026-10-31", "October")
+    run = db.get(AutomationRun, report.run_id)
+    run.automation = auto
+    sched.deliver(db, run)
+    db.commit()
+    mail = db.scalar(select(EmailMessage).where(EmailMessage.kind == "automation_message"))
+    first = mail.text_body.split("Insurance is over budget, and one check")[0]
+    assert "Insurance is $4,210.00" not in first  # the headline comes before the lines
+    assert "Headline: Insurance is over budget, and one check" in writing.outline(db, report)
+    assert publishing.build_draft(db, report).split("\n\n")[1].startswith("Insurance is over")
+    # A headline with a figure nothing it read holds isn't kept.
+    composed, _, _ = _month(db, auto, _answer("Insurance is $9,999.00 over."), NOV, "November")
+    assert composed.headline == "" and composed.lines
+
+
+def test_the_line_key_is_the_matter_s_words():
+    assert sched.line_key("Check numbering") == "line-check-numbering"
+    assert sched.line_key("", "Petty cash is $5,313.38, unusually large") == (
+        "line-petty-cash-is-unusually-large"
+    )
