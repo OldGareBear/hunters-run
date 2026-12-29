@@ -1611,3 +1611,61 @@ def test_an_empty_budget_reading_is_tried_again_then_said_not_skipped(db, monkey
     flag = next(f for f in flags if f["id"] == "budget-read")
     assert "couldn't read the adopted budget" in flag["title"] and figures["budget_unread"]
     assert not any(f["id"] == "their-budget" for f in flags)
+
+
+def test_one_report_line_for_two_budget_lines_is_held_to_both_together():
+    """PLI books gas and electric together as UTILITIES E&G: against Gas alone it reads as
+    far over budget; against Gas + Electric it's on budget."""
+    budget = {
+        "year": 2026,
+        "title": "2027 Final Budget",
+        "lines": [
+            {"name": "Gas", "section": "Operating", "kind": "expense", "annual": 4_000.0},
+            {"name": "Electric", "section": "Operating", "kind": "expense", "annual": 5_000.0},
+        ],
+        "map": {
+            "UTILITIES E&G": "Gas",
+            "UTILITIES - ELECTRIC": "Electric",
+            "UTILITIES - GAS": "Gas",
+        },
+        "groups": [["Gas", "Electric"]],
+        "totals": {},
+    }
+
+    def line(name, ytd):
+        return {"name": name, "kind": "expense", "ytd_actual": ytd, "annual_budget": 0.0}
+
+    lines = [
+        line("UTILITIES E&G", 11_332.59),
+        line("UTILITIES - ELECTRIC", -2_440.66),
+        line("UTILITIES - GAS", 0.0),
+    ]
+    figures, flags = checks.review([_statement(11, lines=lines)], budget, [], checks.Knobs())
+    row = next(r for r in figures["budget_lines"] if r["name"] == "Gas + Electric")
+    assert row["annual"] == 9_000.0 and row["ytd_actual"] == 8_891.93 and row["status"] == "ok"
+    assert not any(f["id"].startswith("over-") for f in flags)
+
+
+def test_income_that_fits_no_budget_line_isnt_called_spending():
+    lines = [{"name": "LATE CHARGES & NSF", "kind": "income", "ytd_actual": 2_000.0}]
+    _, flags = checks.review([_statement(11, lines=lines)], BUDGET, [], checks.Knobs())
+    ids = {f["id"]: f for f in flags}
+    assert ids["unmapped-income"]["title"].startswith("Income that fits no line")
+    assert "unmapped" not in ids
+
+
+def test_a_report_line_s_also_budget_lines_become_a_group():
+    text = "Gas 4,000.00\nElectric 5,000.00"
+    data = {
+        "column": "Approved Budget 2026",
+        "lines": [
+            {"name": "Gas", "section": "Operating", "kind": "expense", "annual": 4000},
+            {"name": "Electric", "section": "Operating", "kind": "expense", "annual": 5000},
+        ],
+        "map": [
+            {"report_line": "UTILITIES E&G", "budget_line": "Gas", "also": ["Electric", "Nope"]}
+        ],
+        "totals": {},
+    }
+    b = assistant.clean_budget(data, text, 2026, [{"name": "UTILITIES E&G", "kind": "expense"}])
+    assert b["groups"] == [["Gas", "Electric"]]
