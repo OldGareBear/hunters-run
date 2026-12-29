@@ -86,6 +86,16 @@ STEPS = (
         "People page",
     ),
     Step(
+        "budget",
+        "Your budget",
+        "Where's your adopted budget, and when does your fiscal year start?",
+        "Add it on the Documents page. The portal drafts how to read it (which column is "
+        "which year, what each line is, what's paid from reserves), and a board member "
+        "checks and confirms it, so the monthly finance review reads it right every time.",
+        "/reading-guides",
+        "Reading guides page",
+    ),
+    Step(
         "amenities",
         "Shared spaces",
         "Which shared spaces do you have, and can people book them?",

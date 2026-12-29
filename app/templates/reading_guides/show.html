@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ g.title }}{% endblock %}
+{% block content %}
+<p class="muted small"><a href="/reading-guides">Reading guides</a></p>
+<h1>{{ g.title }}</h1>
+<p class="muted">{{ g.kind_words }} · version {{ g.version }} · {{ g.status }}{% if g.confirmed_by %} · confirmed by {{ g.confirmed_by }}{% endif %}{% if g.replaced_by_id %} · replaced by <a href="/reading-guides/{{ g.replaced_by_id }}">a newer version</a>{% endif %}</p>
+{% if g.status == "drafting" %}
+<section class="card"><p>The portal is drafting how to read this budget. It takes a minute or two; refresh to see it.</p></section>
+{% elif g.status == "failed" %}
+<section class="card"><p>The draft didn't finish: {{ g.error }}</p><p class="muted">You can draft it again from the <a href="/reading-guides">Reading guides page</a>.</p></section>
+{% else %}
+{% if g.problems %}
+<section class="card" id="problems">
+  <h2>{{ g.problems|length }} to check</h2>
+  <ul>{% for p in g.problems %}<li>{{ p.text }}</li>{% endfor %}</ul>
+</section>
+{% else %}
+<section class="card"><p>Every figure is printed in the budget, and the lines add up to each total it prints.</p></section>
+{% endif %}
+<form method="post" action="/reading-guides/{{ g.id }}" data-busy="Saving…">{{ csrf_input(request) }}
+<section class="card">
+  <h2>Columns</h2>
+  <p class="muted small">Which year each column is for, and which columns hold the budget.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Heading</th><th>Year</th><th>What it is</th></tr>
+    {% for c in g.columns %}
+    <tr><td>{{ c.heading }}</td>
+      <td><input name="col-{{ loop.index0 }}-year" aria-label="Year for {{ c.heading }}" value="{{ c.year or '' }}" size="5"></td>
+      <td><select name="col-{{ loop.index0 }}-role" aria-label="What {{ c.heading }} is">{% for r in g.column_roles %}<option value="{{ r }}" {% if r == c.role %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></td></tr>
+    {% endfor %}
+  </table></div>
+</section>
+<section class="card">
+  <h2>Lines</h2>
+  <div class="table-scroll"><table>
+    <tr><th>Section</th><th>Line</th><th>Kind</th>{% for h in g.budget_columns %}<th>{{ h }}</th>{% endfor %}<th>Page</th><th>Take out</th></tr>
+    {% for ln in g.lines %}
+    <tr title="{{ ln.row }}">
+      <td><input name="line-{{ ln.id }}-section" aria-label="Section of {{ ln.name }}" value="{{ ln.section }}" size="14"></td>
+      <td><input name="line-{{ ln.id }}-name" aria-label="Name of {{ ln.name }}" value="{{ ln.name }}" size="24"></td>
+      <td><select name="line-{{ ln.id }}-kind" aria-label="Kind of {{ ln.name }}">{% for k, words in g.line_kinds.items() %}<option value="{{ k }}" {% if k == ln.kind %}selected{% endif %}>{{ words }}</option>{% endfor %}</select></td>
+      {% for h in g.budget_columns %}<td><input name="line-{{ ln.id }}-amt-{{ loop.index0 }}" aria-label="{{ ln.name }}, {{ h }}" value="{{ '%.2f'|format(ln.amounts[h]) if h in ln.amounts else '' }}" size="10"></td>{% endfor %}
+      <td class="muted small">{{ ln.page or "" }}</td>
+      <td><input type="checkbox" name="line-{{ ln.id }}-remove" value="1" aria-label="Take out {{ ln.name }}"></td>
+    </tr>
+    {% endfor %}
+    <tr><td><input name="new-section" placeholder="Section" aria-label="Section of the new line" size="14"></td><td><input name="new-name" placeholder="Add a line" aria-label="Name of the new line" size="24"></td>
+      <td><select name="new-kind" aria-label="Kind of the new line">{% for k, words in g.line_kinds.items() %}<option value="{{ k }}">{{ words }}</option>{% endfor %}</select></td><td colspan="{{ g.budget_columns|length + 2 }}" class="muted small">Amounts after you add it</td></tr>
+  </table></div>
+</section>
+<section class="card">
+  <h2>Totals it prints</h2>
+  <div class="table-scroll"><table>
+    <tr><th>Total</th><th>What it totals</th><th>Section</th>{% for h in g.budget_columns %}<th>{{ h }}</th>{% endfor %}<th>Take out</th></tr>
+    {% for t in g.totals %}
+    <tr>
+      <td><input name="total-{{ t.id }}-name" aria-label="Name of {{ t.name }}" value="{{ t.name }}" size="24"></td>
+      <td><select name="total-{{ t.id }}-kind" aria-label="What {{ t.name }} totals">{% for k, words in g.total_kinds.items() %}<option value="{{ k }}" {% if k == t.kind %}selected{% endif %}>{{ words }}</option>{% endfor %}</select></td>
+      <td><input name="total-{{ t.id }}-section" aria-label="Section of {{ t.name }}" value="{{ t.section }}" size="14"></td>
+      {% for h in g.budget_columns %}<td><input name="total-{{ t.id }}-amt-{{ loop.index0 }}" aria-label="{{ t.name }}, {{ h }}" value="{{ '%.2f'|format(t.amounts[h]) if h in t.amounts else '' }}" size="10"></td>{% endfor %}
+      <td><input type="checkbox" name="total-{{ t.id }}-remove" value="1" aria-label="Take out {{ t.name }}"></td>
+    </tr>
+    {% endfor %}
+  </table></div>
+</section>
+<section class="card">
+  <h2>How to read it</h2>
+  <p class="muted small">One note a line: what a treasurer needs to read this budget the same way every time.</p>
+  <textarea name="notes" rows="6" cols="80" aria-label="Notes on how to read it">{{ g.notes|join("\n") }}</textarea>
+</section>
+<button class="big-primary">{{ "Save as a new version" if g.status == "confirmed" else "Save changes" }}</button>
+</form>
+{% if g.status == "draft" %}
+<section class="card">
+  <form method="post" action="/reading-guides/{{ g.id }}/confirm" data-busy="Confirming…">{{ csrf_input(request) }}
+    {% if g.problems %}<label><input type="checkbox" name="anyway" value="1"> Confirm though {{ g.problems|length }} thing(s) don't check out</label>{% endif %}
+    <button class="big-primary">Confirm this reading</button>
+  </form>
+  <p class="muted small">From then on the monthly finance review reads the budget this way, for each year marked above.</p>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

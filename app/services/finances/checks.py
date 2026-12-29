@@ -801,6 +801,19 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             )
 
     # The budget, mapped by us.
+    if budget and budget.get("source") == "document" and budget.get("lines"):
+        f["budget_source"] = "document"
+        _flag(
+            flags,
+            "budget-guide",
+            "info",
+            "The budget was read from its document this month, not a confirmed reading guide",
+            "A reading the board hasn't confirmed can come out differently next month. "
+            "Confirm how to read the adopted budget on the Reading guides page, and every "
+            "month will read it the same way.",
+        )
+    elif budget and budget.get("source") == "guide":
+        f["budget_source"] = "guide"
     if budget and budget.get("unread"):
         f["budget_unread"] = True
         _flag(

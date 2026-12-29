@@ -49,7 +49,16 @@ _FLAG_READS = (
     (CASH, ("rec-", "norec", "neg-", "fees-", "runway", "bank-", "deposits-")),
     (
         BUDGET,
-        ("over-", "ahead-", "behind-", "unbudgeted-", "unmapped", "their-budget", "budget-read"),
+        (
+            "over-",
+            "ahead-",
+            "behind-",
+            "unbudgeted-",
+            "unmapped",
+            "their-budget",
+            "budget-read",
+            "budget-guide",
+        ),
     ),
     (PAYMENTS, ("approvals", "dup-", "missing-")),
     (RESERVES, ("reserve-", "arrears", "stuck-", "transfer-")),
@@ -189,9 +198,14 @@ def _budget(figures: dict, flags: list[dict]) -> Read:
             calculated=True,
             findings=flags,
         )
+    read = (
+        "as the board confirmed it in its reading guide"
+        if figures.get("budget_source") == "guide"
+        else "read from the budget document; the board hasn't confirmed a reading guide yet"
+    )
     head = [
-        f"Against the adopted budget ({title}), for the {figures.get('months_covered')} months "
-        f"the manager's books cover this year."
+        f"Against the adopted budget ({title}, {read}), for the "
+        f"{figures.get('months_covered')} months the manager's books cover this year."
     ]
     for kind, label in (("income", "Income"), ("expense", "Spending")):
         k = figures.get(kind)

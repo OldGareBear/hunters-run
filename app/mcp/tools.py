@@ -26,6 +26,7 @@ from app.usecases import (
     duties,
     hunter,
     polls,
+    reading_guides,
     reports,
     reservations,
     weekly_review,
@@ -397,6 +398,60 @@ def _revise_report(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str,
         "report_id": report_id,
         "write_up": "\n\n".join(text for text, _ in view.blocks),
     }
+
+
+def _reading_guides(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "guides": plain(reading_guides.list_guides(db, actor)),
+        "budget_documents": plain(reading_guides.budget_documents(db, actor)),
+    }
+
+
+def _reading_guide(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    return plain(reading_guides.get_guide(db, actor, _int(args, "guide_id")))
+
+
+def _draft_reading_guide(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    done = reading_guides.draft(db, actor, _int(args, "document_id"))
+    return {"message": done.message, "guide_id": done.id}
+
+
+def _guide_change(raw: Any) -> reading_guides.Change:
+    if not isinstance(raw, dict):
+        raise UseCaseError("Each change is an object.")
+    amount, notes = raw.get("amount"), raw.get("notes")
+    try:
+        return reading_guides.Change(
+            what=str(raw.get("what", "")),
+            id=str(raw.get("id", "")),
+            heading=str(raw.get("heading", "")),
+            year=int(raw["year"]) if raw.get("year") is not None else None,
+            role=str(raw.get("role", "")),
+            name=str(raw["name"]) if raw.get("name") is not None else None,
+            section=str(raw["section"]) if raw.get("section") is not None else None,
+            kind=str(raw.get("kind", "")),
+            column=str(raw.get("column", "")),
+            amount=float(amount) if amount is not None else None,
+            remove=bool(raw.get("remove", False)),
+            notes=tuple(str(n) for n in notes) if isinstance(notes, list) else None,
+        )
+    except (TypeError, ValueError):
+        raise UseCaseError("A change has a value of the wrong type.") from None
+
+
+def _edit_reading_guide(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    raw = args.get("changes")
+    if not isinstance(raw, list):
+        raise UseCaseError("changes is a list.")
+    done = reading_guides.edit(db, actor, _int(args, "guide_id"), [_guide_change(c) for c in raw])
+    view = reading_guides.get_guide(db, actor, done.id)
+    return {"message": done.message, "guide_id": done.id, "problems": plain(view.problems)}
+
+
+def _confirm_reading_guide(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    anyway = _bool(args, "anyway") if "anyway" in args else False
+    done = reading_guides.confirm(db, actor, _int(args, "guide_id"), anyway=anyway)
+    return {"message": done.message, "guide_id": done.id}
 
 
 _NOTE: dict[str, Any] = {
@@ -989,6 +1044,91 @@ TOOLS: tuple[Tool, ...] = (
         scope=WRITE,
         consent="run the weekly review to see what it would send, saving the action items "
         "it finds, and email you a copy",
+    ),
+    Tool(
+        name="list_reading_guides",
+        title="Reading guides",
+        description=(
+            "How the portal reads the HOA's adopted budget, recorded once and confirmed by "
+            "the board so every month reads it the same way: each guide's id for "
+            "get_reading_guide, its status (drafting, draft, confirmed, replaced, failed), "
+            "the years it covers and how many things don't check out; and the board's "
+            "budget documents a guide can be drafted from (draft_reading_guide)."
+        ),
+        run=_reading_guides,
+        allowed=_can(Perm.READING_GUIDES),
+    ),
+    Tool(
+        name="get_reading_guide",
+        title="A reading guide",
+        description=(
+            "One reading guide: its columns (each heading, the year it's for and whether "
+            "it's a budget), its lines (id, section, name, kind: income, expense, reserve "
+            "or capital, amounts by column heading, the page and row it came from), the "
+            "totals the budget prints (id, kind, amounts), the notes on how to read it, and "
+            "the problems the portal's checks found: a figure the document doesn't print, "
+            "or lines that don't add up to a printed total."
+        ),
+        run=_reading_guide,
+        properties={"guide_id": {"type": "integer"}},
+        required=("guide_id",),
+        allowed=_can(Perm.READING_GUIDES),
+    ),
+    Tool(
+        name="draft_reading_guide",
+        title="Draft a reading guide",
+        description=(
+            "Have the portal draft how to read one of the board's budget documents "
+            "(document_id from list_reading_guides). A stronger model drafts it in the "
+            "background in a minute or two; it stays a draft until the board confirms it, "
+            "and nothing reads it before then. Tell the person which document, and get "
+            "their yes, first."
+        ),
+        run=_draft_reading_guide,
+        properties={"document_id": {"type": "integer"}},
+        required=("document_id",),
+        allowed=_can(Perm.READING_GUIDES),
+        scope=WRITE,
+        consent="draft how the portal reads the HOA's budget documents",
+    ),
+    Tool(
+        name="edit_reading_guide",
+        title="Change a reading guide",
+        description=(
+            "Change a reading guide. Each change: what column (heading; year, role), line "
+            "(id; name, section, kind, column + amount, remove), total (id; kind, section, "
+            "column + amount, remove), add_line (name, section, kind, column + amount) or "
+            "notes (notes, the whole list). A confirmed guide's change becomes its next "
+            "draft version, confirmed in turn. Comes back with the problems the checks "
+            "still find. Show the person the change, and get their yes, first."
+        ),
+        run=_edit_reading_guide,
+        properties={
+            "guide_id": {"type": "integer"},
+            "changes": {"type": "array", "items": {"type": "object"}},
+        },
+        required=("guide_id", "changes"),
+        allowed=_can(Perm.READING_GUIDES),
+        scope=WRITE,
+        consent="change how the portal reads the HOA's budget",
+    ),
+    Tool(
+        name="confirm_reading_guide",
+        title="Confirm a reading guide",
+        description=(
+            "Confirm a draft reading guide as the board's reading of the budget: the "
+            "monthly finance review reads the budget this way from then on, for each year "
+            "it covers, and it replaces the guide confirmed before for those years. With "
+            "problems still showing, only with anyway true. Show the person the guide and "
+            "what's left to check, and get their yes, first."
+        ),
+        run=_confirm_reading_guide,
+        properties={"guide_id": {"type": "integer"}, "anyway": {"type": "boolean"}},
+        required=("guide_id",),
+        allowed=_can(Perm.READING_GUIDES),
+        scope=WRITE,
+        consent="confirm how the portal reads the HOA's budget",
+        hints={"destructiveHint": True},
     ),
 )
 

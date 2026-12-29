@@ -99,6 +99,9 @@ class Perm(StrEnum):
     # Open the reports automations keep, and decide their findings: only a report's own
     # owner and editors, which app/services/reports.py checks (board and management).
     REPORTS = "reports"
+    # Draft, check and confirm how the portal reads the HOA's budget and the manager's
+    # reports (reading guides). Board only: they're the board's books.
+    READING_GUIDES = "reading_guides"
 
 
 POLICY: dict[Role, frozenset[Perm]] = {
@@ -129,6 +132,7 @@ POLICY: dict[Role, frozenset[Perm]] = {
             Perm.AUTOMATIONS_MANAGE,
             Perm.AUTOMATIONS_APPROVE,
             Perm.REPORTS,
+            Perm.READING_GUIDES,
         }
     ),
     Role.MANAGEMENT: frozenset(

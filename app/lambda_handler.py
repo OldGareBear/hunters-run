@@ -195,6 +195,11 @@ def _community_task(task: str | None, event: dict) -> str:
         result = _finance_report(int(event["report_id"]))
     elif task == "embed":
         result = _embed()
+    elif task == "reading-guide":
+        from app.usecases.reading_guides import _draft_now
+
+        _draft_now(int(event["guide_id"]))
+        result = "drafted"
     elif task == "catch-up":
         aid = event.get("automation_id")
         result = _catch_up(int(aid) if aid else None)

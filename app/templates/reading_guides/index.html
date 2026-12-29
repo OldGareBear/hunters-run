@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Reading guides{% endblock %}
+{% block content %}
+<h1>Reading guides</h1>
+<p class="muted">How the portal reads the HOA's adopted budget, recorded once so every month reads it the same way. The portal drafts a guide from the budget, checks each figure against the document, and a board member fixes what's wrong and confirms it. The monthly finance review reads only a confirmed guide.</p>
+<section class="card">
+  <h2>Guides</h2>
+  {% for g in guides %}
+  <div class="note">
+    <a href="/reading-guides/{{ g.id }}"><strong>{{ g.title }}</strong></a>
+    <div class="muted small">Version {{ g.version }} · {{ g.status }}{% if g.years %} · for {{ g.years|join(", ") }}{% endif %}{% if g.problems %} · {{ g.problems }} to check{% endif %}{% if g.confirmed_by %} · confirmed by {{ g.confirmed_by }}{% endif %}</div>
+  </div>
+  {% else %}
+  <p class="muted">No reading guides yet. Draft one from the adopted budget below.</p>
+  {% endfor %}
+</section>
+<section class="card">
+  <h2>Budgets on the Documents page</h2>
+  {% for d in documents %}
+  <div class="note">
+    <strong>{{ d.title }}</strong>
+    <form method="post" action="/reading-guides/draft" data-busy="Starting…" class="inline">{{ csrf_input(request) }}
+      <input type="hidden" name="document_id" value="{{ d.id }}">
+      <button class="pill-button">{{ "Draft again" if d.guide_id else "Draft how to read it" }}</button>
+    </form>
+  </div>
+  {% else %}
+  <p class="muted">No budget among the board's documents yet. Add the adopted budget on the <a href="/documents">Documents page</a> first.</p>
+  {% endfor %}
+</section>
+{% endblock %}
