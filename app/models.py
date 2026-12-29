@@ -1596,6 +1596,42 @@ class FinanceReview(CommunityOwned, Base):
     created_at: Mapped[datetime] = _ts(default=utcnow)
 
 
+class ReadingGuide(CommunityOwned, Base):
+    """How to read one kind of the HOA's documents, recorded once and confirmed by the
+    board, so every month reads it the same way instead of guessing again
+    (app/services/reading_guides.py). A model drafts it from a document; a board member
+    checks it, edits it and confirms it. A change to a confirmed guide is a new version,
+    confirmed in turn; the one it replaces points at it."""
+
+    __tablename__ = "reading_guides"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40))  # what it reads: "budget", say
+    title: Mapped[str] = mapped_column(String(300), default="")
+    document_id: Mapped[int | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="SET NULL"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    # drafting, draft, confirmed, replaced or failed
+    status: Mapped[str] = mapped_column(String(20), default="drafting")
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    problems: Mapped[list] = mapped_column(JSON, default=list)  # what code's checks found
+    error: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(64), default="")
+    cost_micros: Mapped[int] = mapped_column(Integer, default=0)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    confirmed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    confirmed_at: Mapped[datetime | None] = _ts(nullable=True)
+    replaced_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("reading_guides.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = _ts(default=utcnow)
+    updated_at: Mapped[datetime] = _ts(default=utcnow)
+
+    document: Mapped[Document | None] = relationship()
+    confirmed_by: Mapped[User | None] = relationship(foreign_keys=[confirmed_by_id])
+
+
 class Report(CommunityOwned, Base):
     """A draft an automation keeps for people to work through: its findings, each one
     decided by the report's editors (app/services/reports.py, app/services/findings.py).

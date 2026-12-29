@@ -451,6 +451,9 @@ class Settings(BaseSettings):
     # Each head start is one request, started by a board member; its cost counts toward
     # CHAT_MONTHLY_BUDGET_USD like Hunter's answers.
     helper_model: str = "claude-sonnet-5-5"
+    # The stronger model that drafts a reading guide (app/services/reading_guides.py):
+    # once per document, and the board checks what it drafts.
+    guide_model: str = "claude-opus-5-5"
     helper_max_tokens: int = Field(default=12_000, ge=1000, le=64_000)
     helper_max_chars: int = Field(default=80_000, ge=5_000, le=400_000)
     # Open suggestions are checked again against everything the board can read (email

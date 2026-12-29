@@ -223,6 +223,7 @@ SECURED_BY = (
     "0057_reports_and_findings",
     "0060_report_publishing",
     "0062_finding_context",
+    "0067_reading_guides",
 )
 
 

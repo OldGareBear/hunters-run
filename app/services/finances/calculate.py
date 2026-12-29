@@ -28,6 +28,7 @@ from app.models import (
     InboundEmail,
     as_utc,
 )
+from app.services import reading_guides
 from app.services.finances import assistant, checks, reports
 
 log = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ log = logging.getLogger(__name__)
 APPROVAL_DAYS = 200
 # Raise when the calculations change, so a month already worked out is worked out again
 # (its next run reads the new figures; a run already sent isn't sent again by this).
-CALC_VERSION = 9
+CALC_VERSION = 10
 
 
 knobs = reports.knobs  # one place reads the review's settings
@@ -58,8 +59,13 @@ def map_budget(db: Session, latest: dict, year: int, model) -> tuple[dict | None
     that comes back with no lines is tried once more; if it's still empty the budget is
     returned marked unread, so the review says it couldn't compare rather than that there
     is no budget."""
+    if not latest.get("lines"):
+        return None, 0
+    guided = reading_guides.budget_for(db, year)
+    if guided is not None:
+        return _map_to_guide(db, latest, guided, model)
     found = adopted_budget(db)
-    if found is None or not latest.get("lines"):
+    if found is None:
         return None, 0
     title, text = found
     cost = 0
@@ -84,9 +90,40 @@ def map_budget(db: Session, latest: dict, year: int, model) -> tuple[dict | None
             sorted(budget.get("totals", {})),
         )
         if budget["lines"]:
-            budget["title"] = title
+            budget["title"], budget["source"] = title, "document"
             return budget, cost
     return {"year": year, "title": title, "lines": [], "map": {}, "unread": True}, cost
+
+
+def _map_to_guide(db: Session, latest: dict, guided: dict, model) -> tuple[dict, int]:
+    """The confirmed budget's lines, as the board confirmed them, with the manager's
+    report lines matched to them. Only the matching is the model's: it reads the
+    confirmed lines, never the budget document."""
+    text = reading_guides.as_text(guided)
+    year = guided["year"]
+    reply = model.ask(
+        model=reports._model_name(),
+        system=assistant.BUDGET_PROMPT.format(year=year),
+        prompt=assistant.budget_prompt(text, guided["title"], latest["lines"]),
+        schema=assistant.budget_schema(),
+        max_tokens=16_000,
+    )
+    cost = reports._record(db, reply, reports._model_name())
+    data = reply.data if isinstance(reply.data, dict) else {}
+    names = {ln["name"] for ln in guided["lines"]}
+    known = {ln["name"] for ln in latest["lines"]}
+    mapping = {}
+    for pair in data.get("map") or []:
+        r, b = str(pair.get("report_line") or ""), str(pair.get("budget_line") or "")
+        if r in known:
+            mapping[r] = b if b in names else ""
+    log.info(
+        "budget map: confirmed guide %s, %d lines, %d report lines mapped",
+        guided["guide_id"],
+        len(guided["lines"]),
+        sum(1 for v in mapping.values() if v),
+    )
+    return {**guided, "map": mapping}, cost
 
 
 # An approval is a message that asks the board to approve a bill or says it's approved:
@@ -231,10 +268,18 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
     done = db.scalar(select(FinanceReview).where(FinanceReview.period_end == report.period_end))
     held = reports.statements(db)
     reports_held = [f"{r.period_end.isoformat()}:{r.id}" for r, _ in held]
+    k = knobs()
+    end = report.period_end
+    year = checks.fiscal_year_start(end, k.fiscal_start).year
+    if k.fiscal_start != 1 and end.month >= k.fiscal_start:
+        year += 1  # a fiscal year is named for the year it ends in
+    guide = reading_guides.confirmed_for(db, year)
+    guide_id = guide.id if guide is not None else None
     if (
         done is not None
         and (done.figures or {}).get("version") == CALC_VERSION
         and (done.figures or {}).get("reports_held") == reports_held
+        and (done.figures or {}).get("budget_guide") == guide_id  # a newly confirmed guide
         and not (done.figures or {}).get("budget_unread")  # an empty reading is tried again
     ):
         return done  # worked out on the same reports with the same calculations
@@ -242,17 +287,13 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
     if model is None:
         return done
     latest = held[-1][1]
-    k = knobs()
-    end = report.period_end
-    year = checks.fiscal_year_start(end, k.fiscal_start).year
-    if k.fiscal_start != 1 and end.month >= k.fiscal_start:
-        year += 1  # a fiscal year is named for the year it ends in
     budget, cost = map_budget(db, latest, year, model)
     figures, flags = checks.review([s for _, s in held], budget, find_approvals(db, k.threshold), k)
     figures["budget_title"] = (budget or {}).get("title", "")
     figures["threshold"] = k.threshold
     figures["flags"] = flags
     figures["version"] = CALC_VERSION
+    figures["budget_guide"] = guide_id
     figures["reports_held"] = reports_held  # a month that arrives late is worked in
     if done is not None:  # worked out by older calculations: replaced in place
         done.report_id, done.figures = report.id, figures
