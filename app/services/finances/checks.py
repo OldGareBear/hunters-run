@@ -495,6 +495,49 @@ def reserve_rows(rows: list[dict], year_statements: list[dict], knobs: Knobs) ->
         )
 
 
+def grouped(budget: dict | None) -> dict | None:
+    """The budget with the lines one report line covers together (gas and electric billed
+    as one utilities line) joined into one line, so their spending is held to their budget
+    together rather than all against the first."""
+    if not budget or not budget.get("groups"):
+        return budget
+    by_name = {b["name"]: b for b in budget["lines"]}
+    parent: dict[str, str] = {}
+
+    def root(n: str) -> str:
+        while parent.get(n, n) != n:
+            n = parent[n]
+        return n
+
+    for g in budget["groups"]:
+        same = [n for n in g if n in by_name and by_name[n]["kind"] == by_name[g[0]]["kind"]]
+        for n in same[1:]:
+            parent[root(n)] = root(same[0])
+    members: dict[str, list[str]] = defaultdict(list)
+    for b in budget["lines"]:
+        members[root(b["name"])].append(b["name"])
+    joined, lines = {}, []
+    for b in budget["lines"]:
+        names = members[root(b["name"])]
+        if len(names) == 1:
+            lines.append(b)
+        elif b["name"] == names[0]:
+            name = " + ".join(names)
+            parts = [by_name[n] for n in names]
+            lines.append(
+                {
+                    **b,
+                    "name": name,
+                    "annual": round(sum(p.get("annual") or 0 for p in parts), 2),
+                    "found": all(p.get("found", True) for p in parts),
+                }
+            )
+            for n in names:
+                joined[n] = name
+    mapping = {r: joined.get(t, t) for r, t in (budget.get("map") or {}).items()}
+    return {**budget, "lines": lines, "map": mapping, "groups": []}
+
+
 def budget_compare(latest: dict, budget: dict | None) -> dict | None:
     """The adopted budget's totals by kind (its printed totals where it prints them), the
     manager's budget split the same way by the budget line each report line maps to, and
@@ -812,6 +855,7 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
             "for the year, twice, so nothing was compared against it. Run the review again "
             "to try once more.",
         )
+    budget = grouped(budget)
     rows, unmapped = budget_lines(latest, budget, months, knobs)
     reserve_rows(rows, year, knobs)
     f["budget_year"] = budget.get("year") if budget else None
@@ -862,15 +906,24 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
     f["unmapped_prepayments"] = [u for u in unmapped if _is_prepayment(u, prepaid)]
     unmapped = [u for u in unmapped if not _is_prepayment(u, prepaid)]
     f["unmapped"] = unmapped
-    big_unmapped = [u for u in unmapped if abs(u["ytd_actual"]) >= knobs.over_floor]
-    if big_unmapped:
-        _flag(
-            flags,
-            "unmapped",
-            knobs.budget_level,
-            "Spending that fits no line of the adopted budget",
-            "; ".join(f"{u['name']} {money(u['ytd_actual'])}" for u in big_unmapped[:6]),
-        )
+    for kind, fid, title in (
+        ("expense", "unmapped", "Spending that fits no line of the adopted budget"),
+        ("income", "unmapped-income", "Income that fits no line of the adopted budget"),
+    ):
+        big = [
+            u
+            for u in unmapped
+            if (u["kind"] == "income") == (kind == "income")
+            and abs(u["ytd_actual"]) >= knobs.over_floor
+        ]
+        if big:
+            _flag(
+                flags,
+                fid,
+                knobs.budget_level,
+                title,
+                "; ".join(f"{u['name']} {money(u['ytd_actual'])}" for u in big[:6]),
+            )
 
     # The manager's own budget against the adopted one, like for like: a manager's report
     # often books the reserve contribution (and sometimes capital projects) as expense
