@@ -164,3 +164,35 @@ def test_the_card_shows_the_step_and_how_to_change_it(db, fake, client_for):
     assert "The next 2 forwards wait for a board member" in page
     assert "send without asking" in page and "turn down any one that waits" in page
     assert "send without asking" in c.get("/automations").text
+
+
+def test_an_automation_s_words_and_status_change_over_mcp_with_the_page_s_checks(
+    db, fake, client, make_user
+):
+    from tests.test_duty_tools import _mcp, _token
+
+    a = _write(db, fake, WROTE, Fake().card)
+    bea = _bea(db)
+
+    def call(user, name, **args):
+        reply = _mcp(client, _token(db, user, "read write"), "tools/call",
+                     {"name": name, "arguments": args})  # fmt: skip
+        return reply["result"]
+
+    fake(card=_card("always", "Always ask a board member first"))
+    done = call(bea, "change_automation", automation_id=a.id, wrote=ALWAYS)
+    assert not done.get("isError"), done
+    db.refresh(a)
+    assert a.wrote == ALWAYS and a.approval == approval.ALWAYS
+    assert a.status == auto.DRAFT  # its new card is checked before it runs again
+    # Management can't take the board's check away here either.
+    fake(card=_card("none", "Send it without asking"))
+    manager = db.scalar(select(User).where(User.email == "manager@example.com"))
+    refused = call(manager, "change_automation", automation_id=a.id, wrote=NO_ASK)
+    assert refused.get("isError") and "Only a board member" in str(refused)
+    db.refresh(a)
+    assert a.wrote == ALWAYS
+    on = call(bea, "set_automation_status", automation_id=a.id, status="on")
+    assert not on.get("isError"), on
+    db.refresh(a)
+    assert a.status == auto.ON
