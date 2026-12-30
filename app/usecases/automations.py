@@ -340,9 +340,9 @@ def one(db: Session, actor: Actor, automation_id: int, runs: int = 50) -> Automa
     return _view(row, actor, list(recent))
 
 
-def _compile(db: Session, wrote: str) -> svc.Card:
+def _compile(db: Session, wrote: str, before: Automation | None = None) -> svc.Card:
     try:
-        return svc.compile_card(db, wrote)
+        return svc.compile_card(db, wrote, before)
     except svc.CompileError as exc:
         raise UseCaseError(str(exc)) from exc
 
@@ -384,17 +384,22 @@ def rewrite(db: Session, actor: Actor, automation_id: int, *, wrote: str) -> Don
     if scheduled.reaches_board(row):
         actor.require(Perm.AUTOMATIONS_APPROVE)
     was_on = row.status == svc.ON
-    card = _compile(db, wrote)
+    card = _compile(db, wrote, row)
     if scheduled.card_reaches_board(card):
         actor.require(Perm.AUTOMATIONS_APPROVE)
     _may_set_approval(actor, card)
-    svc.update_from_words(db, row, wrote, card)
+    changed = svc.update_from_words(db, row, wrote, card)
     audit(db, "automation.rewritten", actor=actor.user, ip=actor.ip,
-          target_type="automation", target_id=row.id, name=row.name)  # fmt: skip
+          target_type="automation", target_id=row.id, name=row.name, changed=changed)  # fmt: skip
     db.commit()
+    what = f" It changed {_and(changed)}." if changed else " The card is the same as before."
     if was_on:
-        return Done("Saved. Check the new card, then turn it back on.", row.id)
-    return Done("Saved. Check the card, then turn it on.", row.id)
+        return Done(f"Saved.{what} Check the new card, then turn it back on.", row.id)
+    return Done(f"Saved.{what} Check the card, then turn it on.", row.id)
+
+
+def _and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def _rewrite_starter(db: Session, actor: Actor, row: Automation, wrote: str) -> Done:
