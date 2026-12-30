@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 APPROVAL_DAYS = 200
 # Raise when the calculations change, so a month already worked out is worked out again
 # (its next run reads the new figures; a run already sent isn't sent again by this).
-CALC_VERSION = 12
+CALC_VERSION = 13
 
 
 knobs = reports.knobs  # one place reads the review's settings
@@ -270,6 +270,15 @@ def find_approvals(db: Session, threshold: int) -> list[dict]:
     return one_per_bill(found)
 
 
+def watched_units(db: Session) -> frozenset[str]:
+    """The units the board already knows about: those whose arrears finding carries the
+    board's own words (context an editor added, or a note on an "explained" rejection)."""
+    from app.services import findings as finding_service
+
+    keys = finding_service.notes_by_key(db)
+    return frozenset(k[len(checks.UNIT_CHECK) :] for k in keys if k.startswith(checks.UNIT_CHECK))
+
+
 def for_latest(db: Session, *, model=None) -> FinanceReview | None:
     """The newest month's figures and findings: worked out the first time anything asks,
     then kept. None while a report is still being read, or with none read yet."""
@@ -288,12 +297,14 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
     guide_id = guide.id if guide is not None else None
     confirmed_map = account_maps.confirmed(db) if guide is not None else None
     map_id = confirmed_map.id if confirmed_map is not None else None
+    watched = watched_units(db)
     if (
         done is not None
         and (done.figures or {}).get("version") == CALC_VERSION
         and (done.figures or {}).get("reports_held") == reports_held
         and (done.figures or {}).get("budget_guide") == guide_id  # a newly confirmed guide
         and (done.figures or {}).get("account_map") == map_id
+        and (done.figures or {}).get("watched", []) == sorted(watched)  # the board spoke
         and not (done.figures or {}).get("budget_unread")  # an empty reading is tried again
     ):
         return done  # worked out on the same reports with the same calculations
@@ -302,13 +313,16 @@ def for_latest(db: Session, *, model=None) -> FinanceReview | None:
         return done
     latest = held[-1][1]
     budget, cost = map_budget(db, latest, year, model)
-    figures, flags = checks.review([s for _, s in held], budget, find_approvals(db, k.threshold), k)
+    figures, flags = checks.review(
+        reports.with_units(db, held), budget, find_approvals(db, k.threshold), k, watched
+    )
     figures["budget_title"] = (budget or {}).get("title", "")
     figures["threshold"] = k.threshold
     figures["flags"] = flags
     figures["version"] = CALC_VERSION
     figures["budget_guide"] = guide_id
     figures["account_map"] = map_id
+    figures["watched"] = sorted(watched)
     figures["reports_held"] = reports_held  # a month that arrives late is worked in
     if done is not None:  # worked out by older calculations: replaced in place
         done.report_id, done.figures = report.id, figures
@@ -406,7 +420,12 @@ def explanations(db: Session, review: FinanceReview, *, model=None) -> dict[str,
     if model is None:
         return {}
     held = [s for _, s in reports.statements(db)]
-    flags = [f for f in figures.get("flags", []) if f["level"] in ("now", "ask")]
+    # A unit's arrears are the board's to explain, never searched for in its email.
+    flags = [
+        f
+        for f in figures.get("flags", [])
+        if f["level"] in ("now", "ask") and not f["id"].startswith(checks.UNIT_CHECK)
+    ]
     findings = [
         explain.Finding(f["id"], f["title"], f.get("detail", ""), finding_terms(f, figures, held))
         for f in flags

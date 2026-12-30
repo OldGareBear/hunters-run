@@ -410,6 +410,10 @@ class Settings(BaseSettings):
     # How urgent a budget line over, ahead of or behind its budget is: the budget is a
     # projection made a year before, so by default it's for information (now, ask or info).
     finance_review_budget_level: Literal["now", "ask", "info"] = "info"
+    # For an automation that reads arrears by unit: a unit owing at least this many
+    # dollars more than 30 days (two or more missed payments) is raised, unless the board
+    # has already said what it knows about it. Owing 0 to 30 days alone never is.
+    finance_review_unit_floor: int = Field(default=100, ge=0, le=100_000)
     # How far back the inbox is looked at for reports, and the biggest message read.
     finance_review_lookback_days: int = Field(default=14, ge=1, le=60)
     finance_review_max_mb: int = Field(default=25, ge=1, le=50)
@@ -777,6 +781,7 @@ COMMUNITY_FIELDS = frozenset(
         "finance_review_over_percent",
         "finance_review_over_floor",
         "finance_review_budget_level",
+        "finance_review_unit_floor",
         "fiscal_year_start_month",
     }
 )
