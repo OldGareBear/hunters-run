@@ -46,6 +46,7 @@ class Knobs:
     over_floor: int = 1000
     fiscal_start: int = 1
     budget_level: str = "info"  # a line over, ahead of or behind the year's projection
+    unit_floor: int = 100  # a unit this much further behind than last report is raised
 
 
 def money(v: float | None) -> str:
@@ -101,6 +102,7 @@ def _same_account(book_name: str, bank_name: str) -> bool:
 # names. A board note follows these when the checks change how they name the finding.
 _BUDGET_CHECKS = ("over-", "ahead-", "behind-", "unbudgeted-")
 _ACCOUNT_CHECKS = ("rec-", "neg-", "fees-", "stuck-")
+UNIT_CHECK = "unit-"  # one unit's arrears (unit_arrears)
 
 
 def subjects_for(fid: str) -> list[str]:
@@ -111,6 +113,8 @@ def subjects_for(fid: str) -> list[str]:
     for prefix in _ACCOUNT_CHECKS:
         if fid.startswith(prefix):
             return [f"account:{fid[len(prefix) :].strip()}"]
+    if fid.startswith(UNIT_CHECK):
+        return [f"unit:{fid[len(UNIT_CHECK) :].strip()}"]
     return []
 
 
@@ -656,7 +660,121 @@ def _reserve_monthly(budget: dict | None) -> float | None:
 # --- The review -------------------------------------------------------------------------
 
 
-def review(statements: list[dict], budget: dict | None, approvals: list[dict], knobs: Knobs):
+def _behind(row: dict) -> float:
+    """What a unit owes that's more than 30 days old."""
+    return round(sum(row.get(k) or 0 for k in ("days_31_60", "days_61_90", "over_90")), 2)
+
+
+def _units_add_up(statement: dict) -> bool:
+    """The units read off the owner pages add up to the report's own unpaid total (when
+    it has one), so no unit was missed or misread."""
+    units = statement.get("units") or []
+    total = (statement.get("receivables") or {}).get("total_unpaid")
+    return bool(units) and (total is None or _close(sum(u["unpaid"] for u in units), total))
+
+
+def unit_arrears(
+    statements: list[dict], watched: frozenset[str], knobs: Knobs
+) -> tuple[list[dict], list[dict]]:
+    """Each unit's arrears against the last report that listed units: which units the
+    board already watches (their findings carry the board's words: `watched`), and which
+    others fell further behind. Owners' names are never here; units are numbers only.
+
+    - A watched unit is raised every month it owes, or paid off: whether it owes more,
+      less or the same, so the board sees how it's going against what it knows.
+    - Any other unit is raised when it owes at least knobs.unit_floor more than 30 days:
+      two or more missed payments. One missed payment, owed 0 to 30 days, can be just
+      when the report was run, so it isn't raised. Once the board says what it knows
+      about a unit, the unit is watched instead.
+
+    Returns (rows, flags): a row per unit raised, {unit, owed, behind, over_90, before}."""
+    latest = statements[-1]
+    if not latest.get("units"):
+        return [], []
+    flags: list[dict] = []
+    if not _units_add_up(latest):
+        _flag(
+            flags,
+            "units-unread",
+            "info",
+            "Arrears by unit couldn't be matched to the report's totals",
+            "The units listed don't add up to the report's unpaid total, so no unit is "
+            "named this month.",
+        )
+        return [], flags
+    prev = next((s for s in reversed(statements[:-1]) if _units_add_up(s)), None)
+    before = {u["unit"]: u for u in (prev or {}).get("units", [])}
+    rows = []
+    units = {u["unit"]: u for u in latest["units"]}
+    for name in sorted(set(units) | (set(before) & watched), key=_unit_order):
+        now = units.get(name) or {"unit": name, "unpaid": 0.0, "over_90": 0.0}
+        was = before.get(name)
+        owed, over = now.get("unpaid") or 0.0, now.get("over_90") or 0.0
+        behind = _behind(now)
+        title = ""
+        level = "info"
+        last = (was or {}).get("unpaid") or 0.0
+        if name in watched and (owed > 0 or last > 0):
+            if was is None:
+                title = f"Unit {name} owes {money(owed)}, {money(over)} of it over 90 days"
+            elif owed <= 0:
+                title = f"Unit {name} has paid off what it owed ({money(last)} last report)"
+            elif owed < last - CENT:
+                title = (
+                    f"Unit {name} paid down its balance: {money(owed)} owed, "
+                    f"down from {money(last)}"
+                )
+            elif owed > last + CENT:
+                title = (
+                    f"Unit {name} owes more than last report: {money(owed)}, up from {money(last)}"
+                )
+                level = "ask" if behind - _behind(was) >= knobs.unit_floor else "info"
+            else:
+                title = f"Unit {name} still owes {money(owed)}, the same as last report"
+        elif name not in watched and behind >= knobs.unit_floor:
+            # A unit the last report didn't list owed nothing then.
+            was_behind = _behind(was) if was is not None else 0.0
+            level = "ask"
+            if prev is not None and behind > was_behind + CENT:
+                title = (
+                    f"Unit {name} fell further behind: {money(behind)} more than 30 days "
+                    f"overdue, up from {money(was_behind)}"
+                )
+            else:
+                title = f"Unit {name} is {money(behind)} more than 30 days overdue"
+        if not title:
+            continue
+        detail = f"Owes {money(owed)} in all, {money(over)} of it over 90 days"
+        if was is not None:
+            detail += (
+                f"; last report {money(was.get('unpaid'))}, {money(was.get('over_90'))} over "
+                "90 days"
+            )
+        _flag(flags, f"{UNIT_CHECK}{name}", level, title, detail + ".")
+        rows.append(
+            {
+                "unit": name,
+                "owed": owed,
+                "behind": behind,
+                "over_90": over,
+                "before": (was or {}).get("unpaid"),
+                "watched": name in watched,
+            }
+        )
+    return rows, flags
+
+
+def _unit_order(name: str) -> tuple:
+    return (0, int(name)) if name.isdigit() else (1, name)
+
+
+def review(
+    statements: list[dict],
+    budget: dict | None,
+    approvals: list[dict],
+    knobs: Knobs,
+    watched: frozenset[str] = frozenset(),
+):
     latest = statements[-1]
     end = _d(latest["period_end"])
     fy = fiscal_year_start(end, knobs.fiscal_start)
@@ -1137,6 +1255,10 @@ def review(statements: list[dict], budget: dict | None, approvals: list[dict], k
                 f"Arrears over 90 days grew by {money(grew)}",
                 f"Now {money(r['over_90'])}, up from {money(prev['over_90'])} in the last report.",
             )
+
+    # Each unit's arrears, where the report lists them.
+    f["units"], unit_flags = unit_arrears(statements, watched, knobs)
+    flags.extend(unit_flags)
 
     # Accounts nobody seems to touch, and months missing.
     f["stuck"] = stuck_accounts(year)

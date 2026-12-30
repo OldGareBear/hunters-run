@@ -1066,3 +1066,29 @@ def test_a_run_writes_its_report_up_after_its_headline_so_the_report_isn_t_behin
     report = db.scalar(select(Report).where(Report.run_id == run.id))
     assert "Headline: Insurance is the one to watch." in seen[0]
     assert not writing.is_behind(db, report)
+
+
+def test_units_the_board_knows_about_are_kept_apart_from_the_others(db, treasurer):
+    from app.services import report_writing as writing
+
+    auto = _automation(db)
+    report = _keep(db, auto, [
+        _flag("unit-205", "info", "Unit 205 owes more than last report: $2,700.00"),
+        _flag("unit-512", "ask", "Unit 512 fell further behind: $700.00 more than 30 days"),
+        _flag("over-Insurance", "now", "Insurance is $4,210.00 over its budget for the year"),
+    ])  # fmt: skip
+    finding_service.add_context(db, _by_key(report)["unit-205"], "On a payment plan.")
+    db.commit()
+    text = writing.outline(db, report)
+    known = text.split("Units in arrears the board already knows about")[1]
+    assert "Unit 205 owes more" in known and "On a payment plan." in known
+    assert "Unit 512" in text.split("Other units in arrears, that may need a look:")[1]
+    findings = text.split("Findings:")[1].split("Units in arrears")[0]
+    assert "Insurance" in findings and "Unit 205" not in findings and "Unit 512" not in findings
+    # Next month the unit's finding carries what the board said.
+    nov = _keep(db, auto, [_flag("unit-205", "info", "Unit 205 paid down its balance")],
+                key="report:financial:2026-11-30", context="November 2026")  # fmt: skip
+    assert _by_key(nov)["unit-205"].context == "On a payment plan."
+    from app.services.finances import calculate
+
+    assert calculate.watched_units(db) == frozenset({"205"})  # what the review follows

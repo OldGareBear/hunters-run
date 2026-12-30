@@ -1611,3 +1611,98 @@ def test_an_empty_budget_reading_is_tried_again_then_said_not_skipped(db, monkey
     flag = next(f for f in flags if f["id"] == "budget-read")
     assert "couldn't read the adopted budget" in flag["title"] and figures["budget_unread"]
     assert not any(f["id"] == "their-budget" for f in flags)
+
+
+# --- Arrears by unit -----------------------------------------------------------------------
+
+UNIT_PAGE = (
+    "Unit OwnerCode Status Name Total Unpaid\nCharges\n0 - 30\ndays\n31 - 60\ndays\n"
+    "Over 90\ndays\n149 - EXAMPLE HOMEOWNERS ASSOCIATION\n"
+    "001-0101\nt0000001 Current ALICE EXAMPLE 0.00 0.00 0.00 0.00 0.00 -100.00 -100.00\n"
+    "001-0205\nt0000002 Current BOB SAMPLE &\nCAROL SAMPLE\n"
+    "900.00 300.00 300.00 300.00 0.00 0.00 900.00\n"
+    "001-1207\nt0000003 Current DAN PLACEHOLDER 5,300.00 300.00 300.00 300.00 4,400.00 0.00 "
+    "5,300.00\n"
+    "Total 149 - EXAMPLE HOMEOWNERS ASSOCIATION $6,200.00 $600.00 $600.00 $600.00 $4,400.00 "
+    "$-100.00 $6,100.00\nAged Receivables Report Detail by Owner\nPage : 1"
+)
+CHARGE_PAGE = (
+    "Aged Receivables Report\nDetail by Charge Code\n826 - Example Association\n"
+    "503 \nt1 \nERIN EXAMPLE\nN/A\nlate \n50.00\n0.00\n50.00\n0.00\n0.00\n0.00\n"
+    "Total\n65.00\n15.00\n50.00\n0.00\n0.00\n0.00\n65.00\n"
+    "Total 826 \n65.00\n15.00\n50.00\n0.00\n0.00\n0.00\n65.00\nPage : 3"
+)
+
+
+def test_each_unit_is_read_off_the_owner_pages_by_number_with_no_name():
+    rows = pdfs.unit_rows([UNIT_PAGE], [1])
+    assert [r["unit"] for r in rows] == ["101", "205", "1207"]
+    assert rows[1]["unpaid"] == 900.0 and rows[2]["over_90"] == 4_400.0
+    assert rows[0]["prepaid"] == -100.0
+    assert not any("SAMPLE" in str(v) or "EXAMPLE" in str(v) for r in rows for v in r.values())
+    # A unit with a line per charge is read from its own total.
+    assert pdfs.unit_rows([CHARGE_PAGE], [1]) == [
+        {
+            "unit": "503", "unpaid": 65.0, "days_0_30": 15.0, "days_31_60": 50.0,
+            "days_61_90": 0.0, "over_90": 0.0, "prepaid": 0.0, "balance": 65.0,
+        }
+    ]  # fmt: skip
+    assert pdfs.unit_rows(["A letter with no units in it."], [1]) == []
+
+
+def _units(month, rows, unpaid=None):
+    s = _statement(month)
+    s["units"] = [
+        {"unit": u, "unpaid": owed, "days_0_30": 0.0, "days_31_60": behind, "days_61_90": 0.0,
+         "over_90": over, "prepaid": 0.0, "balance": owed}
+        for u, owed, behind, over in rows
+    ]  # fmt: skip
+    s["receivables"] = {"total_unpaid": unpaid if unpaid is not None else sum(r[1] for r in rows)}
+    return s
+
+
+def test_units_the_board_knows_are_followed_and_any_other_falling_behind_is_raised():
+    sep = _units(9, [("205", 2_000.0, 300.0, 1_500.0), ("301", 900.0, 300.0, 0.0),
+                     ("410", 600.0, 50.0, 0.0), ("512", 300.0, 0.0, 0.0)])  # fmt: skip
+    # Any unit owing more than 30 days is raised; one missed payment (0 to 30) isn't, nor
+    # a few dollars past 30 days.
+    _, flags = checks.unit_arrears([sep], frozenset(), checks.Knobs())
+    assert [f["id"] for f in flags] == ["unit-205", "unit-301"]
+    assert flags[0]["subjects"] == ["unit:205"]
+    assert flags[1]["title"] == "Unit 301 is $300.00 more than 30 days overdue"
+    octo = _units(10, [("205", 2_700.0, 300.0, 2_100.0), ("301", 400.0, 0.0, 0.0),
+                       ("410", 650.0, 80.0, 0.0), ("512", 1_000.0, 700.0, 0.0)])  # fmt: skip
+    rows, flags = checks.unit_arrears([sep, octo], frozenset({"205", "301"}), checks.Knobs())
+    by = {f["id"]: f for f in flags}
+    # Known units: whichever way they moved.
+    assert by["unit-205"]["title"].startswith("Unit 205 owes more than last report: $2,700.00")
+    assert by["unit-301"]["title"].startswith("Unit 301 paid down its balance: $400.00 owed")
+    # Others: one now two or more payments behind.
+    assert by["unit-512"]["level"] == "ask" and "fell further behind" in by["unit-512"]["title"]
+    assert "unit-410" not in by  # $80 past 30 days is under the floor
+    assert {r["unit"]: r["watched"] for r in rows} == {"205": True, "301": True, "512": False}
+    # A known unit that pays off is still news.
+    nov = _units(11, [("205", 2_700.0, 300.0, 2_100.0)])
+    _, flags = checks.unit_arrears([octo, nov], frozenset({"301"}), checks.Knobs())
+    assert "Unit 301 has paid off what it owed ($400.00 last report)" in [f["title"] for f in flags]
+
+
+def test_units_that_dont_add_up_to_the_reports_total_are_not_named():
+    s = _units(10, [("205", 2_000.0, 300.0, 1_500.0)], unpaid=9_000.0)
+    rows, flags = checks.unit_arrears([s], frozenset({"205"}), checks.Knobs())
+    assert rows == [] and [f["id"] for f in flags] == ["units-unread"]
+
+
+def test_arrears_by_unit_is_its_own_read_with_the_known_units_first():
+    sep = _units(9, [("205", 2_000.0, 300.0, 1_500.0)])
+    octo = _units(10, [("205", 2_500.0, 300.0, 2_000.0), ("512", 1_000.0, 700.0, 0.0)])
+    figures, flags = checks.review([sep, octo], BUDGET, [], checks.Knobs(), frozenset({"205"}))
+    read = sources._units(figures, sources._flags_for(sources.UNITS, flags))
+    assert [f["id"] for f in read.findings] == ["unit-205", "unit-512"]  # 512: new and behind
+    assert read.table["rows"] == [
+        ["205", "$2,500.00", "$2,000.00", "$2,000.00"],
+        ["512 (new)", "$1,000.00", "$0.00", ""],
+    ]
+    assert "already knows about" in read.text and "never owners' names" in read.text
+    assert not sources._flags_for(sources.RESERVES, [f for f in flags if f["id"] == "unit-205"])
+    assert sources.UNITS in reads.READS and sources.UNITS in reads.BOARD_ONLY

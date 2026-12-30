@@ -107,6 +107,7 @@ class Prepared:
     totals: list[str] = field(default_factory=list)
     text: str = ""  # the text of the pages kept, for checking figures
     sections: list[Section] = field(default_factory=list)
+    units: list[dict] = field(default_factory=list)  # unit_rows: each unit's balance, no name
 
 
 def _scanned(text: str, has_image: bool) -> bool:
@@ -228,10 +229,9 @@ def owner_totals(texts: list[str], dropped: list[int]) -> list[str]:
     return out
 
 
-def prepare(data: bytes) -> Prepared:
-    from pypdf import PdfReader
-
-    texts = page_texts(data)
+def owner_pages(texts: list[str]) -> list[int]:
+    """The 1-based numbers of the pages that list owners one by one, with any page that
+    carries one on without a heading of its own."""
     dropped = [i + 1 for i, t in enumerate(texts) if is_owner_page(t)]
     # A page that follows an owner page with no heading of its own continues it.
     for i, t in enumerate(texts):
@@ -244,7 +244,14 @@ def prepare(data: bytes) -> Prepared:
             and re.search(r"\b(unit|owner|resident)\b", t[:400], re.I)
         ):
             dropped.append(n)
-    dropped.sort()
+    return sorted(dropped)
+
+
+def prepare(data: bytes) -> Prepared:
+    from pypdf import PdfReader
+
+    texts = page_texts(data)
+    dropped = owner_pages(texts)
     reader = PdfReader(io.BytesIO(data))
     kept = [i for i in range(len(texts)) if i + 1 not in dropped]
     groups: dict[str, list[int]] = {}
@@ -266,7 +273,71 @@ def prepare(data: bytes) -> Prepared:
         totals=owner_totals(texts, dropped),
         text="\n".join(texts[i] for i in kept),
         sections=sections,
+        units=unit_rows(texts, dropped),
     )
+
+
+# --- Each unit's balance from the owner pages, with no name -----------------------------
+#
+# The receivables aging lists units one by one. Code (never the model) keeps, for each
+# unit, its number and the aging columns, and drops everything else on the row: the
+# owner's name, their account code, a status. A row starts at a line that begins with a
+# unit number ("503" or "001-0503"); its figures are the money amounts that follow, up to
+# the next unit. Where a unit has a line per charge, its own "Total" line is used.
+UNIT_FIELDS = ("unpaid", "days_0_30", "days_31_60", "days_61_90", "over_90", "prepaid", "balance")
+_UNIT_START = re.compile(r"^\s*(\d{1,4}(?:-\d{1,5})?)(?=\s|$)")
+_PAGE_TOTAL = re.compile(r"^\s*(grand\s+)?total\s+\S", re.I)
+_OWN_TOTAL = re.compile(r"^\s*total\s*$", re.I)
+_RANGE = re.compile(r"^\s*\d+\s+-\s")  # "0 - 30 days", "149 - Hunters Run": not a unit
+
+
+def _amount(text: str) -> float:
+    neg = text.startswith("-") or "(" in text or "-" in text[:2]
+    value = float(re.sub(r"[^\d.]", "", text))
+    return -value if neg else value
+
+
+def _unit_figures(lines: list[str]) -> list[float] | None:
+    own = [i for i, ln in enumerate(lines) if _OWN_TOTAL.match(ln)]
+    after = "\n".join(lines[own[-1] + 1 :] if own else lines[1:])
+    found = [_amount(m) for m in _MONEY.findall(after)]
+    return found[: len(UNIT_FIELDS)] if len(found) >= len(UNIT_FIELDS) else None
+
+
+def _unit_id(raw: str, prefix: str) -> str:
+    if prefix and raw.startswith(prefix):
+        raw = raw[len(prefix) :]
+    return raw.lstrip("0") or "0"
+
+
+def unit_rows(texts: list[str], dropped: list[int]) -> list[dict]:
+    """Each unit on the cut owner pages, as {"unit", and the UNIT_FIELDS}: its number and
+    its aging, never its owner's name. Empty when the pages can't be read this way."""
+    lines = [ln for n in dropped for ln in texts[n - 1].splitlines()]
+    blocks: list[tuple[str, list[str]]] = []
+    for ln in lines:
+        if _PAGE_TOTAL.match(ln):
+            blocks.append(("", []))  # a totals line ends the unit before it
+            continue
+        m = None if _RANGE.match(ln) else _UNIT_START.match(ln)
+        if m:
+            blocks.append((m.group(1), [ln]))
+        elif blocks:
+            blocks[-1][1].append(ln)
+    rows = []
+    for raw, block in blocks:
+        figures = _unit_figures(block) if raw else None
+        if figures is not None:
+            rows.append((raw, figures))
+    if not rows:
+        return []
+    heads = {r.split("-")[0] + "-" for r, _ in rows if "-" in r}
+    prefix = heads.pop() if len(heads) == 1 and all("-" in r for r, _ in rows) else ""
+    out: dict[str, dict] = {}
+    for raw, figures in rows:
+        unit = _unit_id(raw, prefix)
+        out[unit] = {"unit": unit, **dict(zip(UNIT_FIELDS, figures, strict=True))}
+    return list(out.values())
 
 
 def _has_image(page) -> bool:

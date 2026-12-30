@@ -4,8 +4,10 @@ calculation, a table the email shows as worked out.
 
 Board only: these read the board's approvals and the board's view of the money, so an
 automation that reaches management reads none of them (automation_reads.read).
-No owner's name, unit or balance is in any of them: owner pages were cut before the
-report was read, and arrears are totals by age.
+No owner's name is in any of them: owner pages were cut before the report was read.
+Arrears are totals by age, except in UNITS, which an automation reads only when it's
+asked for: each unit that matters this month by its number and balance, read off the
+owner pages by code (pdfs.unit_rows), never with a name.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ BUDGET = "budget_check"
 CASH = "cash_check"
 PAYMENTS = "payments_check"
 RESERVES = "reserves_check"
+UNITS = "arrears_by_unit"
 EXPLAIN = "finding_explanations"
 
 # key: what it reads, in plain words for the card
@@ -36,10 +39,13 @@ READS: dict[str, str] = {
     "email, and approved bills with no payment in the reports yet (worked out by the portal)",
     RESERVES: "money moved to and from reserves against the budget, and arrears as totals "
     "by age (worked out by the portal)",
+    UNITS: "arrears unit by unit, with no owner's name: the units the board already knows "
+    "about and how each moved since the last report, and any other unit that fell further "
+    "behind (worked out by the portal; for readers who also get management's report)",
     EXPLAIN: "an explanation for each finding, looked for in the board's email, minutes and "
     "documents from the last four months (owners' names and units cut out)",
 }
-CALCULATED = (BUDGET, CASH, PAYMENTS, RESERVES)
+CALCULATED = (BUDGET, CASH, PAYMENTS, RESERVES, UNITS)
 
 LEVELS = {"now": "needs the treasurer now", "ask": "a question for management", "info": "FYI"}
 KIND_NAMES = {"operating": "Operating", "reserve": "Reserve", "petty_cash": "Petty cash"}
@@ -62,6 +68,7 @@ _FLAG_READS = (
         ),
     ),
     (PAYMENTS, ("approvals", "dup-", "missing-")),
+    (UNITS, ("unit-", "units-")),
     (RESERVES, ("reserve-", "arrears", "stuck-", "transfer-")),
     (REPORT, ("missing", "adds-up", "note-")),
 )
@@ -420,6 +427,41 @@ def _reserves(figures: dict, flags: list[dict]) -> Read:
     return Read(RESERVES, "Reserves and arrears", "\n".join(lines), table, True, flags)
 
 
+def _units(figures: dict, flags: list[dict]) -> Read:
+    rows = figures.get("units") or []
+    known = [u for u in rows if u.get("watched")]
+    others = [u for u in rows if not u.get("watched")]
+    lines = [
+        "Arrears unit by unit, read by code off the owner pages of the report: units only, "
+        "never owners' names."
+    ]
+    if known:
+        lines.append(
+            "Units the board already knows about (the board's words are on their findings): "
+            + ", ".join(u["unit"] for u in known)
+            + "."
+        )
+    if others:
+        lines.append("Other units raised this month: " + ", ".join(u["unit"] for u in others) + ".")
+    if not rows:
+        lines.append("No unit needs raising this month.")
+    lines.append(_findings_text(flags))
+    table = {
+        "title": "Arrears by unit",
+        "headers": ["Unit", "Owed", "Over 90 days", "Last report"],
+        "rows": [
+            [
+                u["unit"] + ("" if u.get("watched") else " (new)"),
+                money(u["owed"]),
+                money(u["over_90"]),
+                money(u["before"]) if u.get("before") is not None else "",
+            ]
+            for u in known + others
+        ],
+    }
+    return Read(UNITS, "Arrears by unit", "\n".join(lines), table, True, flags)
+
+
 def reads(db: Session, keys: list[str], *, model=None) -> list[Read]:
     """What the automation reads of the newest report, for the keys it names. Nothing
     while a report is still being read, or none has been."""
@@ -445,5 +487,6 @@ def reads(db: Session, keys: list[str], *, model=None) -> list[Read]:
         CASH: lambda f: _cash(figures, f),
         PAYMENTS: lambda f: _payments(figures, f),
         RESERVES: lambda f: _reserves(figures, f),
+        UNITS: lambda f: _units(figures, f),
     }
     return [build[k](_flags_for(k, flags)) for k in wanted]

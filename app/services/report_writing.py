@@ -11,8 +11,13 @@ Any report gets this, whatever automation keeps it: the finance review's is the 
   conversation the write-up answers. Undone turns are left out.
 - What's checked: every dollar amount in the write-up must be in the outline or in an
   editor's own words; otherwise the write-up is refused and the one before stays.
-- Owners: names and units are stripped before the findings are kept, and an editor's
-  words are refused if they hold any (findings.board_words), so the model never sees them.
+- Owners: names are stripped before the findings are kept, and an editor's words are
+  refused if they hold a name or a unit (findings.board_words), so the model never sees
+  a name. A unit is named only where a finding names it: an automation that reads
+  arrears by unit (finances/sources.UNITS) raises one per unit, by number.
+- Units: the outline keeps the units the board already knows about (their findings carry
+  an editor's context) apart from the others, so the write-up can say how each known one
+  moved against what the board said, and which others may need a look.
 
 `fingerprint` says which outline a write-up came from, so the page can say when the
 write-up is behind the findings, and publishing can write it up again first.
@@ -54,7 +59,11 @@ the figures exactly as given, no jargon.
 - Work in each editor's context where it belongs. When an editor corrects you, believe
   them: the latest thing said wins. When an editor's context accounts for a finding, say
   it's explained, in their words, and ask nobody about it.
-- Never name an owner or a unit; say "an owner".
+- Never name an owner; say "an owner". Name a unit only as a finding names it.
+- Arrears by unit: keep the units the board already knows about apart from the others.
+  For each known one, say in a line how it moved this month against what the board said
+  about it (a payment plan whose balance grew, say, is news). Then name the other units
+  as ones that may need a look. Leave out any unit the outline doesn't list.
 - `reply` answers the latest editor message in one or two plain sentences: what you
   changed. With no editor message, leave it empty.
 - When the latest editor message says a finding shouldn't be in the report (it's
@@ -116,6 +125,11 @@ def explained_by_board(report: Report) -> list[Finding]:
     ]
 
 
+def is_unit(f: Finding) -> bool:
+    """A finding about one unit's arrears (finances.checks.unit_arrears)."""
+    return f.key.startswith("unit-")
+
+
 def tag(f: Finding) -> str:
     return f"F{f.id}"
 
@@ -152,7 +166,7 @@ def outline(db: Session, report: Report) -> str:
     run = db.get(AutomationRun, report.run_id) if report.run_id else None
     if run and run.headline:
         parts.append(f"Headline: {run.headline}")
-    rows = []
+    rows, known, others = [], [], []
     for f in _live(report):
         line = f"- [{tag(f)}] {finding_service.shown_title(f)}."
         detail = finding_service.shown_detail(f)
@@ -174,8 +188,18 @@ def outline(db: Session, report: Report) -> str:
             line += f" Explained by {e.get('source') or 'the board records'}: {e['reason']}."
         if f.context:
             line += f" The editors add: {f.context}"
-        rows.append(line)
+        if is_unit(f):
+            (known if f.context else others).append(line)
+        else:
+            rows.append(line)
     parts.append("Findings:\n" + ("\n".join(rows) if rows else "- None this time."))
+    if known:
+        parts.append(
+            "Units in arrears the board already knows about (say how each moved against "
+            "what the editors add):\n" + "\n".join(known)
+        )
+    if others:
+        parts.append("Other units in arrears, that may need a look:\n" + "\n".join(others))
     settled = explained_by_board(report)
     if settled:
         parts.append(

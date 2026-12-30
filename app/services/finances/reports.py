@@ -41,6 +41,7 @@ def knobs() -> checks.Knobs:
         over_floor=s.finance_review_over_floor,
         fiscal_start=s.fiscal_year_start_month,
         budget_level=s.finance_review_budget_level,
+        unit_floor=s.finance_review_unit_floor,
     )
 
 
@@ -113,6 +114,7 @@ def read(db: Session, report_id: int, *, model=None) -> FinanceReport | None:
         if end is None:
             raise ReadError("The report's month couldn't be read.")
         statement["dropped_pages"] = prepared.dropped
+        statement["units"] = prepared.units
         report.statement = statement
         report.period_end = end
         report.status = "read"
@@ -167,6 +169,26 @@ def statements(db: Session) -> list[tuple[FinanceReport, dict]]:
     ):
         by_month[r.period_end.isoformat()[:7]] = (r, r.statement)
     return [by_month[k] for k in sorted(by_month)]
+
+
+def with_units(db: Session, held: list[tuple[FinanceReport, dict]]) -> list[dict]:
+    """The statements with each unit's balance (pdfs.unit_rows), read by code off the
+    report's own file for a report read before units were kept, and kept from then on."""
+    out = []
+    changed = False
+    for r, s in held:
+        if "units" not in (s or {}) and r.data:
+            try:
+                texts = pdfs.page_texts(r.data)
+            except pdfs.NotAPdf:
+                texts = []
+            s = {**(s or {}), "units": pdfs.unit_rows(texts, pdfs.owner_pages(texts))}
+            r.statement = s
+            changed = True
+        out.append(s)
+    if changed:
+        db.commit()
+    return out
 
 
 def pending(db: Session) -> list[int]:
