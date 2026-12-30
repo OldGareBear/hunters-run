@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.models import Automation, AutomationRun, DutySuggestion, EmailMessage
+from app.models import Automation, AutomationRun, DutySuggestion, EmailMessage, User
 from app.permissions import Role
 from app.services import automation_reads as reads
 from app.services import automations as auto
@@ -59,6 +59,7 @@ class Fake:
 
     def review(self, *, system, prompt, schema=None):
         if "set up automations" in system:
+            self.last_prompt = prompt
             return wr.ModelReply(self.card, model="claude-test")
         self.prompts.append(prompt)
         self.systems.append(system)
@@ -382,3 +383,30 @@ def test_the_board_presses_run_now_and_check_mail_now(db, fake, client_for, monk
     assert started[-1] == ("catch-up", {})
     m = client_for(Role.MANAGEMENT, "m3@example.com")
     assert m.post_form(f"/automations/{a.id}/run-now").status_code in (403, 404)
+
+
+def test_new_words_change_only_what_they_change_and_keep_the_rest_of_the_card(db, fake):
+    f = fake(card=_card(
+        name="Monthly finance review", schedule={"every": "report", "report": "financial",
+        "weekday": 0, "day": 1, "hour": 7, "days_before": 0}, reads=["budget_check"],
+        does=["email", "keep_report"], to=["office:treasurer"],
+        ask="Start with what needs the treasurer now, in plain words.",
+    ))  # fmt: skip
+    row = _make(db, "When the monthly report comes, check it against the budget for the treasurer.")
+    # The assistant fills every part afresh, but says only what it reads changed.
+    f.card = _card(
+        name="Monthly report review", reads=["budget_check", "reserves_check"], does=["email"],
+        to=["office:treasurer"], ask="A checklist.", changes=["reads"],
+    )  # fmt: skip
+    bea = db.scalar(select(User).where(User.email == "bea@example.com"))
+    from app.usecases import automations as uc
+    from app.usecases.base import Actor
+
+    done = uc.rewrite(db, Actor(bea), row.id, wrote=row.wrote + " Also read reserves.")
+    db.refresh(row)
+    assert row.reads == ["budget_check", "reserves_check"]
+    assert row.does == ["email", "keep_report"]  # the report it keeps stays
+    assert row.ask == "Start with what needs the treasurer now, in plain words."
+    assert row.name == "Monthly finance review" and row.schedule["every"] == "report"
+    assert "It changed what it reads." in done.message and row.status == auto.DRAFT
+    assert '"keep_report"' in f.last_prompt  # it was shown the card as it is now
