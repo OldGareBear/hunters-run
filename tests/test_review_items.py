@@ -100,8 +100,11 @@ def test_a_link_names_its_holder_and_item_and_cant_be_altered(db):
     token = links.make(NOTIFY, links.DUTY, 7, TODAY)
     link = links.read(token)
     assert (link.email, link.kind, link.item_id, link.due) == (NOTIFY, "duty", 7, TODAY)
+    # Change one character inside the signature: changing the last ones can leave it the
+    # same (they may already be the new ones, or carry only padding bits).
+    i = len(token) - 5
     with pytest.raises(links.LinkError):
-        links.read(token[:-2] + "xx")
+        links.read(token[:i] + ("A" if token[i] != "A" else "B") + token[i + 1 :])
     with pytest.raises(links.LinkError):
         links.read("nonsense")
 
