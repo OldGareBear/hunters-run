@@ -147,6 +147,8 @@ def _carry(db: Session, f: Finding, prev: Finding) -> None:
             f.history = f"Rejected in {before}: {said} It's raised again because {worse}."
     elif prev.history and prev.state in UNDECIDED:
         f.history = prev.history
+    if prev.context and prev.remember and not f.context:  # the note follows the matter
+        f.context, f.remember = prev.context, True
 
 
 def getting_worse(
@@ -187,6 +189,46 @@ def settled(db: Session, flags: list[dict]) -> dict[str, str]:
     return out
 
 
+def subjects_of(flag: dict) -> list[str]:
+    """What a finding is about, as code names the things themselves."""
+    return [str(x)[:200] for x in (flag.get("subjects") or []) if str(x).strip()][:20]
+
+
+def _same_matter(subjects: list[str], other: Finding) -> bool:
+    return bool(subjects) and bool(set(subjects) & set(other.subjects or []))
+
+
+def has_board_words(f: Finding) -> bool:
+    """Whether the board said something on it: a decision, a note or context."""
+    return bool(f.context or f.note or f.decided_at is not None)
+
+
+NOT_RAISED_AGAIN = "Not raised when the report was run again."
+MOVED = "Moved to "
+
+
+def _move(f: Finding, mine: Finding) -> None:
+    """A finding on this report that the checks now name differently: what the board
+    decided and said moves to the new one, and the old one says where it went."""
+    for name in (
+        "state", "reject_reason", "note", "edited_title", "edited_detail", "duty_id",
+        "hold_until", "rejected_on", "rejected_level", "rejected_amount", "held",
+        "decided_by_id", "decided_at", "context", "remember",
+    ):  # fmt: skip
+        setattr(f, name, getattr(mine, name))
+    if f.state == RESOLVED:
+        f.state = OPEN
+    f.history = f'Carried over from "{shown_title(mine)}" when the checks changed how they name it.'
+    mine.state, mine.history = RESOLVED, f"{MOVED}{f.title}"
+    mine.context, mine.duty_id = "", None  # it lives on the new finding now
+
+
+def stranded(report: Report) -> list[Finding]:
+    """Findings on this report with the board's words on them that a run of the same
+    month stopped raising and that nothing took over: a note the checks left behind."""
+    return [f for f in report.findings if f.history == NOT_RAISED_AGAIN and has_board_words(f)]
+
+
 def _auto_resolved(f: Finding) -> bool:
     """Resolved by a run that didn't raise it, not by anyone's decision."""
     return (
@@ -211,6 +253,13 @@ def raise_for(db: Session, report: Report, flags: list[dict]) -> None:
         .order_by(Report.created_at.desc(), Report.id.desc())
     )
     prior_by_key = {f.key: f for f in prior.findings} if prior is not None else {}
+    raised_keys = {key_of(str(x.get("id", ""))) for x in flags}
+    # What a new name could be about: this report's findings no longer raised (a rerun
+    # after the checks changed), then last report's (a finding that changed its name
+    # with the month, as over budget becomes ahead of it).
+    mine_gone = [f for k, f in held.items() if k not in raised_keys]
+    prior_gone = [f for k, f in prior_by_key.items() if k not in raised_keys]
+    used: set[int] = set()
     keys = []
     for i, flag in enumerate(flags):
         key = key_of(str(flag.get("id", "")))
@@ -236,10 +285,26 @@ def raise_for(db: Session, report: Report, flags: list[dict]) -> None:
         f.detail = str(flag.get("detail", ""))[:MAX_DETAIL]
         f.amount = amount_of(title)
         f.explanation = explanation
+        subjects = subjects_of(flag)
+        f.subjects = subjects
         if new:
             db.add(f)
-            if key in prior_by_key:
+            mine = next(
+                (m for m in mine_gone if m.id not in used and _same_matter(subjects, m)), None
+            )
+            if mine is not None and has_board_words(mine):
+                used.add(mine.id)
+                _move(f, mine)
+            elif key in prior_by_key:
                 _carry(db, f, prior_by_key[key])
+            else:
+                prev = next(
+                    (p for p in prior_gone if p.id not in used and _same_matter(subjects, p)),
+                    None,
+                )
+                if prev is not None:
+                    used.add(prev.id)
+                    _carry(db, f, prev)
     for key, prev in prior_by_key.items():
         if key not in keys and prev.state in UNDECIDED:
             prev.state = RESOLVED
@@ -251,9 +316,13 @@ def raise_for(db: Session, report: Report, flags: list[dict]) -> None:
         ):  # an earlier run of this report missed it; raised now, it's open again there too
             prev.state, prev.history = _undecided_state(dict(prev.explanation or {})), ""
     for key, mine in held.items():  # run again for the same occurrence: what's gone resolves
-        if key not in keys and mine.state in UNDECIDED:
+        if key in keys or (mine.history or "").startswith(MOVED):
+            continue
+        if mine.state in UNDECIDED:
             mine.state = RESOLVED
-            mine.history = "Not raised when the report was run again."
+            mine.history = NOT_RAISED_AGAIN
+        elif has_board_words(mine):  # decided, kept as decided, and shown as left behind
+            mine.history = NOT_RAISED_AGAIN
     db.flush()
 
 

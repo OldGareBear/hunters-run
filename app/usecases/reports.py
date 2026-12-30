@@ -166,6 +166,9 @@ class ReportView:
     share_choices: tuple[tuple[str, str], ...]
     versions: tuple[VersionView, ...]
     unpublished_changes: bool  # the draft differs from the newest version
+    # The board's notes on findings a run of the same month stopped raising after the
+    # checks changed, that no new finding took over: (title, what the board said).
+    left_behind: tuple[tuple[str, str], ...] = ()
 
 
 def _actor_may_open(actor: Actor) -> None:
@@ -323,6 +326,10 @@ def get_report(db: Session, actor: Actor, report_id: int) -> ReportView:
         blocks=blocks,
         behind=report_writing.is_behind(db, report),
         settled=tuple(v for v in views if v.held),
+        left_behind=tuple(
+            (finding_service.shown_title(f), f.context or f.note or "Decided earlier.")
+            for f in finding_service.stranded(report)
+        ),
         owner_choices=tuple(owners),
         repeats=tuple((r, duty_service.repeat_label(r)) for r in duty_service.REPEATS),
         reasons=tuple(finding_service.REASONS.items()),

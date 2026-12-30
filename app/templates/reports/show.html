@@ -136,6 +136,13 @@
   <section class="report-card"><p class="muted">Nothing was found to raise.</p></section>
   {% endfor %}
 
+  {% if r.left_behind %}
+  <section class="report-card">
+    <h2 class="h3">Notes the checks left behind</h2>
+    <p class="small">The checks changed how they name these, and no new finding matched. Your notes are kept here, so add them to the finding they belong with.</p>
+    <ul>{% for title, words in r.left_behind %}<li><strong>{{ title }}</strong>: {{ words }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
   {% if r.settled %}
   <details class="report-card quiet">
     <summary>{{ r.settled | length }} finding{{ "s" if r.settled | length != 1 }} the board settled earlier stay{{ "s" if r.settled | length == 1 }} quiet</summary>

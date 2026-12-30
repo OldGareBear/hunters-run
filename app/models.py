@@ -1744,6 +1744,10 @@ class Finding(CommunityOwned, Base):
     # Whether later runs learn from what was said about it (its rejection's note, its
     # context): an editor can keep a correction to this report alone.
     remember: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # What it's about, as code names the things themselves ("budget:Electric",
+    # "account:1050-0018 - CHASE BANK - CHECKING"): a note follows the matter by these when
+    # the checks change how they name the finding.
+    subjects: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _ts(default=utcnow)
