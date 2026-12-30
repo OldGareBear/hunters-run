@@ -241,6 +241,19 @@ def _run_automation_now(db: Session, actor: Actor, args: dict[str, Any]) -> dict
     return {"message": done.message, "automation_id": done.id}
 
 
+def _change_automation(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    automation_id = _int(args, "automation_id")
+    done = automations.rewrite(db, actor, automation_id, wrote=_str(args, "wrote"))
+    card = automations.one(db, actor, done.id, runs=0)
+    return {"message": done.message, "automation": plain(card)}
+
+
+def _set_automation_status(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
+    automation_id, status = _int(args, "automation_id"), _str(args, "status")
+    done = automations.set_status(db, actor, automation_id, status=status)
+    return {"message": done.message, "automation_id": done.id}
+
+
 def _accept_held_mail(db: Session, actor: Actor, args: dict[str, Any]) -> dict[str, Any]:
     done = automations.accept_mail(db, actor, _int(args, "held_id"))
     return {"message": done.message, "held_id": done.id}
@@ -969,11 +982,54 @@ TOOLS: tuple[Tool, ...] = (
             "to management waits for a board member's yes), whether it's on, paused or off, "
             "and what it "
             "did with the last ten emails it looked at. Also the forwards waiting for a board "
-            "member's approval. Changing, approving or turning one on is done on the "
-            "Automations page."
+            "member's approval. change_automation changes one's words and "
+            "set_automation_status turns one on, pauses it or turns it off."
         ),
         run=_automations,
         allowed=_can(Perm.AUTOMATIONS_MANAGE),
+    ),
+    Tool(
+        name="change_automation",
+        title="Change an automation's words",
+        description=(
+            "Change what an automation does by giving its whole new words (wrote), as on its "
+            "page: the portal reads them into a new card with the same checks the page uses, "
+            "and who may change it is the same. A starter's words change its settings. Any "
+            "other one that was on goes back to a draft, so its new card is checked before it "
+            "runs again: turn it back on with set_automation_status. Comes back with the new "
+            "card. Start from its current words in list_automations, show the person the "
+            "change, and get their yes, first."
+        ),
+        run=_change_automation,
+        properties={
+            "automation_id": {"type": "integer"},
+            "wrote": {"type": "string", "maxLength": 4000},
+        },
+        required=("automation_id", "wrote"),
+        allowed=_can(Perm.AUTOMATIONS_MANAGE),
+        scope=WRITE,
+        consent="change what an automation does",
+        hints={"openWorldHint": False},
+    ),
+    Tool(
+        name="set_automation_status",
+        title="Turn an automation on, pause it or turn it off",
+        description=(
+            "Set an automation (by its id from list_automations) to on, paused or off, as its "
+            "page's buttons do. Turning one on approves the card it now has, so it runs on its "
+            "schedule and emails whoever it reaches. Show the person its card and who it "
+            "emails, and get their yes, first."
+        ),
+        run=_set_automation_status,
+        properties={
+            "automation_id": {"type": "integer"},
+            "status": {"type": "string", "enum": ["on", "paused", "off"]},
+        },
+        required=("automation_id", "status"),
+        allowed=_can(Perm.AUTOMATIONS_MANAGE),
+        scope=WRITE,
+        consent="turn an automation on, pause it or turn it off",
+        hints={"openWorldHint": True},
     ),
     Tool(
         name="accept_held_mail",

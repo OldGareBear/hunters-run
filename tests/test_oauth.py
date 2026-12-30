@@ -519,6 +519,7 @@ def test_the_board_can_let_an_app_start_polls_with_a_separate_tick(client, clien
         "share_report",
     }  # and works through and publishes the reports kept for it
     writes |= {"check_mail_now", "run_automation_now", "accept_held_mail"}  # and the inbox
+    writes |= {"change_automation", "set_automation_status"}  # and changes automations
     writes |= {"draft_reading_guide", "edit_reading_guide", "confirm_reading_guide"}  # budgets
     assert "run a scheduled automation now" in page
     assert "mark duties and action items done" in page
