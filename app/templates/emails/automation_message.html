@@ -1,8 +1,15 @@
 {% extends "_layout.html" %}
 {% block body %}
 {% if report_url %}<p><a href="{{ report_url }}">Work through these findings on the portal</a>: make one a todo or a duty, or reject it with a reason.</p>{% endif %}
+{% if report_blocks %}
+{% if left_behind %}<p style="margin:0 0 4px">Your notes on these no longer match a finding after the checks changed. Look them over on the portal:</p>
+<ul>{% for l in left_behind %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+{% for b in report_blocks %}{% if b.kind == "heading" %}<p style="margin:18px 0 6px;font-weight:600">{{ b.text }}</p>{% elif b.kind == "list" %}<ul>{% for item in b.items %}<li>{{ item }}</li>{% endfor %}</ul>{% elif loop.first %}<p style="font-size:16px;font-weight:600;margin:0 0 12px">{{ b.text }}</p>{% else %}<p>{{ b.text }}</p>{% endif %}
+{% endfor %}
+{% else %}
 {% if headline %}<p style="font-size:16px;font-weight:600;margin:0 0 12px">{{ headline }}</p>{% endif %}
 {% if lines %}<ul>{% for l in lines %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+{% endif %}
 {% for t in tables or [] %}<p style="margin:18px 0 6px;font-weight:600">{{ t.title }}</p>
 <table role="presentation" cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;font-size:13px">
 {% if t.headers and t.headers|select|list %}<tr>{% for h in t.headers %}<th align="left" style="padding:4px 6px;border-bottom:1px solid #d5d9e0;color:#5b6475;font-weight:600">{{ h }}</th>{% endfor %}</tr>{% endif %}

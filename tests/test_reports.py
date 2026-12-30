@@ -969,3 +969,72 @@ def test_the_line_key_is_the_matter_s_words():
     assert sched.line_key("", "Petty cash is $5,313.38, unusually large") == (
         "line-petty-cash-is-unusually-large"
     )
+
+
+# --- The email is the report, and notes follow the matter -----------------------------------
+
+
+def _budget_flag(fid, title):
+    from app.services.finances import checks
+
+    return {**_flag(fid, "info", title), "subjects": checks.subjects_for(fid)}
+
+
+def test_the_owner_s_email_is_the_report_with_the_board_s_words_in_it(db, treasurer):
+    from app.models import EmailMessage
+
+    auto = _automation(db)
+    report = _keep(db, auto, OCTOBER)
+    found = _by_key(report)
+    actor = Actor(treasurer)
+    cases.decide(db, actor, found["over-Insurance"].id, cases.CONTEXT,
+                 context="We renewed early through the broker.")  # fmt: skip
+    _reject(db, found["transfer-unseen"], treasurer, "explained", "It went in on the 2nd.")
+    run = db.get(AutomationRun, report.run_id)
+    run.automation, run.headline = auto, "Insurance is the one to watch."
+    run.facts = ["Insurance is the one to watch.", "A line the email writer wrote on its own."]
+    sched.write_report(db, db.get(Report, report.id))
+    sched.deliver(db, run)
+    db.commit()
+    mail = db.scalar(select(EmailMessage).where(EmailMessage.kind == "automation_message"))
+    body = mail.text_body
+    assert "A line the email writer wrote on its own." not in body  # the report, not its own
+    assert "Insurance is the one to watch." in body
+    assert "Insurance is $4,210.00 over its budget for the year." in body
+    assert "We renewed early through the broker." in body
+    assert "## Worth knowing" in body and "It went in on the 2nd." in body
+    assert f"/reports/{report.id}" in body
+
+
+def test_a_note_moves_when_the_checks_rename_its_finding_or_is_left_behind(db, treasurer):
+    auto = _automation(db)
+    oct_flags = [
+        _budget_flag("over-Electric", "Electric is over its budget for the year"),
+        _budget_flag("over-Insurance", "Insurance is over its budget for the year"),
+    ]
+    report = _keep(db, auto, oct_flags)
+    found = _by_key(report)
+    actor = Actor(treasurer)
+    cases.decide(db, actor, found["over-Electric"].id, cases.CONTEXT,
+                 context="ConEd billed two months at once.")  # fmt: skip
+    cases.decide(db, actor, found["over-Insurance"].id, cases.CONTEXT,
+                 context="Renewed early.")  # fmt: skip
+    # New checks: Gas and Electric compared as one line, and insurance no longer checked.
+    again = _keep(db, auto, [_budget_flag("over-Gas + Electric", "Gas + Electric is over")])
+    now = _by_key(again)
+    moved = now["over-Gas + Electric"]
+    assert moved.context == "ConEd billed two months at once."
+    assert "Carried over from" in moved.history
+    assert now["over-Electric"].history.startswith("Moved to")
+    view = cases.get_report(db, actor, again.id)
+    assert view.left_behind == (("Insurance is over its budget for the year", "Renewed early."),)
+
+
+def test_a_note_follows_the_matter_into_next_month_even_under_a_new_name(db, treasurer):
+    auto = _automation(db)
+    found = _by_key(_keep(db, auto, [_budget_flag("over-Pool", "Pool is over its budget")]))
+    cases.decide(db, Actor(treasurer), found["over-Pool"].id, cases.CONTEXT,
+                 context="One-time ladder repair.")  # fmt: skip
+    november = _keep(db, auto, [_budget_flag("ahead-Pool", "Pool is ahead of its budget")],
+                     key=NOV, context="November 2026")  # fmt: skip
+    assert _by_key(november)["ahead-Pool"].context == "One-time ladder repair."

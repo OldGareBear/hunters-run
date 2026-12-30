@@ -685,6 +685,37 @@ def compose(
 # --- Doing it ------------------------------------------------------------------------
 
 
+def write_report(db: Session, report: Report | None) -> None:
+    """Write the report up from its findings as the board left them, so the email that
+    reaches its owner and editors is the report itself. Words changed by hand stay;
+    without the model, the plain draft."""
+    from app.services import report_publishing as publishing
+    from app.services import report_writing
+
+    if report is None or report.draft_edited:
+        return
+    try:
+        if report_writing.write_up(db, report):
+            return
+    except report_writing.WritingError:
+        log.info("report %s: the write-up was refused; using the plain draft", report.id)
+    publishing.refresh_draft(db, report)
+
+
+def _report_email(db: Session, report: Report) -> dict:
+    """The report as an email: its draft's words, and the board's notes the checks left
+    behind (a note on a finding a run of the same month stopped raising)."""
+    from app.services import findings as findings_service
+    from app.services import report_publishing as publishing
+
+    text = publishing.draft_text(db, report)
+    left = [
+        f"{findings_service.shown_title(f)}: {f.context or f.note or 'decided earlier'}"
+        for f in findings_service.stranded(report)
+    ]
+    return {"report_text": text, "report_blocks": publishing.blocks(text), "left_behind": left}
+
+
 def _save_todos(
     db: Session, auto: Automation, todos: list[Todo], reading: reads.Reading, today: date
 ) -> list[str]:
@@ -747,6 +778,8 @@ def deliver(db: Session, run: AutomationRun) -> None:
         to = groups.get(group) or (office_list(db, group) if reads.is_office(group) else [])
         if not to:
             continue
+        editor = report is not None and group in (report.owner, *(report.editors or []))
+        as_report = _report_email(db, report) if editor else {}
         queued = enqueue(
             db, to=", ".join(to), subject=run.subject or auto.name,
             template="automation_message", kind="automation_message",
@@ -755,9 +788,8 @@ def deliver(db: Session, run: AutomationRun) -> None:
             tables=list(run.tables or []),
             todos=[t for t in run.note.split("\n") if t] if group == "board" else [],
             duties_url=f"{s.base_url.rstrip('/')}/duties#action-items",
-            report_url=report_service.url(report)
-            if report is not None and group in (report.owner, *(report.editors or []))
-            else "",
+            report_url=report_service.url(report) if editor else "",
+            **as_report,
         )  # fmt: skip
         db.flush()
         run.email_id = queued.id
@@ -844,7 +876,8 @@ def run_one(
     if KEEP_REPORT in (auto.does or []):
         try:
             with db.begin_nested():
-                report_service.keep_for_run(db, auto, run, reading, context, composed.raised)
+                kept = report_service.keep_for_run(db, auto, run, reading, context, composed.raised)
+                write_report(db, kept)
         except Exception:  # noqa: BLE001 - the email still goes; the report waits a rerun
             log.exception("automation %s couldn't keep its report", auto.id)
     run.subject = composed.subject or auto.name

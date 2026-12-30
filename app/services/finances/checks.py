@@ -96,8 +96,30 @@ def _same_account(book_name: str, bank_name: str) -> bool:
     return bool(_words(book_name) & _words(bank_name))
 
 
+# What a finding is about, by the kind of check that raised it: the budget lines a
+# budget finding compares (a group's lines one by one), or the account a cash finding
+# names. A board note follows these when the checks change how they name the finding.
+_BUDGET_CHECKS = ("over-", "ahead-", "behind-", "unbudgeted-")
+_ACCOUNT_CHECKS = ("rec-", "neg-", "fees-", "stuck-")
+
+
+def subjects_for(fid: str) -> list[str]:
+    for prefix in _BUDGET_CHECKS:
+        if fid.startswith(prefix):
+            names = fid[len(prefix) :].split(" + ")
+            return [f"budget:{n.strip()}" for n in names if n.strip()]
+    for prefix in _ACCOUNT_CHECKS:
+        if fid.startswith(prefix):
+            return [f"account:{fid[len(prefix) :].strip()}"]
+    return []
+
+
 def _flag(flags: list, fid: str, level: str, title: str, detail: str = "") -> None:
-    flags.append({"id": fid, "level": level, "title": title, "detail": detail})
+    flag = {"id": fid, "level": level, "title": title, "detail": detail}
+    subjects = subjects_for(fid)
+    if subjects:
+        flag["subjects"] = subjects
+    flags.append(flag)
 
 
 # --- Each check -------------------------------------------------------------------------

@@ -176,12 +176,17 @@ def build_draft(db: Session, report: Report) -> str:
             )
             rows.append(f"- {duty.title}: for {_owner_label(db, duty)}, {how}.")
         parts.append("## What's being done\n" + "\n".join(rows))
-    if explained:
+    from app.services import report_writing
+
+    by_board = report_writing.explained_by_board(report)
+    if explained or by_board:
         rows = []
         for f in explained:
             e = f.explanation or {}
             why = f": {e['reason']}" if e.get("reason") else ""
             rows.append(f"- {_sentence(finding_service.shown_title(f).rstrip('.') + why)}")
+        for f in by_board:  # the board's own explanation, in its words
+            rows.append(f"- {_sentence(finding_service.shown_title(f))} {_sentence(f.note)}")
         parts.append("## Worth knowing\n" + "\n".join(rows))
     if report.owner_note.strip():
         name = report_service.group_name(db, report.owner)

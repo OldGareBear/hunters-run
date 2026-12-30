@@ -52,7 +52,8 @@ the figures exactly as given, no jargon.
 - Use only the outline and the editors' words. Never add a figure, a date or a fact
   they don't give. Copy dollar amounts exactly.
 - Work in each editor's context where it belongs. When an editor corrects you, believe
-  them: the latest thing said wins.
+  them: the latest thing said wins. When an editor's context accounts for a finding, say
+  it's explained, in their words, and ask nobody about it.
 - Never name an owner or a unit; say "an owner".
 - `reply` answers the latest editor message in one or two plain sentences: what you
   changed. With no editor message, leave it empty.
@@ -102,6 +103,16 @@ def _live(report: Report) -> list[Finding]:
         f
         for f in report.findings
         if f.state not in (finding_service.RESOLVED, finding_service.REJECTED) and not f.held
+    ]
+
+
+def explained_by_board(report: Report) -> list[Finding]:
+    """Findings the board took out as already explained, with their note: what a report
+    says is explained, in the board's words, rather than raising again."""
+    return [
+        f
+        for f in report.findings
+        if f.state == finding_service.REJECTED and f.reject_reason == "explained" and f.note
     ]
 
 
@@ -165,6 +176,13 @@ def outline(db: Session, report: Report) -> str:
             line += f" The editors add: {f.context}"
         rows.append(line)
     parts.append("Findings:\n" + ("\n".join(rows) if rows else "- None this time."))
+    settled = explained_by_board(report)
+    if settled:
+        parts.append(
+            "Explained by the board (say each is explained, in their words; ask nobody "
+            "about it):\n"
+            + "\n".join(f"- {finding_service.shown_title(f)}. {f.note}" for f in settled)
+        )
     if report.owner_note.strip():
         parts.append(f"The owner's own note, to end with word for word:\n{report.owner_note}")
     style = style_notes(db, report)
