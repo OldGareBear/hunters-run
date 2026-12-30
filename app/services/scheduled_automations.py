@@ -873,6 +873,10 @@ def run_one(
         db.commit()
         return
     saved = _save_todos(db, auto, composed.todos, reading, (now or datetime.now(tz())).date())
+    # What the run wrote comes first: the report's write-up opens with its headline.
+    run.subject = composed.subject or auto.name
+    run.headline = composed.headline
+    run.facts = composed.lines
     if KEEP_REPORT in (auto.does or []):
         try:
             with db.begin_nested():
@@ -880,9 +884,6 @@ def run_one(
                 write_report(db, kept)
         except Exception:  # noqa: BLE001 - the email still goes; the report waits a rerun
             log.exception("automation %s couldn't keep its report", auto.id)
-    run.subject = composed.subject or auto.name
-    run.headline = composed.headline
-    run.facts = composed.lines
     run.tables = [s.table for s in reading.sources if s.table and s.table.get("rows")]
     run.note = "\n".join(saved)
     if not run.facts and not saved:

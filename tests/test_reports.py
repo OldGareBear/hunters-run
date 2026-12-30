@@ -1038,3 +1038,31 @@ def test_a_note_follows_the_matter_into_next_month_even_under_a_new_name(db, tre
     november = _keep(db, auto, [_budget_flag("ahead-Pool", "Pool is ahead of its budget")],
                      key=NOV, context="November 2026")  # fmt: skip
     assert _by_key(november)["ahead-Pool"].context == "One-time ladder repair."
+
+
+def test_a_run_writes_its_report_up_after_its_headline_so_the_report_isn_t_behind(
+    db, treasurer, monkeypatch
+):
+    from app.services import report_writing as writing
+
+    seen = []
+    monkeypatch.setattr(writing, "write_up", lambda db, report, **kw: (
+        seen.append(writing.outline(db, report)) or writing.keep(db, report, "Written.") or True
+    ))  # fmt: skip
+    auto = _automation(db)
+    reading = reads.Reading(
+        Role.BOARD, [reads.Source("r1", "budget_check", "Budget", "Insurance $4,210.00 over.",
+                                  findings=OCTOBER)],
+    )  # fmt: skip
+    composed = sched.Composed(subject="October", headline="Insurance is the one to watch.",
+                              lines=["Insurance is $4,210.00 over. (From: Budget)"])  # fmt: skip
+    monkeypatch.setattr(sched, "compose", lambda *a, **kw: (composed, reading))
+    run = AutomationRun(automation_id=auto.id, message_key="report:financial:2026-10-31",
+                        status="waiting_check", reason="October 2026")  # fmt: skip
+    db.add(run)
+    db.commit()
+    run.automation = auto
+    sched.run_one(db, run, sched.auto_svc.PassResult())
+    report = db.scalar(select(Report).where(Report.run_id == run.id))
+    assert "Headline: Insurance is the one to watch." in seen[0]
+    assert not writing.is_behind(db, report)
