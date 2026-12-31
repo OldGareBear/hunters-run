@@ -646,10 +646,16 @@ def validate(db: Session, auto: Automation, data: dict, reading: reads.Reading) 
 
 
 def compose(
-    db: Session, auto: Automation, *, now: datetime | None = None, context: str = ""
+    db: Session,
+    auto: Automation,
+    *,
+    now: datetime | None = None,
+    context: str = "",
+    background: bool = False,
 ) -> tuple[Composed, reads.Reading]:
     """Read what it reads and ask the assistant for the email and todos. Saves nothing.
-    Raises RunError when the assistant can't be asked."""
+    Raises RunError when the assistant can't be asked. background: a real run, which
+    thinks first on AUTOMATION_MODEL; a preview on the page stays quick."""
     now = (now or datetime.now(tz())).astimezone(tz())
     reading = reads.read(db, list(auto.reads or []), list(auto.recipients or []), now)
     if not reading.sources:
@@ -675,7 +681,7 @@ def compose(
     try:
         data = auto_svc._ask(
             db, system=system, prompt=prompt, schema=SCHEMA,
-            what="running the automation",
+            what="running the automation", background=background,
         )  # fmt: skip
     except auto_svc.CompileError as exc:
         raise auto_svc.RunError(str(exc)) from exc
@@ -683,6 +689,17 @@ def compose(
 
 
 # --- Doing it ------------------------------------------------------------------------
+
+MAX_RECORD_CHARS = 30_000  # one record, as kept for the report's write-up
+
+
+def records_of(reading: reads.Reading) -> list[dict]:
+    """The records a run read, as kept on the run for its report's write-up."""
+    return [
+        {"key": s.key, "kind": s.kind, "title": s.title, "text": s.text[:MAX_RECORD_CHARS],
+         "calculated": bool(s.calculated)}
+        for s in reading.sources
+    ]  # fmt: skip
 
 
 def write_report(db: Session, report: Report | None) -> None:
@@ -695,7 +712,11 @@ def write_report(db: Session, report: Report | None) -> None:
     if report is None or report.draft_edited:
         return
     try:
-        if report_writing.write_up(db, report):
+        if report_writing.write_up(db, report, background=True):
+            run = db.get(AutomationRun, report.run_id) if report.run_id else None
+            first = (report.draft or "").strip().split("\n", 1)[0].strip()
+            if run is not None and first and not first.startswith(("#", "-")):
+                run.headline = first[:300]  # the email opens as the report does
             return
     except report_writing.WritingError:
         log.info("report %s: the write-up was refused; using the plain draft", report.id)
@@ -785,7 +806,7 @@ def deliver(db: Session, run: AutomationRun) -> None:
             template="automation_message", kind="automation_message",
             hoa_name=s.hoa_name, automation_name=auto.name, lines=list(run.facts),
             headline=run.headline or "",
-            tables=list(run.tables or []),
+            tables=[] if as_report else list(run.tables or []),  # the report has its figures
             todos=[t for t in run.note.split("\n") if t] if group == "board" else [],
             duties_url=f"{s.base_url.rstrip('/')}/duties#action-items",
             report_url=report_service.url(report) if editor else "",
@@ -858,7 +879,7 @@ def run_one(
         return
     context = run.reason
     try:
-        composed, reading = compose(db, auto, now=now, context=context)
+        composed, reading = compose(db, auto, now=now, context=context, background=True)
     except auto_svc.RunError as exc:
         run.status = auto_svc.WAITING_CHECK  # the next pass tries again, within GRACE
         db.commit()
@@ -878,6 +899,7 @@ def run_one(
     run.headline = composed.headline
     run.facts = composed.lines
     if KEEP_REPORT in (auto.does or []):
+        run.records = records_of(reading)
         try:
             with db.begin_nested():
                 kept = report_service.keep_for_run(db, auto, run, reading, context, composed.raised)

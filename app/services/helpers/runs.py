@@ -95,8 +95,18 @@ class AnthropicHelper:
         schema: dict,
         pdfs: list[bytes] | None = None,
         max_tokens: int | None = None,
+        effort: str | None = None,
+        think: bool | None = None,
+        tools: list[dict] | None = None,
+        run_tool=None,
+        max_tool_calls: int = 6,
+        reading: bool = False,
     ):
-        """pdfs: PDF files the model reads before the prompt (scanned pages included)."""
+        """pdfs: PDF files the model reads before the prompt (scanned pages included).
+        effort and think default to HELPER_EFFORT and HELPER_THINKING: this is work that
+        reads and judges. tools: tools the model may call before it answers, each run by
+        run_tool(name, input) -> text, at most max_tool_calls times in all. reading: the
+        figures copied off a document, nothing to judge: no thinking, at ANTHROPIC_EFFORT."""
         import base64
 
         from app.rag.llm import _usage_tokens
@@ -119,24 +129,55 @@ class AnthropicHelper:
                 ],
                 {"type": "text", "text": prompt},
             ]
+        messages: list[dict] = [{"role": "user", "content": content}]
         kwargs: dict = {
             "model": model,
             "max_tokens": max_tokens or s.helper_max_tokens,
             "system": system,
-            "messages": [{"role": "user", "content": content}],
+            "messages": messages,
             "output_config": {
-                "effort": s.anthropic_effort,
+                "effort": effort or (s.anthropic_effort if reading else s.helper_effort),
                 "format": {"type": "json_schema", "schema": schema},
             },
         }
         info = MODELS.get(model)
-        if not s.anthropic_thinking and info and info.thinking_off:
+        if think is None:
+            think = s.anthropic_thinking if reading else s.helper_thinking
+        thinks = think
+        if thinks:
+            kwargs["thinking"] = {"type": "adaptive"}
+        elif info and info.thinking_off:
             kwargs["thinking"] = {"type": info.thinking_off}
-        # Streamed, so a long answer (a whole report's figures) isn't refused by the SDK,
-        # which won't wait on one request that may take over 10 minutes.
-        with self.client.messages.stream(**kwargs) as stream:
-            msg = stream.get_final_message()
-        tokens = _usage_tokens(getattr(msg, "usage", None))
+        if tools and run_tool is not None:
+            kwargs["tools"] = tools
+        tokens = {"input_tokens": 0, "output_tokens": 0}
+        calls = 0
+        while True:
+            # Streamed, so a long answer (a whole report's figures) isn't refused by the
+            # SDK, which won't wait on one request that may take over 10 minutes.
+            with self.client.messages.stream(**kwargs) as stream:
+                msg = stream.get_final_message()
+            used = _usage_tokens(getattr(msg, "usage", None))
+            tokens = {k: tokens[k] + int(used.get(k) or 0) for k in tokens}
+            if msg.stop_reason != "tool_use" or run_tool is None:
+                break
+            # Its thinking and calls go back as they came, then each call's result.
+            messages.append({"role": "assistant", "content": msg.content})
+            results = []
+            for block in msg.content:
+                if block.type != "tool_use":
+                    continue
+                calls += 1
+                try:
+                    out = run_tool(block.name, block.input)
+                except Exception:  # noqa: BLE001 - a tool that fails tells the model so
+                    log.exception("helper tool %s failed", block.name)
+                    out = "That search failed; answer from what you have."
+                results.append({"type": "tool_result", "tool_use_id": block.id,
+                                "content": str(out)[:20_000]})  # fmt: skip
+            messages.append({"role": "user", "content": results})
+            if calls >= max_tool_calls:
+                kwargs["tool_choice"] = {"type": "none"}  # enough searching: answer now
         if msg.stop_reason in ("refusal", "max_tokens"):
             raise ReviewFailed(f"the assistant stopped early ({msg.stop_reason})", **tokens)
         text = next((b.text for b in msg.content if b.type == "text"), "")

@@ -776,6 +776,15 @@ class AnthropicReviewer:
             raise ReviewFailed("the assistant's answer wasn't valid", **tokens) from exc
         return ModelReply(data, model=msg.model, **tokens)
 
+    def review_deep(self, *, system: str, prompt: str, schema: dict) -> ModelReply:
+        """The same request for work nobody waits on that reads and judges: on
+        AUTOMATION_MODEL, thinking first at HELPER_EFFORT."""
+        from app.services.helpers import runs
+
+        return runs.AnthropicHelper().ask(
+            model=self.settings.automation_model, system=system, prompt=prompt, schema=schema
+        )
+
 
 def get_reviewer() -> Reviewer | None:
     """None when there's no assistant to use (LLM_PROVIDER=offline)."""

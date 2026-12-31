@@ -505,7 +505,7 @@ def test_the_explanation_step_reads_the_board_s_note_first_and_checks_it(db, tre
     class Model:
         prompts = []
 
-        def ask(self, *, model, system, prompt, schema, max_tokens):
+        def ask(self, *, model, system, prompt, schema, max_tokens, **how):
             self.prompts.append(prompt)
             key = prompt.split('<passage key="')[1].split('"')[0]
             return type("R", (), {"data": {"results": [
@@ -665,7 +665,7 @@ class _Writer:
         self.take_out, self.context = list(take_out), list(context)
         self.prompts: list[str] = []
 
-    def ask(self, *, model, system, prompt, schema, max_tokens=None):
+    def ask(self, *, model, system, prompt, schema, max_tokens=None, **how):
         from app.services.weekly_review import ModelReply
 
         self.prompts.append(prompt)
@@ -957,7 +957,8 @@ def test_the_email_and_the_report_open_with_the_headline(db, treasurer):
     mail = db.scalar(select(EmailMessage).where(EmailMessage.kind == "automation_message"))
     first = mail.text_body.split("Insurance is over budget, and one check")[0]
     assert "Insurance is $4,210.00" not in first  # the headline comes before the lines
-    assert "Headline: Insurance is over budget, and one check" in writing.outline(db, report)
+    # The write-up writes its own first sentence from what the run read, not the email's.
+    assert "Insurance is over budget, and one check" not in writing.outline(db, report)
     assert publishing.build_draft(db, report).split("\n\n")[1].startswith("Insurance is over")
     # A headline with a figure nothing it read holds isn't kept.
     composed, _, _ = _month(db, auto, _answer("Insurance is $9,999.00 over."), NOV, "November")
@@ -1064,8 +1065,14 @@ def test_a_run_writes_its_report_up_after_its_headline_so_the_report_isn_t_behin
     run.automation = auto
     sched.run_one(db, run, sched.auto_svc.PassResult())
     report = db.scalar(select(Report).where(Report.run_id == run.id))
-    assert "Headline: Insurance is the one to watch." in seen[0]
     assert not writing.is_behind(db, report)
+    # The run keeps what it read, so its report is written from the month itself, and
+    # the email opens as the report does.
+    assert run.records == [{"key": "r1", "kind": "budget_check", "title": "Budget",
+                            "text": "Insurance $4,210.00 over.", "calculated": False}]  # fmt: skip
+    assert 'title="Budget"' in writing.records(db, report)
+    assert "Insurance $4,210.00 over." in writing._prompt(db, report, "")
+    assert run.headline == "Written."
 
 
 def test_units_the_board_knows_about_are_kept_apart_from_the_others(db, treasurer):
@@ -1092,3 +1099,131 @@ def test_units_the_board_knows_about_are_kept_apart_from_the_others(db, treasure
     from app.services.finances import calculate
 
     assert calculate.watched_units(db) == frozenset({"205"})  # what the review follows
+
+
+# --- The write-up reads the month, thinks first, and leaves out what isn't for the board ----
+
+
+def test_the_outline_keeps_the_portal_s_own_notes_and_what_the_board_took_out_apart(db, treasurer):
+    from app.services import report_writing as writing
+
+    auto = _automation(db)
+    report = _keep(db, auto, [
+        _flag("over-Insurance", "now", "Insurance is $4,210.00 over its budget for the year"),
+        _flag("units-unread", "info", "Arrears by unit couldn't be matched to the totals"),
+        _flag("runway", "info", "Cash after approved bills is under half a month's spending"),
+    ])  # fmt: skip
+    _reject(db, _by_key(report)["runway"], treasurer, "not_worth")
+    text = writing.outline(db, report)
+    assert "Say how we're doing." in text.split("in their words:")[1]  # the board's own ask
+    findings = text.split("Findings:")[1].split("\n\n")[0]
+    assert "Insurance" in findings and "Arrears by unit" not in findings
+    assert "Cash after approved bills" not in findings
+    taken = text.split("Taken out by the board")[1].split("\n\n")[0]
+    assert "Cash after approved bills" in taken and "Not worth raising" in taken
+    notes = text.split("for the treasurer only")[1]
+    assert "Arrears by unit couldn't be matched" in notes
+    assert "Never put them in the report" in writing.SYSTEM.replace("\n", " ")
+
+
+def test_a_run_s_write_up_thinks_and_may_search_and_a_page_s_stays_quick(
+    db, treasurer, monkeypatch
+):
+    from app.services import explanations as ex
+    from app.services import report_writing as writing
+
+    auto = _automation(db)
+    report = _keep(db, auto, OCTOBER)
+    passage = ex.Passage("", "Minutes, October", None, "The board approved $1,250.00 for it.")
+    monkeypatch.setattr(ex, "passages_for", lambda db, role, finding, since: [passage])
+
+    class Searcher(_Writer):
+        def ask(self, *, model, system, prompt, schema, max_tokens=None, **how):
+            self.how = how
+            if "run_tool" in how:
+                self.found = how["run_tool"]("search_board_records", {"query": "approved"})
+            return super().ask(model=model, system=system, prompt=prompt, schema=schema)
+
+    # A run's own write-up may search the board's records, and may cite what it found.
+    writer = Searcher(text="Insurance is over. The board approved $1,250.00 for it.")
+    written, _ = writing.write(db, report, writer, "m", background=True)
+    assert writer.how["tools"] == [writing.SEARCH_TOOL] and "effort" not in writer.how
+    assert "The board approved $1,250.00" in writer.found
+    assert "$1,250.00" in written.text
+    # On a page it answers quickly, without searching, so it can't cite a search.
+    writer = Searcher(text="Insurance is over. The board approved $1,250.00 for it.")
+    with pytest.raises(writing.WritingError):
+        writing.write(db, report, writer, "m")
+    assert writer.how == {"effort": "low"}
+
+
+def test_the_helper_runs_its_tools_then_answers_with_its_thinking_kept(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from app.services.helpers import runs
+
+    sent = []
+
+    class Stream:
+        def __init__(self, msg):
+            self.msg = msg
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return self.msg
+
+    usage = NS(input_tokens=5, output_tokens=2)
+    turns = [
+        NS(stop_reason="tool_use", model="m", usage=usage, content=[
+            NS(type="thinking", text=""),
+            NS(type="tool_use", id="t1", name="search", input={"query": "paving"}),
+        ]),
+        NS(stop_reason="end_turn", model="m", usage=usage,
+           content=[NS(type="text", text='{"ok": true}')]),
+    ]  # fmt: skip
+
+    def stream(**kw):
+        sent.append({**kw, "messages": list(kw["messages"])})
+        return Stream(turns[len(sent) - 1])
+
+    helper = runs.AnthropicHelper.__new__(runs.AnthropicHelper)
+    helper.settings = runs.get_settings()
+    helper.client = NS(messages=NS(stream=stream))
+    calls = []
+    reply = helper.ask(
+        model="claude-sonnet-5-5", system="s", prompt="p", schema={"type": "object"},
+        tools=[{"name": "search"}], run_tool=lambda n, a: calls.append(a) or "found it",
+    )  # fmt: skip
+    assert reply.data == {"ok": True} and calls == [{"query": "paving"}]
+    assert reply.input_tokens == 10 and reply.output_tokens == 4  # both turns counted
+    assert sent[0]["thinking"] == {"type": "adaptive"}
+    assert sent[0]["output_config"]["effort"] == helper.settings.helper_effort
+    second = sent[1]["messages"]
+    assert second[1]["content"] is turns[0].content  # thinking and the call, as they came
+    assert second[2]["content"][0]["content"] == "found it"
+
+
+def test_a_run_reads_on_the_automation_model_and_a_preview_stays_quick(db, monkeypatch):
+    from app.services import automations as auto_svc
+    from app.services import weekly_review as wr
+
+    asked = []
+
+    class Reviewer:
+        def review(self, *, system, prompt, schema=None):
+            asked.append("quick")
+            return wr.ModelReply({"ok": True})
+
+        def review_deep(self, *, system, prompt, schema):
+            asked.append("deep")
+            return wr.ModelReply({"ok": True})
+
+    monkeypatch.setattr(wr, "get_reviewer", lambda: Reviewer())
+    auto_svc._ask(db, system="s", prompt="p", schema={}, what="running it", background=True)
+    auto_svc._ask(db, system="s", prompt="p", schema={}, what="a preview")
+    assert asked == ["deep", "quick"]

@@ -144,6 +144,7 @@ def read_pieces(prepared: pdfs.Prepared, filename: str, model) -> tuple[dict, di
             schema=extract.section_schema(section.key),
             pdfs=[section.pdf] if section.pdf else None,
             max_tokens=extract.MAX_TOKENS[section.key],
+            reading=True,
         )
 
     pieces = extract.pieces(prepared)

@@ -458,7 +458,15 @@ class Settings(BaseSettings):
     # The stronger model that drafts a reading guide (app/services/reading_guides.py):
     # once per document, and the board checks what it drafts.
     guide_model: str = "claude-opus-5-5"
-    helper_max_tokens: int = Field(default=12_000, ge=1000, le=64_000)
+    # Work that reads and judges (an automation's run, a report's write-up, a head start,
+    # a reading guide's draft) thinks before it answers, at this effort. Hunter's quick
+    # answers keep ANTHROPIC_EFFORT and ANTHROPIC_THINKING, for lookups.
+    helper_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
+    helper_thinking: bool = True
+    # The model a scheduled automation's run reads and writes with, in the background.
+    # Hunter's ANTHROPIC_MODEL (a cheap one, for lookups) answers a preview on the page.
+    automation_model: str = "claude-sonnet-5-5"
+    helper_max_tokens: int = Field(default=16_000, ge=1000, le=64_000)
     helper_max_chars: int = Field(default=80_000, ge=5_000, le=400_000)
     # Open suggestions are checked again against everything the board can read (email
     # included) every SUGGESTION_RECHECK_DAYS, and withdrawn or updated when a later
