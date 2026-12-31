@@ -1072,7 +1072,7 @@ def test_a_run_writes_its_report_up_after_its_headline_so_the_report_isn_t_behin
                             "text": "Insurance $4,210.00 over.", "calculated": False}]  # fmt: skip
     assert 'title="Budget"' in writing.records(db, report)
     assert "Insurance $4,210.00 over." in writing._prompt(db, report, "")
-    assert run.headline == "Written."
+    assert run.headline == "Written." and run.subject == "Written"
 
 
 def test_units_the_board_knows_about_are_kept_apart_from_the_others(db, treasurer):
@@ -1227,3 +1227,40 @@ def test_a_run_reads_on_the_automation_model_and_a_preview_stays_quick(db, monke
     auto_svc._ask(db, system="s", prompt="p", schema={}, what="running it", background=True)
     auto_svc._ask(db, system="s", prompt="p", schema={}, what="a preview")
     assert asked == ["deep", "quick"]
+
+
+def test_the_subject_is_the_report_s_own_opening_cut_at_a_word():
+    assert sched.subject_from("Cash is fine this month.") == "Cash is fine this month"
+    long = "Management owes four answers, " * 8
+    cut = sched.subject_from(long)
+    assert len(cut) <= sched.MAX_SUBJECT + 3 and cut.endswith("answers...")
+
+
+def test_a_todo_s_date_isn_t_stated_and_the_owner_s_note_is_worked_in(db, treasurer):
+    from app.services import report_writing as writing
+
+    auto = _automation(db)
+    report = _keep(db, auto, OCTOBER)
+    found = _by_key(report)
+    cases.decide(db, Actor(treasurer), found["norec-Reserve"].id, cases.TODO,
+                 owner="management")  # fmt: skip
+    report.owner_note = "We'd like management's advice on the oldest balances."
+    db.commit()
+    text = writing.outline(db, report)
+    line = next(ln for ln in text.splitlines() if "No bank reconciliation" in ln)
+    assert "Being done: todo for Management." in line and " due " not in line
+    assert "work each part in where it belongs" in text
+    assert "word for word" not in text
+
+
+def test_a_finding_the_board_took_out_isn_t_left_behind_when_it_stops_being_raised(db, treasurer):
+    auto = _automation(db)
+    report = _keep(db, auto, OCTOBER)
+    found = _by_key(report)
+    _reject(db, found["over-Accounting"], treasurer, "explained", "The audit cost more.")
+    cases.decide(db, Actor(treasurer), found["over-Insurance"].id, cases.CONTEXT,
+                 context="Renewed early.")  # fmt: skip
+    again = _keep(db, auto, [f for f in OCTOBER if f["id"] == "norec-Reserve"])
+    titles = [f.title for f in finding_service.stranded(again)]
+    assert any("Insurance" in t for t in titles)
+    assert not any("Accounting" in t for t in titles)

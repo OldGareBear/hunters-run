@@ -65,7 +65,8 @@ Deciding what to raise. You decide; the findings are leads from code, not a list
   has given, something management should answer.
 - Leave out what's routine, small, already explained by the board (unless it changed),
   or the same matter as one the board took out as not worth raising.
-- A finding marked "Being done" is a todo: say who owes it and by when, in one line.
+- A finding marked "Being done" is a todo: say who owes it, in one line. Give a date
+  only when an editor gave one for it; never assume a due date.
 - "Not decided yet" means only that the treasurer hasn't acted on the finding. Never say
   that in the report, and never ask the board to decide what to do about a finding: raise
   the matter itself, plainly, or leave it out.
@@ -78,18 +79,26 @@ Deciding what to raise. You decide; the findings are leads from code, not a list
 
 Format, in this order, leaving out any section with nothing in it:
 1. One sentence that sums up the month, the most important thing first, with no label.
-2. "## Needs the board": decisions or attention the board itself owes, each a "- " line.
-3. "## For management": what management is asked or owes, with who and by when when the
-   outline gives it, each a "- " line.
+2. "## Needs the board": decisions or attention the board itself owes now, each a "- "
+   line. A duty that isn't due soon doesn't belong here.
+3. "## For management": every ask of management, in one place, each a "- " line: the
+   todos for management, questions the findings raise, any ask in the owner's note or
+   the editors' words, and any unit that seems to have stopped paying (below). Nothing
+   asked of management goes anywhere else in the report.
 4. "## Where things stand": three to six "- " lines: cash after approved bills, reserves,
    income and spending against the budget, arrears, with the figures that matter.
-5. "## Arrears by unit", only when the outline lists units: first each unit the board
-   already knows about, a line on how it moved against what the board said (a payment
-   plan whose balance grew is news; a known unit that paid is news); then any other unit
-   that may need a look. Never list a unit the outline doesn't.
+5. "## Arrears by unit", only when the outline lists units: one line per unit, largest
+   amount owed first. For a unit the board already knows about, put what the board knows
+   on the same line, and say how it moved against that (a payment plan whose balance grew
+   is news; a known unit that paid is news). For any other unit, say how far behind it
+   is. A unit the board doesn't know about that seems to have stopped paying (a full
+   month's charge unpaid in each of its last three periods, or more) is also a question
+   for management. Never list a unit the outline doesn't.
 6. "## Already explained": one short line each for what the board has explained, in the
    board's words, only for matters that still show in this month's figures.
-7. The owner's own note, word for word, when the outline gives one.
+7. The owner's own note: work each part in where it belongs, in their words (a fact
+   about arrears goes with the arrears, an ask of management under For management),
+   rather than as a separate closing paragraph. Leave none of it out.
 
 Plain words, short lines, no jargon, no bold. Headings with "## " and lists with "- ";
 nothing else.
@@ -243,12 +252,10 @@ def outline(db: Session, report: Report) -> str:
         if f.state in (finding_service.TODO, finding_service.DUTY) and f.duty_id:
             duty = db.get(Duty, f.duty_id)
             if duty is not None:
-                when = (
-                    f"repeats {duty.repeat}"
-                    if duty.repeat != "none"
-                    else f"due {duty.first_due:%B %-d}"
-                )
-                line += f" Being done: todo for {_owner_label(db, duty)}, {when}."
+                # A one-off todo's date is the portal's default unless someone set it,
+                # so the write-up doesn't state it.
+                when = f", repeats {duty.repeat}" if duty.repeat != "none" else ""
+                line += f" Being done: todo for {_owner_label(db, duty)}{when}."
         else:
             line += " Not decided yet."
         e = f.explanation or {}
@@ -295,7 +302,10 @@ def outline(db: Session, report: Report) -> str:
             "these in the report):\n" + "\n".join(notes)
         )
     if report.owner_note.strip():
-        parts.append(f"The owner's own note, to end with word for word:\n{report.owner_note}")
+        parts.append(
+            "The owner's own note (work each part in where it belongs, in their words):\n"
+            + report.owner_note
+        )
     style = style_notes(db, report)
     if style:
         parts.append("How the owner likes it written:\n" + "\n".join(f"- {s}" for s in style))
