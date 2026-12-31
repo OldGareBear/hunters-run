@@ -1523,6 +1523,9 @@ class AutomationRun(CommunityOwned, Base):
     headline: Mapped[str] = mapped_column(Text, default="", server_default="")
     # The tables of any calculation it read ({"title", "headers", "rows"}), sent as is.
     tables: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    # The records a run that keeps a report read ({"key", "kind", "title", "text",
+    # "calculated"}): what its report is written from, with the findings.
+    records: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     note: Mapped[str] = mapped_column(Text, default="")  # the note to management
     raw: Mapped[bytes | None] = mapped_column(LargeBinary)
     email_id: Mapped[int | None] = mapped_column(Integer)  # the forward in the outbox

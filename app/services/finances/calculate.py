@@ -76,6 +76,7 @@ def map_budget(db: Session, latest: dict, year: int, model) -> tuple[dict | None
             prompt=assistant.budget_prompt(text, title, latest["lines"]),
             schema=assistant.budget_schema(),
             max_tokens=16_000,
+            reading=True,
         )
         cost += reports._record(db, reply, reports._model_name())
         data = reply.data if isinstance(reply.data, dict) else {}
@@ -118,6 +119,7 @@ def _map_to_guide(db: Session, latest: dict, guided: dict, model) -> tuple[dict,
         prompt=assistant.budget_prompt(text, guided["title"], latest["lines"]),
         schema=assistant.budget_schema(),
         max_tokens=16_000,
+        reading=True,
     )
     cost = reports._record(db, reply, reports._model_name())
     data = reply.data if isinstance(reply.data, dict) else {}

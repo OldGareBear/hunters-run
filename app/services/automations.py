@@ -283,9 +283,22 @@ COMPILE_SCHEMA = {
 }
 
 
-def _ask(db: Session, *, system: str, prompt: str, schema: dict, what: str) -> dict:
+def _estimate_usd(model: str, prompt: str) -> float:
+    from app.services.helpers import runs
+
+    pin, pout = runs.price(model)
+    tokens_in = len(prompt) / runs.PROMPT_CHARS_PER_TOKEN + 3000
+    return (tokens_in * pin + get_settings().helper_max_tokens * pout) / 1_000_000
+
+
+def _ask(
+    db: Session, *, system: str, prompt: str, schema: dict, what: str, background: bool = False
+) -> dict:
     """One request to the assistant, within the monthly budget, recorded. Raises
-    CompileError (for a person waiting) or RunError, in words, when it can't be done."""
+    CompileError (for a person waiting) or RunError, in words, when it can't be done.
+
+    background: a run nobody waits on, which reads and judges, so it goes to
+    AUTOMATION_MODEL and thinks first (HELPER_EFFORT). Otherwise it's quick, for a page."""
     s = get_settings()
     reviewer = review.get_reviewer()
     if reviewer is None:
@@ -293,10 +306,19 @@ def _ask(db: Session, *, system: str, prompt: str, schema: dict, what: str) -> d
     budget = s.chat_monthly_budget_usd
     if budget:
         today = datetime.now(tz()).date()
-        if chat_limits.month_spend_usd(db, today) + review._estimate_usd(prompt) > budget:
+        guess = (
+            _estimate_usd(s.automation_model, prompt)
+            if background
+            else review._estimate_usd(prompt)
+        )
+        if chat_limits.month_spend_usd(db, today) + guess > budget:
             raise CompileError(f"{what.capitalize()} would go over this month's assistant budget.")
     try:
-        reply = reviewer.review(system=system, prompt=prompt, schema=schema)
+        deep = getattr(reviewer, "review_deep", None) if background else None
+        if deep is not None:
+            reply = deep(system=system, prompt=prompt, schema=schema)
+        else:
+            reply = reviewer.review(system=system, prompt=prompt, schema=schema)
     except review.ReviewFailed as exc:
         chat_limits.record(
             db, None, model=exc.model or s.anthropic_model, input_tokens=exc.input_tokens,

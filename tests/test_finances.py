@@ -469,7 +469,7 @@ class FakeModel:
         self.fail = set(fail)
         self.calls: list[dict] = []
 
-    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None):
+    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None, **how):
         self.calls.append({"system": system, "prompt": prompt, "pdfs": pdfs or []})
         key = next((k for k in extract.FIELDS if system == extract.system_for(k)), None)
         if key is not None:
@@ -1187,7 +1187,7 @@ class Explainer:
         self.results = results
         self.prompts: list[str] = []
 
-    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None):
+    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None, **how):
         assert system == explanations.SYSTEM
         self.prompts.append(prompt)
         results = self.results(prompt) if callable(self.results) else self.results
@@ -1584,7 +1584,7 @@ class _BudgetReader:
     def __init__(self, empty: int):
         self.empty, self.calls = empty, 0
 
-    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None):
+    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None, **how):
         self.calls += 1
         lines = (
             []

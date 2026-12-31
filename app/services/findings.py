@@ -59,6 +59,17 @@ REASONS: dict[str, str] = {
     "not_worth": "Not worth raising",
 }
 LEVELS = {"now": "Needs you", "ask": "For management", "info": "FYI"}
+# Findings about the portal's own reading of what it read, not about the community: a
+# budget it couldn't read, a report whose units don't add up. They stay on the report for
+# its owner, and a write-up for the board leaves them out. Any automation's checks may
+# raise these keys.
+PORTAL_NOTES = ("units-unread", "budget-read", "budget-guide", "account-map", "adds-up")
+
+
+def is_portal_note(f: Finding) -> bool:
+    return f.key in PORTAL_NOTES
+
+
 MAX_NOTE = 500
 MAX_CONTEXT = 1_000
 MAX_NOTES = 40

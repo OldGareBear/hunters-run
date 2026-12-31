@@ -84,7 +84,7 @@ class Drafter:
     def __init__(self, data=None):
         self.data, self.calls = data or DRAFT, []
 
-    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None):
+    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None, **how):
         self.calls.append({"model": model, "system": system, "prompt": prompt})
         return ModelReply(self.data, model=model, input_tokens=5_000, output_tokens=3_000)
 
@@ -227,7 +227,7 @@ class Matcher:
     def __init__(self):
         self.calls = []
 
-    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None):
+    def ask(self, *, model, system, prompt, schema, pdfs=None, max_tokens=None, **how):
         self.calls.append(prompt)
         return ModelReply(
             {
