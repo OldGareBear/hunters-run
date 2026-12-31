@@ -289,6 +289,10 @@ _UNIT_START = re.compile(r"^\s*(\d{1,4}(?:-\d{1,5})?)(?=\s|$)")
 _PAGE_TOTAL = re.compile(r"^\s*(grand\s+)?total\s+\S", re.I)
 _OWN_TOTAL = re.compile(r"^\s*total\s*$", re.I)
 _RANGE = re.compile(r"^\s*\d+\s+-\s")  # "0 - 30 days", "149 - Hunters Run": not a unit
+# An aging page names its columns ("31 - 60", "Over 90"). Other owner pages, such as a
+# collections ledger, list units with other figures that must not be read as aging.
+_AGING_COLUMNS = re.compile(r"\b31\s*-\s*60\b|\bover\s+90\b", re.I)
+UNITS_VERSION = 2  # bump when unit_rows reads a file differently, so held reports are read again
 
 
 def _amount(text: str) -> float:
@@ -313,7 +317,8 @@ def _unit_id(raw: str, prefix: str) -> str:
 def unit_rows(texts: list[str], dropped: list[int]) -> list[dict]:
     """Each unit on the cut owner pages, as {"unit", and the UNIT_FIELDS}: its number and
     its aging, never its owner's name. Empty when the pages can't be read this way."""
-    lines = [ln for n in dropped for ln in texts[n - 1].splitlines()]
+    aging = [n for n in dropped if _AGING_COLUMNS.search(texts[n - 1])] or dropped
+    lines = [ln for n in aging for ln in texts[n - 1].splitlines()]
     blocks: list[tuple[str, list[str]]] = []
     for ln in lines:
         if _PAGE_TOTAL.match(ln):
@@ -336,7 +341,8 @@ def unit_rows(texts: list[str], dropped: list[int]) -> list[dict]:
     out: dict[str, dict] = {}
     for raw, figures in rows:
         unit = _unit_id(raw, prefix)
-        out[unit] = {"unit": unit, **dict(zip(UNIT_FIELDS, figures, strict=True))}
+        # A unit read twice keeps its first reading, which is the aging's own.
+        out.setdefault(unit, {"unit": unit, **dict(zip(UNIT_FIELDS, figures, strict=True))})
     return list(out.values())
 
 

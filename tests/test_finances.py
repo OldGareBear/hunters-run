@@ -1650,6 +1650,43 @@ def test_each_unit_is_read_off_the_owner_pages_by_number_with_no_name():
     assert pdfs.unit_rows(["A letter with no units in it."], [1]) == []
 
 
+LEDGER_PAGE = (
+    "FOR PERIOD ENDING 11/30/2026\nEXAMPLE HOMEOWNERS ASSOCIATION\n"
+    "Association Collections and Charges\nCLOSING\nBALANCE\nPAYMENTS\nRECEIVED\n"
+    "UNIT ID TENANT DATE\n"
+    "001-0101 Current 0.00 0.00 657.20\n657.20 0.00\n-100.10 0.00 -100.10 0.00\n"
+    "001-0103 Current 0.00 0.00 657.20\n657.20 0.00\n657.20 0.00 657.20 0.00\n"
+    "001-1207 Current 0.00 350.00 50.00 0.00 400.00\n4,900.00 300.00\n0.00 5,200.00\n"
+    "0.00 4,950.00 350.00 5,300.00\n"
+)
+
+
+def test_units_are_read_off_the_aging_pages_and_not_a_ledger_beside_them():
+    # A collections ledger is also an owner page, with the same units and other figures.
+    rows = pdfs.unit_rows([UNIT_PAGE, LEDGER_PAGE], [1, 2])
+    assert [r["unit"] for r in rows] == ["101", "205", "1207"]
+    assert rows[2]["unpaid"] == 5_300.0 and rows[2]["over_90"] == 4_400.0
+    assert sum(r["unpaid"] for r in rows) == 6_200.0
+    # Read in the other order, the aging's own reading still wins.
+    rows = pdfs.unit_rows([LEDGER_PAGE, UNIT_PAGE], [1, 2])
+    assert {r["unit"]: r["unpaid"] for r in rows} == {"101": 0.0, "205": 900.0, "1207": 5_300.0}
+
+
+def test_a_report_held_from_an_older_unit_reader_is_read_again(db, monkeypatch):
+    from app.models import FinanceReport
+
+    monkeypatch.setattr(pdfs, "page_texts", lambda data: [UNIT_PAGE, LEDGER_PAGE])
+    monkeypatch.setattr(pdfs, "owner_pages", lambda texts: [1, 2])
+    old = {"units": [{"unit": "103", "unpaid": 657.2}], "units_version": 1}
+    report = FinanceReport(data=b"%PDF", statement=old)
+    [s] = reports.with_units(db, [(report, old)])
+    assert [r["unit"] for r in s["units"]] == ["101", "205", "1207"]
+    assert s["units_version"] == pdfs.UNITS_VERSION and report.statement == s
+    # Read once, it is kept.
+    monkeypatch.setattr(pdfs, "page_texts", lambda data: (_ for _ in ()).throw(AssertionError))
+    assert reports.with_units(db, [(report, s)]) == [s]
+
+
 def _units(month, rows, unpaid=None):
     s = _statement(month)
     s["units"] = [
