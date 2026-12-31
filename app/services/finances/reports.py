@@ -115,6 +115,7 @@ def read(db: Session, report_id: int, *, model=None) -> FinanceReport | None:
             raise ReadError("The report's month couldn't be read.")
         statement["dropped_pages"] = prepared.dropped
         statement["units"] = prepared.units
+        statement["units_version"] = pdfs.UNITS_VERSION
         report.statement = statement
         report.period_end = end
         report.status = "read"
@@ -173,16 +174,18 @@ def statements(db: Session) -> list[tuple[FinanceReport, dict]]:
 
 def with_units(db: Session, held: list[tuple[FinanceReport, dict]]) -> list[dict]:
     """The statements with each unit's balance (pdfs.unit_rows), read by code off the
-    report's own file for a report read before units were kept, and kept from then on."""
+    report's own file for a report read before units were kept, or read by an older
+    version of the unit reader, and kept from then on."""
     out = []
     changed = False
     for r, s in held:
-        if "units" not in (s or {}) and r.data:
+        if (s or {}).get("units_version") != pdfs.UNITS_VERSION and r.data:
             try:
                 texts = pdfs.page_texts(r.data)
             except pdfs.NotAPdf:
                 texts = []
-            s = {**(s or {}), "units": pdfs.unit_rows(texts, pdfs.owner_pages(texts))}
+            units = pdfs.unit_rows(texts, pdfs.owner_pages(texts))
+            s = {**(s or {}), "units": units, "units_version": pdfs.UNITS_VERSION}
             r.statement = s
             changed = True
         out.append(s)
