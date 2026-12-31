@@ -237,7 +237,12 @@ def _move(f: Finding, mine: Finding) -> None:
 def stranded(report: Report) -> list[Finding]:
     """Findings on this report with the board's words on them that a run of the same
     month stopped raising and that nothing took over: a note the checks left behind."""
-    return [f for f in report.findings if f.history == NOT_RAISED_AGAIN and has_board_words(f)]
+    # A finding the board took out needs no looking over when it stops being raised.
+    return [
+        f
+        for f in report.findings
+        if f.history == NOT_RAISED_AGAIN and has_board_words(f) and f.state != REJECTED
+    ]
 
 
 def _auto_resolved(f: Finding) -> bool:

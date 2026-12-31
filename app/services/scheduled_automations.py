@@ -691,6 +691,15 @@ def compose(
 # --- Doing it ------------------------------------------------------------------------
 
 MAX_RECORD_CHARS = 30_000  # one record, as kept for the report's write-up
+MAX_SUBJECT = 150
+
+
+def subject_from(headline: str) -> str:
+    """An email subject from a report's opening sentence, cut at a word if it's long."""
+    text = " ".join(headline.split()).rstrip(".")
+    if len(text) <= MAX_SUBJECT:
+        return text
+    return text[:MAX_SUBJECT].rsplit(" ", 1)[0].rstrip(",;:") + "..."
 
 
 def records_of(reading: reads.Reading) -> list[dict]:
@@ -717,6 +726,7 @@ def write_report(db: Session, report: Report | None) -> None:
             first = (report.draft or "").strip().split("\n", 1)[0].strip()
             if run is not None and first and not first.startswith(("#", "-")):
                 run.headline = first[:300]  # the email opens as the report does
+                run.subject = subject_from(first) or run.subject
             return
     except report_writing.WritingError:
         log.info("report %s: the write-up was refused; using the plain draft", report.id)
